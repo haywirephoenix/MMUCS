@@ -55,6 +55,9 @@ public sealed class AppSettings
     /// <summary>Manual object → costume links ("room/object name" → costume number, 0 = none).</summary>
     public System.Collections.Generic.Dictionary<string, int> CostumeLinks { get; set; } = [];
 
+    // Modding tools: the folder of upscaled backgrounds last matched.
+    public string ModdingBackgroundsSource { get; set; }
+
     // Export wizard
     public string LastExportFolder { get; set; }
     public bool ExportBackgrounds { get; set; } = true;

@@ -239,6 +239,8 @@ public partial class MainWindow : Window
         window.Items.Add(new NativeMenuItemSeparator());
         window.Items.Add(Item("Media player", new RelayCommand(ShowMediaPlayer), Shortcut(Key.M)));
         window.Items.Add(Item("Game", new RelayCommand(ShowGameWindow), Shortcut(Key.G)));
+        _moddingToolsItem = Item("Modding tools", new RelayCommand(ShowModdingTools));
+        window.Items.Add(_moddingToolsItem);
         window.Opening += (_, _) => UpdatePanelItems();
 
         // Layout templates will join this menu later.
@@ -333,6 +335,7 @@ public partial class MainWindow : Window
 
         _reopenItem.IsChecked = Vm.ReopenLastFileOnStartup;
         _exportItem.IsEnabled = Vm.HasProject;
+        if (_moddingToolsItem != null) _moddingToolsItem.IsEnabled = Vm.HasProject;
         _exportRoomItem.IsEnabled = Vm.Room.HasRoom;
         _exportCelsItem.IsEnabled = Vm.Costume.HasCostume;
     }
@@ -399,6 +402,19 @@ public partial class MainWindow : Window
         _mediaPlayer = new Views.Media.MediaPlayerWindow { DataContext = new MediaPlayerViewModel(Vm.GameFile, Vm.RootBlock, Vm.Settings) };
         _mediaPlayer.Closed += (_, _) => _mediaPlayer = null;
         _mediaPlayer.Show(this);
+    }
+
+    private ModdingToolsWindow _moddingTools;
+    private NativeMenuItem _moddingToolsItem;
+
+    /// <summary>Opens the Modding Tools window for the loaded game, or brings it forward when it's open.</summary>
+    private void ShowModdingTools()
+    {
+        if (Vm.RootBlock == null) return;
+        if (_moddingTools != null) { _moddingTools.Activate(); return; }
+        _moddingTools = new ModdingToolsWindow { DataContext = new ModdingToolsViewModel(Vm.RootBlock, Vm.GameFile, Vm.Settings) };
+        _moddingTools.Closed += (_, _) => _moddingTools = null;
+        _moddingTools.Show(this);
     }
 
     private Views.Game.GameWindow _gameWindow;

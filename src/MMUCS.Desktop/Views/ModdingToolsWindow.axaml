@@ -1,0 +1,227 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:MMUCS.Desktop.ViewModels"
+        x:Class="MMUCS.Desktop.Views.ModdingToolsWindow"
+        x:DataType="vm:ModdingToolsViewModel"
+        Title="Modding Tools"
+        Icon="/Assets/mmucs.ico"
+        Width="1040" Height="720" MinWidth="780" MinHeight="540"
+        WindowStartupLocation="CenterOwner">
+
+  <Window.Styles>
+    <Style Selector="ListBox.tools">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="ListBox.tools ListBoxItem">
+      <Setter Property="Padding" Value="14,8" />
+    </Style>
+    <Style Selector="TextBlock.tool">
+      <Setter Property="FontSize" Value="13" />
+      <Setter Property="Foreground" Value="{DynamicResource StrongTextBrush}" />
+    </Style>
+    <Style Selector="ListBoxItem:selected TextBlock.tool">
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="TextBlock.h1">
+      <Setter Property="FontSize" Value="20" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Margin" Value="0,0,0,4" />
+    </Style>
+    <Style Selector="TextBlock.h2">
+      <Setter Property="FontSize" Value="13" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Margin" Value="0,6,0,0" />
+    </Style>
+    <Style Selector="TextBlock.hint">
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="Foreground" Value="{DynamicResource SubtleTextBrush}" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+    <Style Selector="TextBlock.label">
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <!-- Levels: the same colours in both themes, mid-tones readable on either. -->
+    <Style Selector="TextBlock.glyph">
+      <Setter Property="FontWeight" Value="Bold" />
+      <Setter Property="Width" Value="16" />
+      <Setter Property="TextAlignment" Value="Center" />
+    </Style>
+    <Style Selector="TextBlock.ok"><Setter Property="Foreground" Value="#4FA35D" /></Style>
+    <Style Selector="TextBlock.note"><Setter Property="Foreground" Value="{DynamicResource SubtleTextBrush}" /></Style>
+    <Style Selector="TextBlock.warning"><Setter Property="Foreground" Value="#D08A1E" /></Style>
+    <Style Selector="TextBlock.problem"><Setter Property="Foreground" Value="#D9534F" /></Style>
+  </Window.Styles>
+
+  <Grid ColumnDefinitions="210,*" RowDefinitions="*,Auto">
+
+    <!-- Tool list -->
+    <Border Grid.RowSpan="2" Background="{DynamicResource PanelHeaderBrush}" Padding="0,10">
+      <ListBox Classes="tools" ItemsSource="{Binding Tools}" SelectedItem="{Binding SelectedTool}" IsEnabled="{Binding IsIdle}">
+        <ListBox.ItemTemplate>
+          <DataTemplate DataType="vm:ModdingToolItem">
+            <StackPanel Spacing="1">
+              <TextBlock Classes="tool" Text="{Binding Title}" />
+              <TextBlock Classes="hint" Text="{Binding Summary}" FontSize="11" />
+            </StackPanel>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+    </Border>
+
+    <!-- Backgrounds -->
+    <Grid Grid.Column="1" Margin="24,18,24,8" RowDefinitions="Auto,Auto,Auto,Auto,*" IsVisible="{Binding IsBackgrounds}">
+      <StackPanel Spacing="6">
+        <TextBlock Classes="h1" Text="Upscaled backgrounds" />
+        <TextBlock Classes="hint"
+                   Text="Turns a folder of upscaled backgrounds into a hi-res mod. The images can have any names: each is shrunk by the scale to the game's size and matched with every room by its picture (in grey, so the upscaler's colours don't matter). A room split over two images is joined back into one, and an image that is a whole object (the credits pages, the inventory backdrop, the save/load screens) becomes that object's image." />
+        <TextBlock Classes="hint"
+                   Text="Match first and review the list: a score of 1.000 is a perfect match, and a runner-up close behind is worth a look. Then Write makes the mod. Images that match nothing are copied to _unplaced in the mod, to sort by hand." />
+        <StackPanel Orientation="Horizontal" Spacing="6">
+          <TextBlock Classes="hint" Text="How to make the images, with ESRGAN:" VerticalAlignment="Center" />
+          <Button Content="Open the guide" Click="OnOpenGuide" Padding="8,2" FontSize="12" />
+        </StackPanel>
+      </StackPanel>
+
+      <StackPanel Grid.Row="1" Spacing="8" Margin="0,12,0,0">
+        <CheckBox Content="I already have upscaled backgrounds" IsChecked="{Binding HaveUpscaled}" IsEnabled="{Binding IsIdle}" />
+        <TextBlock Classes="hint" IsVisible="{Binding !HaveUpscaled}" Margin="28,0,0,0"
+                   Text="Upscaling inside MMUCS isn't built yet. Export the backgrounds and objects with File ▸ Export…, upscale them (the guide covers a de-dither and ESRGAN process), then come back with the folder." />
+      </StackPanel>
+
+      <Grid Grid.Row="2" ColumnDefinitions="Auto,12,*,8,Auto" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto" Margin="0,10,0,0"
+            IsEnabled="{Binding HaveUpscaled}">
+        <TextBlock Classes="label" Text="Source" />
+        <TextBox Grid.Column="2" Text="{Binding SourceFolder}" PlaceholderText="The folder of upscaled images" IsEnabled="{Binding IsIdle}" />
+        <Button Grid.Column="4" Content="Browse…" Click="OnBrowseSource" IsEnabled="{Binding IsIdle}" />
+        <TextBlock Grid.Row="1" Grid.Column="2" Classes="hint" Text="{Binding SourceHint}" Margin="2,3,0,8" />
+
+        <TextBlock Grid.Row="2" Classes="label" Text="Scale" />
+        <StackPanel Grid.Row="2" Grid.Column="2" Orientation="Horizontal" Spacing="8">
+          <NumericUpDown Value="{Binding Scale}" Minimum="1" Maximum="16" Increment="1" FormatString="0" Width="110" IsEnabled="{Binding IsIdle}" />
+          <TextBlock Classes="hint" VerticalAlignment="Center" Text="× the game's size: a 640×480 room is 2560×1920 at 4." />
+        </StackPanel>
+        <Border Grid.Row="3" Height="8" />
+
+        <TextBlock Grid.Row="4" Classes="label" Text="Destination" />
+        <TextBox Grid.Row="4" Grid.Column="2" Text="{Binding DestinationFolder}" PlaceholderText="The mod folder to write" IsEnabled="{Binding IsIdle}" />
+        <StackPanel Grid.Row="4" Grid.Column="4" Orientation="Horizontal" Spacing="6">
+          <Button Content="Browse…" Click="OnBrowseDestination" IsEnabled="{Binding IsIdle}" />
+          <Button Content="Default" Command="{Binding UseDefaultDestinationCommand}" IsEnabled="{Binding IsIdle}"
+                  ToolTip.Tip="{Binding DefaultDestination}" />
+        </StackPanel>
+        <TextBlock Grid.Row="5" Grid.Column="2" Classes="hint" Text="{Binding DestinationHint}" Margin="2,3,0,0" />
+      </Grid>
+
+      <StackPanel Grid.Row="3" Spacing="6" Margin="0,12,0,6">
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <Button Content="Match" Command="{Binding MatchCommand}" IsEnabled="{Binding CanMatch}" MinWidth="90" Classes="accent" />
+          <Button Content="Write mod" Command="{Binding WriteCommand}" IsEnabled="{Binding CanWrite}" MinWidth="90" />
+          <Button Content="Open folder" Click="OnOpenDestination" IsVisible="{Binding HasWritten}" />
+        </StackPanel>
+        <TextBlock Text="{Binding MatchSummary}" TextWrapping="Wrap" FontSize="12" IsVisible="{Binding MatchSummary, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+        <TextBlock Text="{Binding WriteSummary}" TextWrapping="Wrap" FontSize="12" FontWeight="SemiBold"
+                   IsVisible="{Binding WriteSummary, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+      </StackPanel>
+
+      <Border Grid.Row="4" BorderBrush="{DynamicResource PanelHeaderBrush}" BorderThickness="1" IsVisible="{Binding HasMatch}">
+        <Grid RowDefinitions="Auto,*">
+          <Grid ColumnDefinitions="20,190,320,60,*" Background="{DynamicResource PanelHeaderBrush}">
+            <TextBlock Grid.Column="1" Classes="hint" Text="Image" Margin="4,4" />
+            <TextBlock Grid.Column="2" Classes="hint" Text="Goes to" Margin="4,4" />
+            <TextBlock Grid.Column="3" Classes="hint" Text="Score" Margin="4,4" />
+            <TextBlock Grid.Column="4" Classes="hint" Text="Details" Margin="4,4" />
+          </Grid>
+          <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
+            <ItemsControl ItemsSource="{Binding BackgroundRows}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate DataType="vm:BackgroundRow">
+                  <Grid ColumnDefinitions="20,190,320,60,*" Margin="0,2">
+                    <TextBlock Classes="glyph" Classes.ok="{Binding IsOk}" Classes.note="{Binding IsNote}"
+                               Classes.warning="{Binding IsWarning}" Classes.problem="{Binding IsProblem}" Text="{Binding Glyph}" />
+                    <TextBlock Grid.Column="1" Text="{Binding Image}" FontSize="12" Margin="4,0" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Image}" />
+                    <TextBlock Grid.Column="2" Text="{Binding Target}" FontSize="12" Margin="4,0" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Target}" />
+                    <TextBlock Grid.Column="3" Text="{Binding Score}" FontSize="12" Margin="4,0" />
+                    <TextBlock Grid.Column="4" Text="{Binding Detail}" Classes="hint" Margin="4,0" />
+                  </Grid>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+        </Grid>
+      </Border>
+    </Grid>
+
+    <!-- Check mods -->
+    <Grid Grid.Column="1" Margin="24,18,24,8" RowDefinitions="Auto,Auto,Auto,*" IsVisible="{Binding IsCheckMods}">
+      <StackPanel Spacing="6">
+        <TextBlock Classes="h1" Text="Check mods" />
+        <TextBlock Classes="hint"
+                   Text="What each mod in the _mods folder beside the game replaces, and the files the game won't use: a name that's no room, object or costume cel, a picture that won't read or is the wrong size for the mod's scale, a music track with no audio yet. The mods are read as the game reads them, so a mod that's off isn't checked, and where two mods replace one thing the first by folder name wins." />
+        <TextBlock Classes="hint" Text="{Binding ModsFolder}" />
+      </StackPanel>
+      <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8" Margin="0,12,0,6">
+        <Button Content="Check" Command="{Binding CheckCommand}" IsEnabled="{Binding CanCheck}" MinWidth="90" Classes="accent" />
+        <CheckBox Content="Also decode every FLAC and check its MD5 (slow)" IsChecked="{Binding VerifyAudio}" IsEnabled="{Binding IsIdle}" />
+        <Button Content="Open _mods folder" Click="OnOpenModsFolder" />
+      </StackPanel>
+      <TextBlock Grid.Row="2" Text="{Binding CheckSummary}" FontSize="12" Margin="0,0,0,8" TextWrapping="Wrap" />
+      <ScrollViewer Grid.Row="3" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Spacing="10">
+          <ItemsControl ItemsSource="{Binding CheckGeneral}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate DataType="vm:LevelLine">
+                <StackPanel Orientation="Horizontal" Spacing="4">
+                  <TextBlock Classes="glyph" Classes.ok="{Binding IsOk}" Classes.note="{Binding IsNote}"
+                             Classes.warning="{Binding IsWarning}" Classes.problem="{Binding IsProblem}" Text="{Binding Glyph}" />
+                  <TextBlock Text="{Binding Text}" FontSize="12" TextWrapping="Wrap" />
+                </StackPanel>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <ItemsControl ItemsSource="{Binding CheckRows}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate DataType="vm:ModCheckRow">
+                <Border BorderBrush="{DynamicResource PanelHeaderBrush}" BorderThickness="1" Padding="10,8" Margin="0,0,0,8">
+                  <StackPanel Spacing="4">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                      <TextBlock Classes="glyph" Classes.ok="{Binding IsOk}" Classes.note="{Binding IsNote}"
+                                 Classes.warning="{Binding IsWarning}" Classes.problem="{Binding IsProblem}" Text="{Binding Glyph}" FontSize="14" />
+                      <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="14" />
+                      <TextBlock Text="{Binding Subtitle}" Classes="hint" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <ItemsControl ItemsSource="{Binding Lines}" Margin="22,0,0,0">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate DataType="vm:LevelLine">
+                          <Grid ColumnDefinitions="20,*" Margin="0,1">
+                            <TextBlock Classes="glyph" Classes.ok="{Binding IsOk}" Classes.note="{Binding IsNote}"
+                                       Classes.warning="{Binding IsWarning}" Classes.problem="{Binding IsProblem}" Text="{Binding Glyph}" />
+                            <SelectableTextBlock Grid.Column="1" Text="{Binding Text}" FontSize="12" TextWrapping="Wrap" />
+                          </Grid>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </StackPanel>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </ScrollViewer>
+    </Grid>
+
+    <!-- Progress -->
+    <Border Grid.Row="1" Grid.Column="1" Padding="24,10" BorderBrush="{DynamicResource PanelHeaderBrush}" BorderThickness="0,1,0,0">
+      <Grid ColumnDefinitions="*,12,Auto">
+        <StackPanel Spacing="4" IsVisible="{Binding IsBusy}" VerticalAlignment="Center">
+          <ProgressBar Value="{Binding ProgressValue}" Maximum="{Binding ProgressMaximum}" IsIndeterminate="{Binding ProgressIndeterminate}" Height="6" />
+          <TextBlock Text="{Binding ProgressText}" Classes="hint" TextTrimming="CharacterEllipsis" />
+        </StackPanel>
+        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
+          <Button Content="Cancel" Command="{Binding CancelCommand}" IsVisible="{Binding IsBusy}" MinWidth="80" />
+          <Button Content="Close" Click="OnClose" MinWidth="80" />
+        </StackPanel>
+      </Grid>
+    </Border>
+  </Grid>
+</Window>
