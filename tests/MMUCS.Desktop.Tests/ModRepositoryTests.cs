@@ -152,4 +152,20 @@ public class ModRepositoryTests : IDisposable
         Assert.Contains("the game's 640×480 view", json);
         Assert.DoesNotContain("\\u", json);
     }
+
+    [Fact]
+    public void A_description_may_be_an_array_of_lines_joined_with_spaces_a_line_ending_in_a_newline_ending_there()
+    {
+        string wide = Path.Combine(Mods, "Wide");
+        Directory.CreateDirectory(wide);
+        File.WriteAllText(Path.Combine(wide, "mod.json"), """
+            { "description": [ "Plays the game in 16:9,", "beside the 640×480 view. ", "Switch it off for 4:3.\n\n", "Some animations clip." ] }
+            """);
+        const string text = "Plays the game in 16:9, beside the 640×480 view. Switch it off for 4:3.\n\nSome animations clip.";
+        Assert.Equal(text, Assert.Single(ModRepository.Scan(Game)).Description);
+        var entry = ModRepository.Pack(wide, Path.Combine(_dir, "repo", "zips", "Wide-1.0.0.zip"), Path.Combine(_dir, "repo"));
+        Assert.Equal(text, entry["description"].ToString()); // mods.json gets the joined text, for builds that read only a string
+        var index = ModRepository.Parse("""{ "mods": [ { "id": "Wide", "zip": "w.zip", "description": [ "One", "two." ] } ] }""", new Uri("https://example.test/mods.json"));
+        Assert.Equal("One two.", Assert.Single(index.Mods).Description);
+    }
 }
