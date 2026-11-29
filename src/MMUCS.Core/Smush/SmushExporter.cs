@@ -120,7 +120,7 @@ public static class SmushExporter
     private static void WriteManifest(string path, SmushVideo video, int[] shows, string format, int audio, int text, SmushAudioTrack sound, bool subtitles)
     {
         using var fs = File.Create(path);
-        using var w = new Utf8JsonWriter(fs, new JsonWriterOptions { Indented = true });
+        using var w = new Utf8JsonWriter(fs, new JsonWriterOptions { Indented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
         var h = video.Header;
         w.WriteStartObject();
         w.WriteString("id", "video/" + video.Name);

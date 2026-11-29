@@ -172,6 +172,16 @@ public static class ModRepository
         string root = Path.GetFullPath(fresh) + Path.DirectorySeparatorChar;
         try
         {
+            Directory.CreateDirectory(fresh);
+            // Folder entries ("rooms/022_clring-a/"): made even when nothing is in them.
+            foreach (var e in zip.Entries.Where(e => string.IsNullOrEmpty(e.Name)))
+            {
+                string name = e.FullName.Replace('\\', '/');
+                if (!name.StartsWith(prefix, StringComparison.Ordinal) || name.Length == prefix.Length) continue;
+                string to = Path.GetFullPath(Path.Combine(fresh, name[prefix.Length..]));
+                if (!to.StartsWith(root, StringComparison.Ordinal)) throw new InvalidDataException($"{id}: the zip's {e.FullName} would land outside the mod's folder");
+                Directory.CreateDirectory(to);
+            }
             foreach (var e in files)
             {
                 string name = e.FullName.Replace('\\', '/');
@@ -222,8 +232,14 @@ public static class ModRepository
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(zipFile)));
         if (File.Exists(zipFile)) File.Delete(zipFile);
         using (var zip = ZipFile.Open(zipFile, ZipArchiveMode.Create))
+        {
+            // Every folder gets its own entry ("WideScreenMod/music/"), so one left empty (the music a player adds,
+            // the pictures of a hi-res mod) is still there once installed.
+            foreach (var dir in Directory.EnumerateDirectories(folder, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
+                zip.CreateEntry($"{id}/{Path.GetRelativePath(folder, dir).Replace('\\', '/')}/");
             foreach (var file in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
                 zip.CreateEntryFromFile(file, $"{id}/{Path.GetRelativePath(folder, file).Replace('\\', '/')}", CompressionLevel.Optimal);
+        }
         string sha;
         using (var f = File.OpenRead(zipFile)) sha = Convert.ToHexString(SHA256.HashData(f)).ToLowerInvariant();
         var mod = GameMods.ReadForEdit(Path.Combine(folder, "mod.json"));

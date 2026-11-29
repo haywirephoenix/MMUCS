@@ -119,7 +119,7 @@ public static partial class VariableNames
         return JsonSerializer.Serialize(doc, IndentedJson).Replace("\r\n", "\n") + "\n";
     }
 
-    private static readonly JsonSerializerOptions IndentedJson = new() { WriteIndented = true };
+    private static readonly JsonSerializerOptions IndentedJson = new() { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     // ── Loading ──
 

@@ -78,7 +78,7 @@ public static class FontPack
         }
 
         using (var fs = File.Create(Path.Combine(dir, MetricsFile)))
-        using (var w = new Utf8JsonWriter(fs, new JsonWriterOptions { Indented = true }))
+        using (var w = new Utf8JsonWriter(fs, new JsonWriterOptions { Indented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
         {
             w.WriteStartObject();
             w.WriteString("id", "font/" + number.ToString("D4"));

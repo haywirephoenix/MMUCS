@@ -155,7 +155,7 @@ public static class AudioExporter
     private static void WriteMeta(string path, string id, string source, string entry, ImusSound s)
     {
         using var fs = File.Create(path);
-        using var w = new Utf8JsonWriter(fs, new JsonWriterOptions { Indented = true });
+        using var w = new Utf8JsonWriter(fs, new JsonWriterOptions { Indented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
         long Frame(long offset) => s.ToFrame(offset);
         long Frames(long bytes) => bytes / s.BytesPerFrame;
 

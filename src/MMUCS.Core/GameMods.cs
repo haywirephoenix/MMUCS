@@ -106,5 +106,15 @@ public static class GameMods
     }
 
     internal static void WriteEdited(string path, System.Text.Json.Nodes.JsonObject root) =>
-        File.WriteAllText(path, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n");
+        File.WriteAllText(path, root.ToJsonString(JsonText) + "\n");
+
+    /// <summary>
+    /// How mod.json, meta.json and mods.json are written: indented, with "×", "é" and apostrophes as themselves
+    /// rather than "\u00D7", since people read and edit these files.
+    /// </summary>
+    public static readonly JsonSerializerOptions JsonText = new()
+    {
+        WriteIndented = true,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
 }
