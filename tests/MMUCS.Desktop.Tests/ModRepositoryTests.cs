@@ -132,4 +132,24 @@ public class ModRepositoryTests : IDisposable
         await Assert.ThrowsAsync<InvalidDataException>(() => ModRepository.DownloadAsync(http, tampered, Game));
         Assert.Empty(Directory.GetFiles(Mods)); // the download is gone
     }
+
+    [Fact]
+    public void A_packed_mod_keeps_its_empty_folders_when_installed_and_its_mod_json_keeps_symbols_as_they_are()
+    {
+        string source = Path.Combine(_dir, "shared", "Music");
+        Directory.CreateDirectory(Path.Combine(source, "music", "disc 1"));
+        Directory.CreateDirectory(Path.Combine(source, "rooms", "022_clring-a"));
+        File.WriteAllText(Path.Combine(source, "mod.json"), """{ "description": "the game's 640×480 view" }""");
+        string zipFile = Path.Combine(_dir, "repo", "zips", "Music-1.0.0.zip");
+        ModRepository.Pack(source, zipFile, Path.Combine(_dir, "repo"));
+
+        Directory.CreateDirectory(Mods);
+        using (var zip = System.IO.Compression.ZipFile.OpenRead(zipFile)) ModRepository.Install(zip, "Music", Mods, "1.0.0");
+        string folder = Path.Combine(Mods, "Music");
+        Assert.True(Directory.Exists(Path.Combine(folder, "music", "disc 1")));
+        Assert.True(Directory.Exists(Path.Combine(folder, "rooms", "022_clring-a")));
+        string json = File.ReadAllText(Path.Combine(folder, "mod.json")); // rewritten by the install
+        Assert.Contains("the game's 640×480 view", json);
+        Assert.DoesNotContain("\\u", json);
+    }
 }
