@@ -51,10 +51,31 @@ public static class ModRepository
                 string id = Str(m, "id"), zip = Str(m, "zip");
                 if (!IsFolderName(id) || string.IsNullOrEmpty(zip) || !Uri.TryCreate(url, zip, out var zipUrl)) continue;
                 long size = m.TryGetProperty("size", out var s) && s.TryGetInt64(out long n) ? n : 0;
-                mods.Add(new Entry(id, Str(m, "name") ?? id, Str(m, "category") ?? "Other", Str(m, "version") ?? "", Str(m, "description") ?? "",
+                mods.Add(new Entry(id, Str(m, "name") ?? id, Str(m, "category") ?? "Other", Str(m, "version") ?? "", Description(m),
                     zipUrl, Str(m, "sha256")?.ToLowerInvariant(), size));
             }
         return new Index(Str(root, "name") ?? url.Host, mods);
+    }
+
+    /// <summary>
+    /// The "description" of a mod.json or mods.json entry: a string, or an array of lines kept short to read in the
+    /// file, joined with a space. A line ending in "\n" ends there ("…4:3.\n\n" starts a paragraph). "" when there's none.
+    /// </summary>
+    public static string Description(JsonElement entry)
+    {
+        if (entry.ValueKind != JsonValueKind.Object || !entry.TryGetProperty("description", out var d)) return "";
+        if (d.ValueKind == JsonValueKind.String) return d.GetString();
+        if (d.ValueKind != JsonValueKind.Array) return "";
+        var text = new System.Text.StringBuilder();
+        foreach (var line in d.EnumerateArray())
+        {
+            if (line.ValueKind != JsonValueKind.String) continue;
+            string s = line.GetString().Trim(' ', '\t');
+            if (s.Length == 0) continue;
+            if (text.Length > 0 && text[^1] != '\n') text.Append(' ');
+            text.Append(s);
+        }
+        return text.ToString().TrimEnd();
     }
 
     /// <summary>Fetches and reads the mods.json at <paramref name="url"/>.</summary>
@@ -77,7 +98,7 @@ public static class ModRepository
         {
             var root = mod.Json.RootElement;
             string Str(string name) => root.ValueKind == JsonValueKind.Object && root.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
-            mods.Add(new Installed(mod.Name, mod.Folder, Str("name") ?? mod.Name, Str("version") ?? "", Str("description") ?? "", mod.Enabled, CategoryOf(mod)));
+            mods.Add(new Installed(mod.Name, mod.Folder, Str("name") ?? mod.Name, Str("version") ?? "", Description(root), mod.Enabled, CategoryOf(mod)));
         }
         return mods;
     }
@@ -251,7 +272,7 @@ public static class ModRepository
             ["name"] = Str("name", id),
             ["category"] = Str("category", CategoryOf(probe)),
             ["version"] = Str("version", "1.0.0"),
-            ["description"] = Str("description", ""),
+            ["description"] = Description(probe.Json.RootElement),
             ["zip"] = Path.GetRelativePath(indexFolder, zipFile).Replace('\\', '/'),
             ["sha256"] = sha,
             ["size"] = new FileInfo(zipFile).Length,
