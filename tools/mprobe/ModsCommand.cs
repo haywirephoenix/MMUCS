@@ -7,7 +7,7 @@ using MMUCS.Core.Audio;
 using MMUCS.Core.Scumm;
 
 /// <summary>
-/// <c>mprobe mods [--check]</c>: the mods beside the game (_mods/&lt;mod&gt;/mod.json). Music: the game tracks each
+/// <c>mprobe mods [--check] [--report]</c>: the mods beside the game (_mods/&lt;mod&gt;/mod.json). Music: the game tracks each
 /// mod replaces and with what, the problems reading its map, and the game's tracks no mod replaces. Object
 /// images: each PNG under a mod's rooms/ with the object image it replaces and where it goes, or why it
 /// replaces none. Costume cels: each costume folder under a mod's rooms/ with its cels, their sizes against the game's
@@ -16,7 +16,8 @@ using MMUCS.Core.Scumm;
 /// in the Inspector) alone; --place FOLDER,… does that in those folders, and --place CEL,… works out just those cels,
 /// offset or not. --check decodes every audio file in the mods and checks it against the MD5 its FLAC stream carries.
 /// --strip [MOD,…] [--out DIR] writes a copy of each palette mod to share (DIR, else _mods_shared beside the game), with
-/// none of the game's own pictures or music in it: see <see cref="Strip"/>.
+/// none of the game's own pictures or music in it: see <see cref="Strip"/>. --report prints <see cref="ModCheck"/>, what the
+/// Modding Tools window's Check mods shows (with --check, the FLACs' MD5 too).
 /// </summary>
 internal static class ModsCommand
 {
@@ -38,6 +39,19 @@ internal static class ModsCommand
             string outDir = outAt >= 0 && outAt + 1 < a.Count ? a[outAt + 1]
                 : Path.Combine(Path.GetDirectoryName(Path.GetFullPath(gameFile)) ?? ".", "_mods_shared");
             return Strip(root, gameFile, named, outDir);
+        }
+        if (a.Contains("--report"))
+        {
+            // What the Modding Tools window's Check mods shows.
+            var report = ModCheck.Run(root, gameFile, a.Contains("--check"));
+            Console.WriteLine($"mods in {report.ModsFolder}");
+            foreach (var line in report.General) Console.WriteLine($"  [{line.Level}] {line.Text}");
+            foreach (var mod in report.Mods)
+            {
+                Console.WriteLine($"{mod.Name} ({mod.Id}{(mod.Version.Length > 0 ? " " + mod.Version : "")}, {mod.Category}{(mod.Enabled ? "" : ", off")}): {mod.Worst}");
+                foreach (var line in mod.Lines) Console.WriteLine($"  [{line.Level}] {line.Text}");
+            }
+            return report.Mods.Any(m => m.Worst == ModCheck.Level.Problem) || report.General.Any(l => l.Level == ModCheck.Level.Problem) ? 1 : 0;
         }
         string folder = GameMods.Folder(gameFile);
         var all = GameMods.Load(gameFile);
