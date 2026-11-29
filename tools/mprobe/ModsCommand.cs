@@ -45,6 +45,7 @@ internal static class ModsCommand
         var mods = MusicMods.Load(gameFile);
         Console.WriteLine($"music: {(mods.Mods.Count == 0 ? "no mod has tracks" : string.Join(", ", mods.Mods))}");
         foreach (var p in mods.Problems) Console.WriteLine($"  problem: {p}");
+        foreach (var m in mods.Missing) Console.WriteLine($"  missing: {m} isn't under music/: the game's plays");
 
         var table = MusicTable.Load(gameFile);
         var names = table == null ? new Dictionary<int, string>() :
