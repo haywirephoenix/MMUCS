@@ -121,7 +121,7 @@ mprobe mods --strip --out shared
 mprobe mods --pack shared --to ~/src/my-mods   # zips/<id>-<version>.zip and mods.json
 ```
 
-The zip holds an entry for every folder, so empty ones are made on install. The name, version, category and description come from each mod's `mod.json` (`"version"`, else 1.0.0). `mods-repo-template/` is a GitHub Pages site to start a repository from, and its README says how.
+The zip holds an entry for every folder, so empty ones are made on install. The name, version, category and description come from each mod's `mod.json` (`"version"`, else 1.0.0). `"description"` may be an array of lines, joined with a space (a line ending in `\n` ends there), which `mods.json` gets as one string. `mods-repo-template/` is a GitHub Pages site to start a repository from, with a `deploy.py` that publishes the mods kept in it, and its README says how.
 
 ## Checking the interpreter
 
