@@ -120,6 +120,7 @@ public class MusicModTests
                     "1099-Menu": { "file": "01 - Theme.flac", "start": "0:01.5", "score": 0.97, "notes": ["a note"] },
                     "1100-Hold1": { "file": "", "score": 0.12, "best": "02 - Other.flac" },
                     "1101-Hold2": "",
+                    "1102-Hold3": "03 - Not Added Yet.flac",
                     "opening.san start": "01 - Theme.flac"
                 } }
                 """);
@@ -128,6 +129,9 @@ public class MusicModTests
             File.WriteAllText(Path.Combine(dir, "_mods", "Wide", "mod.json"), """{ "enabled": true }""");
             var mods = MusicMods.Load(Path.Combine(dir, "COMI.LA0"));
             Assert.Empty(mods.Problems);
+            // A file the player hasn't added is missing, not a problem: the game's own track plays.
+            Assert.Equal(["Album: 1102-Hold3: 03 - Not Added Yet.flac"], mods.Missing);
+            Assert.DoesNotContain(1102, mods.Tracks.Keys);
             Assert.Equal(["Album"], mods.Mods);
             Assert.Equal([1099], mods.Tracks.Keys);
             Assert.Equal(1.5, mods.Tracks[1099].Start);
@@ -160,6 +164,8 @@ public class MusicModTests
         if (Game == null || MusicMods.Folder(Game) is not { } folder || !Directory.Exists(folder)) return;
         var mods = MusicMods.Load(Game);
         Assert.Empty(mods.Problems);
+        // Files the player hasn't added (mods.Missing) are left to the game; the ones there must decode.
+        Assert.All(mods.Tracks.Values, t => Assert.True(File.Exists(t.File), t.File));
         foreach (var file in mods.Tracks.Values.Select(t => t.File).Distinct().Take(3))
             Assert.True(Flac.Open(file).Verify(), file);
         if (mods.Tracks.Values.FirstOrDefault() is { } track)
