@@ -45,8 +45,15 @@ public sealed class MusicMods
     /// <summary>The mods found with music (folder names, those with "tracks"), whether or not they're enabled.</summary>
     public List<string> Mods { get; } = [];
 
-    /// <summary>What couldn't be read: a broken mod.json, a missing file, a track number the game doesn't have.</summary>
+    /// <summary>What couldn't be read: a broken mod.json, a track number the game doesn't have.</summary>
     public List<string> Problems { get; } = [];
+
+    /// <summary>
+    /// Tracks whose file isn't under the mod's music/ ("COMI_FLAC_Music: 1099-Menu: 01 - The Adventure Continues.flac"):
+    /// left out, so the game's own track plays. Not a problem: a mod is shared without its audio and the player adds
+    /// what they have.
+    /// </summary>
+    public List<string> Missing { get; } = [];
 
     /// <summary>The mods folder for <paramref name="gameFile"/> (<see cref="GameMods.Folder"/>), where the mods' audio is.</summary>
     public static string Folder(string gameFile) => GameMods.Folder(gameFile);
@@ -85,7 +92,7 @@ public sealed class MusicMods
             if (string.IsNullOrWhiteSpace(file)) continue;
             if (GameMods.Find(mod, "music", file) is not { } path)
             {
-                Problems.Add($"{mod.Name}: {p.Name}: {file} isn't under music/");
+                Missing.Add($"{mod.Name}: {p.Name}: {file}");
                 continue;
             }
             Track track = v.ValueKind == JsonValueKind.String
