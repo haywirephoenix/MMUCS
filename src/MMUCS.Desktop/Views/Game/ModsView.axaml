@@ -6,72 +6,86 @@
              x:DataType="vm:ModsViewModel">
 
   <Border Background="{DynamicResource SystemControlBackgroundAltHighBrush}" Padding="16,12">
-    <Grid RowDefinitions="Auto,*,Auto">
+    <Grid RowDefinitions="*,Auto">
 
-      <!-- Title, the music and image mods as a whole, and the way back. -->
-      <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto,Auto,Auto" Margin="0,0,0,8">
-        <TextBlock Grid.Column="0" Text="Mods" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center" />
-        <ToggleSwitch Grid.Column="2" IsChecked="{Binding IsMusicModsEnabled}" OnContent="Music" OffContent="Music"
-                      Margin="0,0,16,0" ToolTip.Tip="On: the music mods play in place of the game's tracks. Off: the game's own music. Switching changes the track playing at once." />
-        <ToggleSwitch Grid.Column="3" IsChecked="{Binding IsImageModsEnabled}" OnContent="Images" OffContent="Images"
-                      Margin="0,0,16,0" ToolTip.Tip="On: the image mods (object images, costume cels, hi-res pictures) are drawn in place of the game's. Off: the game's own." />
-        <Button Grid.Column="4" Content="Back to game" Classes="accent" Command="{Binding CloseCommand}" />
-      </Grid>
+      <!-- Two pages, the mods and Settings, switched by the ⚙ and ← buttons (the tab strip is hidden). -->
+      <TabControl Grid.Row="0" SelectedIndex="{Binding ActiveTabIndex}">
+        <TabControl.Styles>
+          <Style Selector="TabControl /template/ ItemsPresenter#PART_ItemsPresenter">
+            <Setter Property="IsVisible" Value="False" />
+          </Style>
+        </TabControl.Styles>
 
-      <TabControl Grid.Row="1" Padding="0,8,0,0">
-        <TabItem Header="Mods">
-          <Grid RowDefinitions="Auto,Auto,*,Auto">
+        <TabItem>
+          <Grid ColumnDefinitions="3*,1*">
 
-            <!-- Search and filter -->
-            <Grid Grid.Row="0" ColumnDefinitions="*,160" Margin="0,0,0,8">
-              <TextBox Grid.Column="0" PlaceholderText="Search mods…" Text="{Binding SearchQuery}" Margin="0,0,8,0" />
-              <ComboBox Grid.Column="1" HorizontalAlignment="Stretch" ItemsSource="{Binding Categories}" SelectedItem="{Binding SelectedCategoryFilter}" />
-            </Grid>
-
-            <!-- Column heads, laid out as the rows are -->
-            <Grid Grid.Row="1" ColumnDefinitions="60,2*,*,110,80,70" Margin="12,0,12,4">
-              <TextBlock Grid.Column="0" Text="On" Foreground="{DynamicResource SubtleTextBrush}" />
-              <TextBlock Grid.Column="1" Text="Mod" Foreground="{DynamicResource SubtleTextBrush}" />
-              <TextBlock Grid.Column="2" Text="Kind" Foreground="{DynamicResource SubtleTextBrush}" />
-              <TextBlock Grid.Column="3" Text="Version" Foreground="{DynamicResource SubtleTextBrush}" />
-              <TextBlock Grid.Column="4" Text="Status" Foreground="{DynamicResource SubtleTextBrush}" />
-              <TextBlock Grid.Column="5" Text="Size" Foreground="{DynamicResource SubtleTextBrush}" />
-            </Grid>
-
-            <ListBox Grid.Row="2" ItemsSource="{Binding FilteredMods}" SelectedItem="{Binding SelectedMod}"
-                     BorderThickness="1" BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}">
-              <ListBox.ItemTemplate>
-                <DataTemplate x:DataType="vm:ModItem">
-                  <Grid ColumnDefinitions="60,2*,*,110,80,70">
-                    <CheckBox Grid.Column="0" IsChecked="{Binding IsEnabled}" IsEnabled="{Binding CanToggle}"
-                              ToolTip.Tip="Switch this mod on or off (its mod.json's enabled). Greyed when it isn't installed, or its kind of mod is off above." />
-                    <TextBlock Grid.Column="1" Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                    <TextBlock Grid.Column="2" Text="{Binding Category}" VerticalAlignment="Center" />
-                    <TextBlock Grid.Column="3" Text="{Binding Version}" VerticalAlignment="Center" />
-                    <TextBlock Grid.Column="4" Text="{Binding InstallStatus}" VerticalAlignment="Center" />
-                    <TextBlock Grid.Column="5" Text="{Binding Size}" VerticalAlignment="Center" />
-                  </Grid>
-                </DataTemplate>
-              </ListBox.ItemTemplate>
-            </ListBox>
+            <!-- Mod list -->
+            <Border Grid.Column="0" BorderThickness="1">
+              <Grid RowDefinitions="Auto,*">
+                <Grid Grid.Row="0" ColumnSpacing="3" ColumnDefinitions="*,160,25,25" Margin="0,0,0,8">
+                  <TextBox Grid.Column="0" PlaceholderText="Search mods…" Text="{Binding SearchQuery}" />
+                  <ComboBox Grid.Column="1" HorizontalAlignment="Stretch" ItemsSource="{Binding Categories}" SelectedItem="{Binding SelectedCategoryFilter}" />
+                  <Button Grid.Column="2" Content="⟳" Command="{Binding RefreshRepoCommand}" ToolTip.Tip="Read the repository's list of mods again" />
+                  <Button Grid.Column="3" Content="⚙" Command="{Binding OpenSettingsCommand}" ToolTip.Tip="Open the Settings page" />
+                </Grid>
+                <ListBox Grid.Row="1" ItemsSource="{Binding FilteredMods}" SelectedItem="{Binding SelectedMod}">
+                  <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="vm:ModItem">
+                      <Grid ColumnDefinitions="60,2*,*,110,80,70">
+                        <CheckBox Grid.Column="0" IsChecked="{Binding IsEnabled}" IsEnabled="{Binding CanToggle}"
+                                  ToolTip.Tip="Switch this mod on or off (its mod.json's enabled). Greyed when it isn't installed." />
+                        <TextBlock Grid.Column="1" Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Grid.Column="2" Text="{Binding Category}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="3" Text="{Binding Version}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="4" Text="{Binding InstallStatus}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="5" Text="{Binding Size}" VerticalAlignment="Center" />
+                      </Grid>
+                    </DataTemplate>
+                  </ListBox.ItemTemplate>
+                </ListBox>
+              </Grid>
+            </Border>
 
             <!-- The selected mod -->
-            <Grid Grid.Row="3" ColumnDefinitions="*,Auto" Margin="0,8,0,0">
-              <StackPanel Grid.Column="0" Spacing="2">
-                <TextBlock Text="{Binding SelectedMod.Name, FallbackValue='Pick a mod to see what it does'}" FontWeight="SemiBold" />
-                <TextBlock Text="{Binding SelectedMod.Description, FallbackValue=''}" TextWrapping="Wrap" MaxHeight="60"
+            <Border Grid.Column="1" Margin="8,0,0,0" Padding="12" BorderThickness="1" BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}">
+              <StackPanel Spacing="2">
+                 <Grid ColumnSpacing="2" ColumnDefinitions="*,*" HorizontalAlignment="Stretch" Margin="0,0,0,8">
+                  <Button Grid.Column="0"
+                          Content="Open Folder"
+                          Click="OnOpenSelectedModFolder"
+                          IsEnabled="{Binding IsInstalled}"
+                          IsVisible="{Binding ShowInstallButton}"
+                          HorizontalAlignment="Left" 
+                          ToolTip.Tip="Show this mod's folder in the file manager (greyed until it's installed)" />
+                  <Button Grid.Column="1"
+                          Content="{Binding SelectedMod.InstallLabel, FallbackValue='Install'}"
+                          Command="{Binding InstallSelectedCommand}"
+                          IsVisible="{Binding ShowInstallButton}"
+                          HorizontalAlignment="Right" 
+                          ToolTip.Tip="Download the repository's version into the _mods folder, in place of the one there (staying on or off as it was)" />
+                </Grid>
+
+                <TextBlock Text="{Binding SelectedMod.Name, FallbackValue='Click a mod for more info'}" 
+                FontWeight="SemiBold" 
+                TextWrapping="Wrap"
+                HorizontalAlignment="Left"
+                Margin="0,0,0,8"
+                />
+
+               
+                <TextBlock Text="{Binding SelectedMod.Description, FallbackValue=''}" TextWrapping="Wrap"
                            Foreground="{DynamicResource SubtleTextBrush}" />
               </StackPanel>
-              <Button Grid.Column="1" VerticalAlignment="Top" Margin="8,0,0,0"
-                      Content="{Binding SelectedMod.InstallLabel, FallbackValue='Install'}" Command="{Binding InstallSelectedCommand}"
-                      ToolTip.Tip="Download the repository's version into the _mods folder, in place of the one there (staying on or off as it was)" />
-            </Grid>
+            </Border>
+
           </Grid>
         </TabItem>
 
-        <TabItem Header="Settings">
-          <StackPanel Spacing="16" MaxWidth="640" HorizontalAlignment="Left">
-            <StackPanel Spacing="6">
+        <TabItem>
+          <StackPanel Spacing="16" HorizontalAlignment="Stretch">
+            <Button Content="←" Command="{Binding BackToMainCommand}" ToolTip.Tip="Back to the mods" HorizontalAlignment="Right" />
+
+            <StackPanel Spacing="6" MaxWidth="640" MinWidth="625" HorizontalAlignment="Center">
               <TextBlock Text="Repository" FontWeight="SemiBold" />
               <Grid ColumnDefinitions="*,Auto,Auto">
                 <TextBox Grid.Column="0" Text="{Binding RepositoryUrl}" PlaceholderText="https://you.github.io/your-mods/mods.json" />
@@ -79,12 +93,12 @@
                 <Button Grid.Column="2" Content="Default" Margin="8,0,0,0" Command="{Binding ResetRepositoryCommand}"
                         ToolTip.Tip="Back to MMUCS's own repository" />
               </Grid>
-              <TextBlock Text="{Binding RepositoryName, StringFormat='Reading: {0}', FallbackValue=''}" Foreground="{DynamicResource SubtleTextBrush}" />
+              <!-- <TextBlock Text="{Binding RepositoryName, StringFormat='Reading: {0}', FallbackValue=''}" Foreground="{DynamicResource SubtleTextBrush}" /> -->
               <TextBlock TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}"
                          Text="A mods.json listing each mod's version, description and zip. Anyone can host one: mods-repo-template/ in MMUCS's source has a GitHub Pages site to start from." />
             </StackPanel>
 
-            <StackPanel Spacing="6">
+            <StackPanel Spacing="6" MaxWidth="640" HorizontalAlignment="Center">
               <TextBlock Text="Mods folder" FontWeight="SemiBold" />
               <Grid ColumnDefinitions="*,Auto,Auto,Auto">
                 <TextBox Grid.Column="0" Text="{Binding LocalModsPath, Mode=OneWay}" IsReadOnly="True" />
@@ -103,11 +117,10 @@
       </TabControl>
 
       <!-- What happened last, with a download's progress -->
-      <Grid Grid.Row="2" ColumnDefinitions="*,Auto,Auto" Margin="0,8,0,0">
+      <Grid Grid.Row="1" ColumnDefinitions="*,Auto" Margin="0,8,0,0">
         <TextBlock Grid.Column="0" Text="{Binding Status}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                    Foreground="{DynamicResource SubtleTextBrush}" />
         <ProgressBar Grid.Column="1" Width="160" Minimum="0" Maximum="1" Value="{Binding Progress}" IsVisible="{Binding IsBusy}" Margin="8,0" />
-        <Button Grid.Column="2" Content="Refresh" Command="{Binding RefreshRepoCommand}" ToolTip.Tip="Read the repository's list of mods again" />
       </Grid>
     </Grid>
   </Border>

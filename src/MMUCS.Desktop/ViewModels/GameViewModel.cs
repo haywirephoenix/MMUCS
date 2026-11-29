@@ -42,8 +42,6 @@ public sealed partial class GameViewModel : ObservableObject, IDisposable
         _settings = settings;
         Scripted.SmoothCamera = SmoothCamera = settings?.SmoothCamera ?? true;
         Scripted.SmoothWalk = SmoothWalk = settings?.SmoothWalk ?? true;
-        Scripted.MusicModsEnabled = MusicModsEnabled = settings?.MusicModsEnabled ?? true;
-        Scripted.ImageModsEnabled = ImageModsEnabled = settings?.ImageModsEnabled ?? true;
         Mods = new ModsViewModel(gameFile, settings, this);
         ShowInfo = settings?.ShowInfo ?? true;
         Fonts.Changed += () => { ApplyFont(); Refresh(); };
@@ -104,14 +102,6 @@ public sealed partial class GameViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     public partial bool ShowInfo { get; set; }
 
-    /// <summary>Whether the music mods beside the game play in place of its tracks (kept in the settings).</summary>
-    [ObservableProperty]
-    public partial bool MusicModsEnabled { get; set; }
-
-    /// <summary>Whether the image mods beside the game are drawn in place of its own pictures (kept in the settings).</summary>
-    [ObservableProperty]
-    public partial bool ImageModsEnabled { get; set; }
-
     /// <summary>The Mods view: the mods beside the game and those a repository offers, to install, update and switch.</summary>
     public ModsViewModel Mods { get; }
 
@@ -124,18 +114,6 @@ public sealed partial class GameViewModel : ObservableObject, IDisposable
         if (!value) return;
         if (IsPlaying) Pause();
         Mods.Shown();
-    }
-
-    partial void OnImageModsEnabledChanged(bool value)
-    {
-        Scripted.ImageModsEnabled = value;
-        ScriptedView.ReloadMods();
-        if (_settings != null && _settings.ImageModsEnabled != value)
-        {
-            _settings.ImageModsEnabled = value;
-            _settings.Save();
-        }
-        Refresh();
     }
 
     /// <summary>Reads the mods beside the game again (one was installed, updated or switched), so the game shows them now.</summary>
@@ -179,17 +157,6 @@ public sealed partial class GameViewModel : ObservableObject, IDisposable
             _settings.ShowInfo = value;
             _settings.Save();
         }
-    }
-
-    partial void OnMusicModsEnabledChanged(bool value)
-    {
-        Scripted.MusicModsEnabled = value;
-        if (_settings != null && _settings.MusicModsEnabled != value)
-        {
-            _settings.MusicModsEnabled = value;
-            _settings.Save();
-        }
-        Refresh();
     }
 
     partial void OnRunScriptsChanged(bool value)

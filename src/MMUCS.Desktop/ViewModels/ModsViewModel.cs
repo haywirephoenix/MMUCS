@@ -16,7 +16,7 @@ namespace MMUCS.Desktop.ViewModels;
 
 /// <summary>
 /// The game window's Mods view: the mods in the _mods folder beside the game and those a repository offers
-/// (<see cref="ModRepository"/>), to install, update and switch on or off, and the music and image mods as a whole.
+/// (<see cref="ModRepository"/>), to install, update and switch on or off one by one.
 /// What it changes reaches the running game at once (<see cref="GameViewModel.ReloadMods"/>).
 /// </summary>
 public sealed partial class ModsViewModel : ObservableObject, IDisposable
@@ -35,11 +35,6 @@ public sealed partial class ModsViewModel : ObservableObject, IDisposable
         _settings = settings;
         _game = game;
         RepositoryUrl = settings?.ModRepositoryUrl is { Length: > 0 } url ? url : ModRepository.DefaultUrl;
-        _game.PropertyChanged += (_, e) =>
-        {
-            if (e.PropertyName == nameof(GameViewModel.MusicModsEnabled)) { OnPropertyChanged(nameof(IsMusicModsEnabled)); Regate(); }
-            if (e.PropertyName == nameof(GameViewModel.ImageModsEnabled)) { OnPropertyChanged(nameof(IsImageModsEnabled)); Regate(); }
-        };
     }
 
     private static HttpClient CreateHttp()
@@ -64,8 +59,16 @@ public sealed partial class ModsViewModel : ObservableObject, IDisposable
     [ObservableProperty, NotifyPropertyChangedFor(nameof(FilteredMods))]
     public partial string SelectedCategoryFilter { get; set; } = "All";
 
-    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(InstallSelectedCommand))]
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsInstalled), nameof(ShowInstallButton))]
+    [NotifyCanExecuteChangedFor(nameof(InstallSelectedCommand))]
     public partial ModItem SelectedMod { get; set; }
+
+    /// <summary>Whether a mod is picked, so its buttons show.</summary>
+    public bool ShowInstallButton => SelectedMod is not null;
+
+    /// <summary>Whether the picked mod is in the _mods folder, so it has a folder to open.</summary>
+    public bool IsInstalled => SelectedMod is { IsInstalled: true };
 
     /// <summary>What happened last: a fetch, an install, or why it failed.</summary>
     [ObservableProperty] public partial string Status { get; set; }
@@ -76,6 +79,9 @@ public sealed partial class ModsViewModel : ObservableObject, IDisposable
 
     /// <summary>The share of a download done (0–1).</summary>
     [ObservableProperty] public partial double Progress { get; set; }
+
+    /// <summary>The page shown: 0 the mods, 1 Settings.</summary>
+    [ObservableProperty] public partial int ActiveTabIndex { get; set; }
 
     /// <summary>The repository's mods.json (kept in the settings).</summary>
     [ObservableProperty] public partial string RepositoryUrl { get; set; }
@@ -95,12 +101,6 @@ public sealed partial class ModsViewModel : ObservableObject, IDisposable
 
     /// <summary>Whether the _mods folder is there yet.</summary>
     public bool HasModsFolder => GameMods.Folder(_gameFile) is { } f && Directory.Exists(f);
-
-    /// <summary>The music mods as a whole (the game window's setting).</summary>
-    public bool IsMusicModsEnabled { get => _game.MusicModsEnabled; set => _game.MusicModsEnabled = value; }
-
-    /// <summary>The image mods as a whole: object images, costume cels and hi-res pictures (the game window's setting).</summary>
-    public bool IsImageModsEnabled { get => _game.ImageModsEnabled; set => _game.ImageModsEnabled = value; }
 
     /// <summary>The view came up: the installed mods are read again, and the repository the first time.</summary>
     public void Shown()
@@ -133,23 +133,10 @@ public sealed partial class ModsViewModel : ObservableObject, IDisposable
         Mods.Clear();
         foreach (string id in installed.Keys.Union(offered.Keys, StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase))
             Mods.Add(new ModItem(this, installed.GetValueOrDefault(id), offered.GetValueOrDefault(id)));
-        Regate();
         OnPropertyChanged(nameof(FilteredMods));
         OnPropertyChanged(nameof(HasModsFolder));
         SelectedMod = Mods.FirstOrDefault(m => m.Id.Equals(selected, StringComparison.OrdinalIgnoreCase));
     }
-
-    /// <summary>Whether each mod's category is on as a whole (its checkbox is greyed when it isn't).</summary>
-    private void Regate()
-    {
-        foreach (var m in Mods) m.IsCategoryGloballyEnabled = CategoryOn(m.Category);
-    }
-
-    /// <summary>Whether a mod of <paramref name="category"/> does anything with the switches as they are (a widescreen one always does).</summary>
-    private bool CategoryOn(string category) =>
-        category.Contains("Widescreen") ||
-        (category.Contains("Music") && IsMusicModsEnabled) || ((category.Contains("Images") || category.Contains("Hi-res")) && IsImageModsEnabled) ||
-        !(category.Contains("Music") || category.Contains("Images") || category.Contains("Hi-res"));
 
     /// <summary>A mod was switched on or off (its checkbox): written to its mod.json and shown in the game.</summary>
     internal void SetEnabled(ModItem mod, bool enabled)
@@ -166,6 +153,16 @@ public sealed partial class ModsViewModel : ObservableObject, IDisposable
             Status = $"{mod.Name}: couldn't write its mod.json: {ex.Message}";
         }
     }
+
+    private void SetTab(int index) => ActiveTabIndex = index;
+
+    /// <summary>Opens the Settings tab.</summary>
+    [RelayCommand]
+    private void OpenSettings() => SetTab(1);
+
+    /// <summary>Returns from Settings to the main Mods tab.</summary>
+    [RelayCommand]
+    private void BackToMain() => SetTab(0);
 
     [RelayCommand(CanExecute = nameof(CanFetch))]
     private Task RefreshRepo() => RefreshRepoAsync();
@@ -309,10 +306,6 @@ public sealed partial class ModItem : ObservableObject
         }
     }
 
-    /// <summary>Whether its kind of mod (music, images) is on as a whole, so switching it shows.</summary>
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanToggle))]
-    public partial bool IsCategoryGloballyEnabled { get; set; } = true;
-
-    /// <summary>Whether its checkbox can be used: it's installed and its kind of mod is on.</summary>
-    public bool CanToggle => IsInstalled && IsCategoryGloballyEnabled;
+    /// <summary>Whether its checkbox can be used: it's installed.</summary>
+    public bool CanToggle => IsInstalled;
 }

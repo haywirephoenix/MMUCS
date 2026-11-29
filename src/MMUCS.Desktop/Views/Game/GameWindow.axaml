@@ -82,7 +82,7 @@
           <ToggleButton Classes="transport"
                         Content="Mods"
                         IsChecked="{Binding ShowMods}"
-                        ToolTip.Tip="Show the mods over the game (it pauses): install, update and switch them, and the music and image mods as a whole" />
+                        ToolTip.Tip="Show the mods over the game (it pauses): install, update and switch them on or off" />
         </StackPanel>
 
         <Label Content="{Binding Status}" IsVisible="{Binding ShowInfo}" />
