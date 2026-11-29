@@ -293,6 +293,7 @@ public sealed class MixerMusic(Func<MusicCue, ImusSound> load) : IMusicOutput
     {
         var mods = MusicMods.Load(gameFile);
         foreach (var problem in mods.Problems) Log.Warn($"Music mods: {problem}");
+        foreach (var missing in mods.Missing) Log.Warn($"Music mods: {missing} isn't under music/: playing the game's");
         if (mods.Tracks.Count == 0) return fallback;
         Log.Info($"Music mods: {mods.Tracks.Count} tracks from {string.Join(", ", mods.Tracks.Values.Select(t => t.Mod).Distinct())}");
         var cache = new Dictionary<int, ImusSound>();
