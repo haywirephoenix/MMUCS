@@ -5,7 +5,9 @@ A GitHub Pages site that lists mods for MMUCS's Mods view to install. MMUCS read
 ```
 mods.json                     the list MMUCS reads
 index.html                    the page people see
-zips/<id>-<version>.zip       each mod's folder, zipped
+mods/<id>/                    each mod's folder, as it goes in _mods
+zips/<id>-<version>.zip       each mod's folder, zipped (deploy.py writes these)
+deploy.py                     publishes the mods under mods/
 .nojekyll                     serve the files as they are
 ```
 
@@ -17,23 +19,34 @@ zips/<id>-<version>.zip       each mod's folder, zipped
 
 ## Add or update a mod
 
-Mods are folders under `_mods` beside the game, each with a `mod.json` (see "Mods" in MMUCS's `tools/mprobe/README.md`). Give the `mod.json` what the list shows:
+Mods are folders under `_mods` beside the game, each with a `mod.json` (see "Mods" in MMUCS's `tools/mprobe/README.md`). This repository keeps them under `mods/<id>/`, laid out as they go in `_mods`, and `deploy.py` publishes them. Give the `mod.json` what the list shows:
 
 ```json
 { "enabled": true, "name": "Wide screen", "version": "1.1.0", "category": "Images",
-  "description": "Haggis' caber reaches past the edge of the 640 screen." }
+  "description": [
+    "Haggis' caber reaches past the edge of the 640 screen.",
+    "Each line of the array is joined to the next with a space;\n\n",
+    "a line ending in \\n ends there, so this one starts a paragraph."
+  ] }
 ```
 
-Then, from MMUCS's source:
+`description` may be a plain string too.
+
+Bring a mod in from the game, without the game's own art or music, then publish it:
 
 ```bash
-mprobe mods --strip --out shared             # a copy of each mod without the game's own art or music
-mprobe mods --pack shared --to <your repo>   # zips them into zips/ and lists them in mods.json
+mprobe mods --strip WideScreenMod --out shared   # from MMUCS's source: a copy without the game's art or music
+./deploy.py import shared/WideScreenMod          # into mods/WideScreenMod, leaving out audio and pictures
+./deploy.py --dry-run                            # what would be packed
+./deploy.py                                      # pack, commit, push, and wait for Pages to serve it
 ```
 
-Commit and push. MMUCS shows an update when a mod's `version` is newer than the installed one.
+After that, edit the mod in `mods/<id>/`, raise its `version` and run `./deploy.py` again. MMUCS offers an update only when a mod's `version` is newer than the installed one, so `deploy.py` refuses a changed mod whose version isn't raised (`--force` replaces it anyway). It packs only the mods whose files differ from their published zip, writes `zips/<id>-<version>.zip` and its `mods.json` entry with the zip's SHA-256 and size, and removes the old zip. `--no-push` stops after the commit, `-m` gives the commit message, and `--prune` takes out the mods that no longer have a folder.
 
-`--strip` turns object images and costume cels into overlays drawn over the player's own game, and leaves music mods' audio out, so the zips hold only your work. It skips hi-res mods, whose pictures are the game's art upscaled: share how you made those instead. Each `mods.json` entry has the zip's SHA-256, and MMUCS checks every download against it.
+- **Empty folders** (a music mod's `music/` that players fill, a hi-res mod's rooms) get a `.gitkeep`, since git keeps no empty folders. The zip leaves it out and holds the folder itself, so it's made on install.
+- **Audio** is never published. **Pictures** are published only with `--allow-pictures`: check they're your own work. `mprobe mods --strip` turns object images and costume cels into overlays drawn over the player's own game, so the zips hold only your work. It leaves out a hi-res mod's pictures, which are the game's art upscaled: share how you made those instead.
+
+Each `mods.json` entry has the zip's SHA-256, and MMUCS checks every download against it. `mprobe mods --pack shared --to <repo>` packs into a repository too, without `mods/` or the version check.
 
 ## mods.json
 
