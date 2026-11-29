@@ -110,9 +110,9 @@ mprobe mods --strip WideScreenMod --out DIR  # one mod, somewhere else
 
 - **Object images and costume cels** become overlays. Pixels that come out as the game's under them are made see-through. The game's pixels the PNG left out are marked to be erased, and the PNG is widened if it has to reach them. Each overlay is then drawn again and checked against the mod as it was; any that differ are reported, and the run fails. A picture where little matches the game's is flagged as a repaint *or the game's art moved*, which it can't tell apart: check it's yours.
 - **Music**: the audio files are left out and `mod.json` is kept. Players add their own copies, and `mods --check` checks them against the MD5s in the FLACs.
-- **Hi-res mods** are skipped: their pictures are the game's art all through.
+- **Hi-res mods** keep their `mod.json`, other files and folders, but none of their pictures: those are the game's art all through.
 
-Files already in the output folder are written over, and others there are left alone.
+Every folder is kept, even one left empty (a music mod's `music/`, a hi-res mod's rooms), so the copy shows where players put their own files. The jsons are written out again with `×`, `é` and apostrophes as themselves where an older build wrote `\u00D7`. Files already in the output folder are written over, and others there are left alone.
 
 `mods --pack` zips each mod folder in a directory, such as `--strip`'s output, for a repository the game window's **Mods** view installs from. Each zip goes under `zips/`, and its entry in `mods.json` gets its SHA-256 and size, replacing any entry with the same id:
 
@@ -121,7 +121,7 @@ mprobe mods --strip --out shared
 mprobe mods --pack shared --to ~/src/my-mods   # zips/<id>-<version>.zip and mods.json
 ```
 
-The name, version, category and description come from each mod's `mod.json` (`"version"`, else 1.0.0). `mods-repo-template/` is a GitHub Pages site to start a repository from, and its README says how.
+The zip holds an entry for every folder, so empty ones are made on install. The name, version, category and description come from each mod's `mod.json` (`"version"`, else 1.0.0). `mods-repo-template/` is a GitHub Pages site to start a repository from, and its README says how.
 
 ## Checking the interpreter
 

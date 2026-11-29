@@ -151,7 +151,7 @@ internal static class BackgroundsCommand
             catch (System.Text.Json.JsonException) { }
         json ??= new() { ["enabled"] = true };
         json["scale"] = scale;
-        File.WriteAllText(file, json.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }) + "\n");
+        File.WriteAllText(file, json.ToJsonString(MMUCS.Core.GameMods.JsonText) + "\n");
         Console.WriteLine($"mod.json: scale {scale}");
     }
 

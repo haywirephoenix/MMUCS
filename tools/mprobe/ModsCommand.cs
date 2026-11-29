@@ -122,13 +122,14 @@ internal static class ModsCommand
         var sorted = list.OrderBy(m => m?["id"]?.ToString(), StringComparer.OrdinalIgnoreCase).Select(m => m?.DeepClone()).ToList();
         list.Clear();
         foreach (var m in sorted) list.Add(m);
-        File.WriteAllText(indexFile, index.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }) + "\n");
+        File.WriteAllText(indexFile, index.ToJsonString(GameMods.JsonText) + "\n");
         Console.WriteLine($"packed {packed} mod{(packed == 1 ? "" : "s")}; {indexFile} lists {list.Count}");
         return 0;
     }
 
     /// <summary>Audio a music mod plays: left out of a shared mod, as its players bring their own copies.</summary>
     private static readonly HashSet<string> AudioFiles = new(StringComparer.OrdinalIgnoreCase) { ".flac", ".wav", ".ogg", ".mp3", ".opus" };
+    private static readonly HashSet<string> PictureFiles = new(StringComparer.OrdinalIgnoreCase) { ".png", ".jpg", ".jpeg", ".webp", ".bmp" };
 
     /// <summary>
     /// <c>--strip</c>: a copy of each enabled mod (or those <paramref name="named"/>) under <paramref name="outDir"/> to share,
@@ -158,22 +159,27 @@ internal static class ModsCommand
         foreach (var mod in mods)
         {
             string dest = Path.Combine(outDir, mod.Name);
-            if (mod.Scale > 1)
-            {
-                Console.WriteLine($"{mod.Name}: a hi-res mod, its pictures the game's art upscaled: nothing written (share how it was made instead)");
-                continue;
-            }
+            bool hiRes = mod.Scale > 1;
             Console.WriteLine($"{mod.Name} -> {dest}");
-            int audio = 0;
+            // Every folder, even one left empty, so the copy shows where players put their own files.
+            Directory.CreateDirectory(dest);
+            foreach (var dir in Directory.EnumerateDirectories(mod.Folder, "*", SearchOption.AllDirectories))
+                Directory.CreateDirectory(Path.Combine(dest, Path.GetRelativePath(mod.Folder, dir)));
+            int audio = 0, pictures = 0;
             foreach (var file in Directory.EnumerateFiles(mod.Folder, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
             {
                 string rel = Path.GetRelativePath(mod.Folder, file);
                 if (AudioFiles.Contains(Path.GetExtension(file))) { audio++; continue; }
-                string to = Path.Combine(dest, rel);
-                Directory.CreateDirectory(Path.GetDirectoryName(to));
-                File.Copy(file, to, overwrite: true);
+                if (hiRes && PictureFiles.Contains(Path.GetExtension(file))) { pictures++; continue; }
+                if (!Path.GetExtension(file).Equals(".json", StringComparison.OrdinalIgnoreCase) || !Readable(file, Path.Combine(dest, rel)))
+                    File.Copy(file, Path.Combine(dest, rel), overwrite: true);
             }
             if (audio > 0) Console.WriteLine($"  left out {audio} audio file{(audio == 1 ? "" : "s")}: players add their own (mods --check checks them)");
+            if (hiRes)
+            {
+                Console.WriteLine($"  a hi-res mod, its pictures the game's art upscaled: left out {pictures} picture{(pictures == 1 ? "" : "s")}, kept its folders (share how they were made instead)");
+                continue;
+            }
 
             string under = Path.Combine(mod.Folder, "rooms");
             if (!Directory.Exists(under)) continue;
@@ -235,6 +241,21 @@ internal static class ModsCommand
         if (whole > 0) Console.WriteLine($"{whole} picture{(whole == 1 ? "" : "s")} copied as they are, maybe with the game's pixels in them");
         Console.WriteLine(bad == 0 ? "every overlay draws over the game's as the mod drew it" : $"{bad} overlays don't draw as the mod did");
         return bad == 0 ? 0 : 1;
+    }
+
+    /// <summary>
+    /// Writes the json <paramref name="file"/> to <paramref name="to"/> with "×" and apostrophes as themselves where an
+    /// older build wrote "\u00D7" (<see cref="GameMods.JsonText"/>); false, nothing written, when it has comments or
+    /// doesn't parse, so it's copied as it is.
+    /// </summary>
+    private static bool Readable(string file, string to)
+    {
+        System.Text.Json.Nodes.JsonNode json;
+        try { json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(file)); }
+        catch (System.Text.Json.JsonException) { return false; }
+        if (json == null) return false;
+        File.WriteAllText(to, json.ToJsonString(GameMods.JsonText) + "\n");
+        return true;
     }
 
     /// <summary>Whether a mod picture drawn two ways comes out the same; says how it differs when it doesn't.</summary>
