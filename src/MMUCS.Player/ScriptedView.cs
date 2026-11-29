@@ -60,7 +60,7 @@ public sealed class ScriptedView(ScriptedGame game)
     public ScriptedGame Game { get; } = game;
 
     /// <summary>The game file whose mods are drawn: none while the game's image mods are off.</summary>
-    private string ModsOf => Game.ImageModsEnabled ? Game.GameFile : null;
+    private string ModsOf => Game.GameFile;
 
     /// <summary>
     /// Reads the image mods again (after <see cref="ScriptedGame.ReloadMods"/>, or with image mods switched): the room
