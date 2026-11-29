@@ -102,40 +102,6 @@ public sealed class ScriptedGame : IDisposable
     public ComiMusic Music { get; private set; }
     public MixerMusic MusicOutput { get; private set; }
 
-    private volatile bool _musicMods = true;
-
-    /// <summary>
-    /// Whether the music mods beside the game play in place of its tracks (on by default). Switching it reloads
-    /// the track playing, so a mod's gives way to the game's own (or the other way) at once.
-    /// </summary>
-    public bool MusicModsEnabled
-    {
-        get => _musicMods;
-        set
-        {
-            if (_musicMods == value) return;
-            _musicMods = value;
-            MusicOutput?.Reload();
-        }
-    }
-
-    private volatile bool _imageMods = true;
-
-    /// <summary>
-    /// Whether the image mods beside the game (object images, costume cels, hi-res pictures) are drawn in place of its
-    /// own (on by default). Switching reloads them (<see cref="ReloadMods"/>); the player's view reads it too.
-    /// </summary>
-    public bool ImageModsEnabled
-    {
-        get => _imageMods;
-        set
-        {
-            if (_imageMods == value) return;
-            _imageMods = value;
-            ReloadMods();
-        }
-    }
-
     private Func<MusicCue, ImusSound> _musicLoader, _ownMusic;
     private bool _widescreen = true;
 
@@ -167,11 +133,11 @@ public sealed class ScriptedGame : IDisposable
     /// </summary>
     public void ReloadMods()
     {
-        Scripts?.ReplaceCostumeMods(_imageMods && GameFile != null ? CostumeCelMods.Load(GameFile) : null);
+        Scripts?.ReplaceCostumeMods(GameFile != null ? CostumeCelMods.Load(GameFile) : null);
         if (GameFile != null) Widescreen = GameMods.AnyWidescreen(GameFile);
         if (MusicOutput != null && _ownMusic != null)
         {
-            _musicLoader = MixerMusic.WithMods(GameFile, _ownMusic, () => _musicMods);
+            _musicLoader = MixerMusic.WithMods(GameFile, _ownMusic);
             MusicOutput.Reload();
         }
         Changed?.Invoke();
@@ -450,7 +416,7 @@ public sealed class ScriptedGame : IDisposable
     {
         Root = root ?? throw new ArgumentNullException(nameof(root));
         GameFile = gameFile;
-        Scripts = new ScriptStore(root) { CostumeMods = gameFile == null || !_imageMods ? null : CostumeCelMods.Load(gameFile) };
+        Scripts = new ScriptStore(root) { CostumeMods = gameFile == null ? null : CostumeCelMods.Load(gameFile) };
         _widescreen = gameFile == null || GameMods.AnyWidescreen(gameFile);
         Music = null;
         MusicOutput = null;
@@ -462,7 +428,7 @@ public sealed class ScriptedGame : IDisposable
         if (MusicTable.Load(gameFile) is { } table)
         {
             var own = _ownMusic = MixerMusic.FromBundles(gameFile);
-            _musicLoader = MixerMusic.WithMods(gameFile, own, () => _musicMods);
+            _musicLoader = MixerMusic.WithMods(gameFile, own);
             // Through the field, so ReloadMods can swap in the mods there are now.
             MusicOutput = new MixerMusic(cue => _musicLoader(cue)) { Mixer = _mixer, Own = own };
             Music = new ComiMusic(table, MusicOutput);

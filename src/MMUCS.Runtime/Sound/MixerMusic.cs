@@ -288,9 +288,8 @@ public sealed class MixerMusic(Func<MusicCue, ImusSound> load) : IMusicOutput
     /// <summary>
     /// A loader that plays the music mods beside <paramref name="gameFile"/> (<see cref="MusicMods"/>) in place of
     /// the tracks they map, and <paramref name="fallback"/>'s for the rest (or when a mod's track won't load).
-    /// While <paramref name="enabled"/> says no, it's <paramref name="fallback"/>'s for every track.
     /// </summary>
-    public static Func<MusicCue, ImusSound> WithMods(string gameFile, Func<MusicCue, ImusSound> fallback, Func<bool> enabled = null)
+    public static Func<MusicCue, ImusSound> WithMods(string gameFile, Func<MusicCue, ImusSound> fallback)
     {
         var mods = MusicMods.Load(gameFile);
         foreach (var problem in mods.Problems) Log.Warn($"Music mods: {problem}");
@@ -300,7 +299,7 @@ public sealed class MixerMusic(Func<MusicCue, ImusSound> load) : IMusicOutput
         return cue =>
         {
             int number = cue.FileNumber;
-            if (enabled?.Invoke() == false || !mods.Tracks.TryGetValue(number, out var track)) return fallback(cue);
+            if (!mods.Tracks.TryGetValue(number, out var track)) return fallback(cue);
             lock (cache)
                 if (cache.TryGetValue(number, out var cached)) return cached;
             try
