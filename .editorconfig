@@ -6,3 +6,32 @@ charset = utf-8
 [tests/**.cs]
 # Expected values written inline (Assert.Equal(new[] { 1, 32 }, …)) read better than hoisted fields, and each test runs once.
 dotnet_diagnostic.CA1861.severity = none
+
+[*.cs]
+# The IDE suggestions tools/tidy.sh applies on its own (dotnet format, these ids only).
+# Collection expressions: [1, 2], [], [.. query] for new[] { }, Array.Empty, .ToList()/.ToArray().
+dotnet_diagnostic.IDE0028.severity = suggestion
+dotnet_diagnostic.IDE0300.severity = suggestion
+dotnet_diagnostic.IDE0301.severity = suggestion
+dotnet_diagnostic.IDE0303.severity = suggestion
+dotnet_diagnostic.IDE0304.severity = suggestion
+dotnet_diagnostic.IDE0305.severity = suggestion
+# new() where the type is already written.
+dotnet_diagnostic.IDE0090.severity = suggestion
+# Object initializers, ?. and ?.Invoke, ?? throw.
+dotnet_diagnostic.IDE0017.severity = suggestion
+dotnet_diagnostic.IDE0031.severity = suggestion
+dotnet_diagnostic.IDE1005.severity = suggestion
+dotnet_diagnostic.IDE0270.severity = suggestion
+# Local functions: static when they capture nothing, and in place of a lambda in a var.
+dotnet_diagnostic.IDE0062.severity = suggestion
+dotnet_diagnostic.IDE0039.severity = suggestion
+# readonly fields that are only set in the constructor; tuples taken apart into names.
+dotnet_diagnostic.IDE0044.severity = suggestion
+dotnet_diagnostic.IDE0042.severity = suggestion
+# ArgumentException.ThrowIf… helpers; GC.SuppressFinalize in Dispose.
+dotnet_diagnostic.CA1510.severity = suggestion
+dotnet_diagnostic.CA1512.severity = suggestion
+dotnet_diagnostic.CA1816.severity = suggestion
+# Opcode bytes read better as bytes than as "y"u8.
+dotnet_diagnostic.IDE0230.severity = none

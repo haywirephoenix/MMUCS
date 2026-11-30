@@ -1,0 +1,24 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/tools/tidy.sh --record" }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/tools/tidy.sh --pending >/dev/null 2>&1 || true",
+            "timeout": 180,
+            "statusMessage": "Tidying edited C# files"
+          }
+        ]
+      }
+    ]
+  }
+}
