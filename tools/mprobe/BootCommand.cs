@@ -116,6 +116,7 @@ static class BootCommand
             return done;
         };
         vm.MusicRunning = id => musicOutput != null && musicOutput.Playing == id;
+        vm.Music = musicOutput;
         vm.GroupVolume = groups.Get;
         var sounds = MMUCS.Runtime.ScriptedGame.FollowSaves(loop, effects, voice, music);
         // The F1 menu's save slots and registry settings: a folder given, or none (empty slots, the registry's defaults).
@@ -147,6 +148,7 @@ static class BootCommand
         {
             effects.Update(jiffies);
             voice.Update(jiffies);
+            musicOutput?.Advance(jiffies);
             music?.Refresh();
         };
         bool quit = false;
