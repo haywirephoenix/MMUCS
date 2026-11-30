@@ -61,6 +61,12 @@ usage: mprobe [--game FILE] COMMAND ...
                        the room's objects at their places, and any object frame. --out makes MOD a hi-res
                        mod (mod.json "scale"): MOD/rooms/<room>/background.png (halves stitched), whole
                        object images to MOD/rooms/<room>/objects/, anything else to MOD/_unplaced.
+  actors DIR [--scale N] [--out MOD]
+                       The costume cel each image under DIR (PNG/JPEG, upscaled by N, default 4) stands for:
+                       by the export's names (…/akos_<offset>/cel_NNN.png) where it has them, else by its
+                       picture against every game cel of its size, with the runner-up. --out makes MOD a
+                       hi-res cel mod: MOD/rooms/<room>/costumes/akos_<offset>/cel_NNN.png, the rest in
+                       MOD/_unplaced.
   match TRACK [FILE] [--in DIR] [--chunks]
   match all --out FILE [--in DIR] [--only T,T…]
                        Where game music track TRACK (1100, or a name: Hold1) is in a FLAC, to the sample: its
@@ -163,6 +169,7 @@ try
         "costume" => CostumeCommand.Run(root, argv, TakeOption),
         "mods" => ModsCommand.Run(root, argv, game),
         "backgrounds" => BackgroundsCommand.Run(root, argv, TakeOption),
+        "actors" => ActorsCommand.Run(root, argv, TakeOption),
         "match" => MatchCommand.Run(argv, TakeOption, FindSound, MusicNumbers, game),
         _ => Fail($"unknown command '{argv[0]}'"),
     };
