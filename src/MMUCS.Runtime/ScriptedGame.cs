@@ -118,7 +118,7 @@ public sealed class ScriptedGame : IDisposable
         {
             if (_widescreen == value) return;
             _widescreen = value;
-            if (Vm != null) Vm.ViewWidth = ViewWidth;
+            Vm?.ViewWidth = ViewWidth;
             Changed?.Invoke();
         }
     }
