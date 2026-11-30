@@ -38,6 +38,14 @@ public sealed class ScreenPalette
     /// </summary>
     public byte[] ShadowFactors { get; } = new byte[ShadowSlots * 3];
 
+    /// <summary>
+    /// How much each shadow table brightens instead, for a scale over 256 (room 20's spotlights: 550, about
+    /// ×2.15), an RGB triple for each: the colour-dodge amount 255 − 255·256/scale that multiplies a colour by
+    /// scale/256 (clamped to white), as <see cref="MMUCS.Core.Scumm.AkosShadow"/> takes it; 0 where the table doesn't brighten
+    /// (its <see cref="ShadowFactors"/> are then what it does).
+    /// </summary>
+    public byte[] ShadowGains { get; } = new byte[ShadowSlots * 3];
+
     /// <summary>Goes up each time a colour changes.</summary>
     public int Version { get; private set; }
 
@@ -178,9 +186,15 @@ public sealed class ScreenPalette
         ShadowFactors[slot * 3] = (byte)Math.Clamp(redScale * 255 / 256, 0, 255);
         ShadowFactors[slot * 3 + 1] = (byte)Math.Clamp(greenScale * 255 / 256, 0, 255);
         ShadowFactors[slot * 3 + 2] = (byte)Math.Clamp(blueScale * 255 / 256, 0, 255);
+        ShadowGains[slot * 3] = Gain(redScale);
+        ShadowGains[slot * 3 + 1] = Gain(greenScale);
+        ShadowGains[slot * 3 + 2] = Gain(blueScale);
         for (int i = start; i <= end; i++)
             table[i] = (byte)Nearest(Current[i * 3] * redScale >> 8, Current[i * 3 + 1] * greenScale >> 8, Current[i * 3 + 2] * blueScale >> 8);
     }
+
+    /// <summary>A scale's colour-dodge amount (<see cref="ShadowGains"/>): 0 up to 256, as it doesn't brighten.</summary>
+    private static byte Gain(int scale) => scale <= 256 ? (byte)0 : (byte)Math.Clamp(255 - 255 * 256 / scale, 0, 255);
 
     /// <summary>
     /// The colour nearest R,G,B among 24–254 (ScummVM <c>remapPaletteColor</c>, v8): an exact match (to 6 bits)
