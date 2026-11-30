@@ -17,11 +17,21 @@ with --allow-pictures: check they're your own work and not the game's art (mprob
 
 "description" in a mod.json may be a string or an array of lines, joined with a space; a line ending in "\\n"
 ends there. mods.json gets the joined text.
+
+Tester versions: each tester/<id>/ is packed the same way, then encrypted with the tester key into
+zips/tester/<hash>.bin, and listed in tester.json.enc (encrypted too), which mods.json names as "tester". Only
+someone who has typed the key in the Mods view's Settings sees them or can open them. tester/ itself is never
+committed (.gitignore). The key is read from .tester-key beside this script (also ignored) or MMUCS_TESTER_KEY.
+A tester version shows in place of the public one unless that one is newer. --new-tester-key re-encrypts every tester mod
+with a changed key (the old tester.json.enc can't be read without the old one).
 """
 
 import argparse
 import hashlib
+import hmac
 import io
+import os
+import secrets
 import json
 import re
 import shutil
@@ -40,6 +50,13 @@ KEEP = ".gitkeep"
 AUDIO = {".flac", ".wav", ".ogg", ".mp3", ".opus"}
 PICTURES = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
 STAMP = (1980, 1, 1, 0, 0, 0)  # every entry's date, so a zip of the same files is the same bytes
+TESTER = ROOT / "tester"
+TESTER_INDEX = ROOT / "tester.json.enc"
+TESTER_ZIPS = ZIPS / "tester"
+KEY_FILE = ROOT / ".tester-key"
+MAGIC = b"MMUCSTK1"
+ROUNDS = 200_000
+PUBLISHED = ["mods", "zips", "mods.json", TESTER_INDEX.name]  # what a deploy commits
 
 
 def fail(message):
@@ -137,6 +154,47 @@ def make_zip(mod_id, found):
     return buffer.getvalue()
 
 
+def tester_keys(key, salt):
+    both = hashlib.pbkdf2_hmac("sha256", key.encode("utf-8"), salt, ROUNDS, 64)
+    return both[:32], both[32:]
+
+
+def keystream_xor(enc, nonce, data):
+    """As MMUCS's TesterCrypto: data XOR HMAC-SHA256(enc, nonce + block number as 8 bytes big-endian) for blocks 0, 1, …"""
+    out = bytearray()
+    step = 1 << 20  # a megabyte at a time
+    for at in range(0, len(data), step):
+        chunk = data[at:at + step]
+        first = at // 32
+        stream = b"".join(hmac.digest(enc, nonce + (first + i).to_bytes(8, "big"), "sha256") for i in range((len(chunk) + 31) // 32))
+        out += (int.from_bytes(chunk, "big") ^ int.from_bytes(stream[:len(chunk)], "big")).to_bytes(len(chunk), "big")
+    return bytes(out)
+
+
+def encrypt(data, key):
+    """As MMUCS's TesterCrypto.Encrypt: MAGIC | salt | nonce | ciphertext | HMAC tag."""
+    salt, nonce = secrets.token_bytes(16), secrets.token_bytes(16)
+    enc, mac = tester_keys(key, salt)
+    body = MAGIC + salt + nonce + keystream_xor(enc, nonce, data)
+    return body + hmac.digest(mac, body, "sha256")
+
+
+def decrypt(file, key):
+    """As MMUCS's TesterCrypto.Decrypt; ValueError for a wrong key or a damaged file."""
+    if len(file) < 8 + 32 + 32 or file[:8] != MAGIC:
+        raise ValueError("not a tester file")
+    salt, nonce, body, tag = file[8:24], file[24:40], file[:-32], file[-32:]
+    enc, mac = tester_keys(key, salt)
+    if not hmac.compare_digest(hmac.digest(mac, body, "sha256"), tag):
+        raise ValueError("the tester key doesn't open it")
+    return keystream_xor(enc, nonce, file[40:-32])
+
+
+def tester_key():
+    key = os.environ.get("MMUCS_TESTER_KEY") or (KEY_FILE.read_text(encoding="utf-8") if KEY_FILE.exists() else "")
+    return key.strip()
+
+
 def keep_empty_folders(folder, dry_run):
     """A .gitkeep in each empty folder, so git keeps it."""
     for d in [folder, *sorted(p for p in folder.rglob("*") if p.is_dir())]:
@@ -159,8 +217,8 @@ def pages_url():
     return f"https://{owner}.github.io/" if repo.lower() == f"{owner.lower()}.github.io" else f"https://{owner}.github.io/{repo}/"
 
 
-def wait_for_pages(expect):
-    """Polls the live mods.json until it lists each packed mod at its new version."""
+def wait_for_pages(expect, tester=None):
+    """Polls the live mods.json until it lists each packed mod at its new version, and tester.json.enc until it's the one written."""
     base = pages_url()
     if not base:
         print("no GitHub remote: not waiting for Pages")
@@ -168,20 +226,154 @@ def wait_for_pages(expect):
     url = base + "mods.json"
     print(f"waiting for {url} (Ctrl+C stops waiting; the push is done)")
     deadline = time.time() + 600
+
+    def fetch(address):
+        req = urllib.request.Request(f"{address}?t={int(time.time())}", headers={"Cache-Control": "no-cache"})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return r.read()
+
     while time.time() < deadline:
         try:
-            req = urllib.request.Request(f"{url}?t={int(time.time())}", headers={"Cache-Control": "no-cache"})
-            with urllib.request.urlopen(req, timeout=20) as r:
-                live = {m.get("id"): m.get("version") for m in json.load(r).get("mods", [])}
+            live = {m.get("id"): m.get("version") for m in json.loads(fetch(url)).get("mods", [])}
             behind = {i: v for i, v in expect.items() if live.get(i) != v}
+            if not behind and tester is not None and fetch(base + TESTER_INDEX.name) != tester:
+                behind = {"tester": ""}
             if not behind:
-                print("live: " + ", ".join(f"{i} {v}" for i, v in expect.items()))
+                print("live: " + ", ".join([f"{i} {v}" for i, v in expect.items()] + (["the tester mods"] if tester is not None else [])))
                 return
         except Exception as ex:  # a first deploy 404s for a while
             behind = {"": str(ex)}
         time.sleep(10)
     fail(f"Pages still doesn't serve {', '.join(f'{i} {v}' for i, v in expect.items())} after 10 minutes; "
          "see gh run list, or the repository's Settings ▸ Pages")
+
+
+def read_mod(folder, problems, dry_run):
+    """A mod folder's id, mod.json, version, files and listing, or None (with the problem in problems) when it can't go."""
+    mod_id = folder.name
+    file = folder / "mod.json"
+    if not file.exists():
+        print(f"{mod_id}: no mod.json: left out")
+        return None
+    if not is_folder_name(mod_id):
+        problems.append(f"{mod_id}: not a name a mod folder can have")
+        return None
+    try:
+        mod = json.loads(file.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as ex:
+        problems.append(f"{mod_id}/mod.json: {ex}")
+        return None
+    version = mod.get("version") if isinstance(mod.get("version"), str) and mod["version"] else "1.0.0"
+    keep_empty_folders(folder, dry_run)  # only adds .gitkeeps, which the zips leave out
+    found = contents(folder)
+    audio = [r for r, d in found.items() if d is not None and Path(r).suffix.lower() in AUDIO]
+    if audio:
+        problems.append(f"{mod_id}: audio files aren't published (players add their own): {', '.join(audio)}")
+        return None
+    entry = {
+        "id": mod_id,
+        "name": mod["name"] if isinstance(mod.get("name"), str) and mod["name"] else mod_id,
+        "category": category(mod, folder),
+        "version": version,
+        "description": description(mod),
+    }
+    for field in ("name", "description"):
+        if field not in mod:
+            print(f"{mod_id}: no \"{field}\" in mod.json, the list shows {'the folder name' if field == 'name' else 'nothing'}")
+    return mod_id, version, found, entry
+
+
+def pictures_problem(mod_id, found, args):
+    pictures = [r for r, d in found.items() if d is not None and Path(r).suffix.lower() in PICTURES]
+    if pictures and not args.allow_pictures:
+        return (f"{mod_id}: {len(pictures)} pictures ({', '.join(pictures[:3])}{', …' if len(pictures) > 3 else ''}); "
+                "check they're your own work, not the game's art, then pass --allow-pictures")
+    return None
+
+
+def deploy_tester(args, problems, writes, deletes):
+    """
+    Packs tester/<id>/ into encrypted zips and a new tester.json.enc when they've changed. Returns the tester list's
+    new bytes (b"" to take it down, None when it's as it was) and how many tester mods changed.
+    """
+    folders = sorted((p for p in TESTER.iterdir() if p.is_dir()), key=lambda p: p.name.lower()) if TESTER.is_dir() else []
+    if not folders and not TESTER_INDEX.exists():
+        return None, 0
+    key = tester_key()
+    if not key:
+        problems.append(f"tester mods need the tester key: put it in {KEY_FILE.name} or MMUCS_TESTER_KEY")
+        return None, 0
+    if folders and subprocess.run(["git", "-C", str(ROOT), "check-ignore", "-q", "tester/"]).returncode != 0:
+        problems.append("tester/ isn't in .gitignore, so its unencrypted mods could be committed; add /tester/")
+        return None, 0
+    if any(subprocess.run(["git", "-C", str(ROOT), "check-ignore", "-q", "--no-index", path]).returncode == 0
+           for path in ("zips/tester/x.bin", TESTER_INDEX.name)):
+        problems.append("the encrypted tester files (zips/tester/, tester.json.enc) are ignored by .gitignore, so they wouldn't be "
+                        "published; ignore only the root's tester folder (/tester/, with the leading slash)")
+        return None, 0
+    entries, rekey = {}, False
+    if TESTER_INDEX.exists():
+        try:
+            entries = {m["id"]: m for m in json.loads(decrypt(TESTER_INDEX.read_bytes(), key)).get("mods", []) if isinstance(m, dict) and "id" in m}
+        except ValueError:
+            if not args.new_tester_key:
+                problems.append(f"{TESTER_INDEX.name} doesn't open with this tester key; --new-tester-key re-encrypts every tester mod with it")
+                return None, 0
+            rekey = True
+            print(f"{TESTER_INDEX.name}: re-encrypting every tester mod with the new key")
+    changed = 0
+    written = set()
+    for folder in folders:
+        read = read_mod(folder, problems, args.dry_run)
+        if read is None:
+            continue
+        mod_id, version, found, entry = read
+        data = make_zip(mod_id, found)
+        sha = hashlib.sha256(data).hexdigest()
+        old = entries.get(mod_id)
+        if old and old.get("version") == version and old.get("sha256") == sha and not args.force and not rekey:
+            listing = {k: old.get(k) for k in entry}
+            if listing != entry:
+                print(f"tester {mod_id} {version}: files as published; its listing changes")
+                old.update(entry)
+                changed += 1
+            else:
+                print(f"tester {mod_id} {version}: as published")
+            written.add(old.get("zip"))
+            continue
+        if old and not args.force and not rekey and not is_newer(version, old.get("version", "")):
+            problems.append(f"tester {mod_id}: changed since {old.get('version')} was published; raise \"version\" in "
+                            f"tester/{mod_id}/mod.json (or --force to replace {version} as it is)")
+            continue
+        problem = pictures_problem(mod_id, found, args)
+        if problem:
+            problems.append("tester " + problem)
+            continue
+        zip_rel = f"zips/tester/{sha[:16]}.bin"  # a name that says nothing of the mod
+        entry.update({"zip": zip_rel, "sha256": sha, "size": len(data)})
+        was = f" (was {old.get('version')})" if old else " (new)"
+        print(f"tester {mod_id} {version}{was}: {zip_rel}, {len(data) / 1024:.1f} KB, encrypted")
+        writes.append((ROOT / zip_rel, None if args.dry_run else encrypt(data, key)))
+        written.add(zip_rel)
+        entries[mod_id] = entry
+        changed += 1
+    ids = {f.name for f in folders if (f / "mod.json").exists()}
+    for mod_id in sorted(set(entries) - ids, key=str.lower):
+        if args.prune:
+            entries.pop(mod_id)
+            print(f"tester {mod_id}: no folder under tester/: taken out of {TESTER_INDEX.name}")
+            changed += 1
+        else:
+            print(f"tester {mod_id}: in {TESTER_INDEX.name} without a folder under tester/: kept (--prune takes it out)")
+            written.add(entries[mod_id].get("zip"))
+    if TESTER_ZIPS.is_dir():
+        deletes.extend(f for f in sorted(TESTER_ZIPS.iterdir()) if f"zips/tester/{f.name}" not in written)
+    if not changed:
+        return None, 0
+    if not entries:
+        return b"", changed
+    listing = {"mods": sorted(entries.values(), key=lambda m: m["id"].lower())}
+    return encrypt(json.dumps(listing, indent=2, ensure_ascii=False).encode("utf-8"), key), changed
 
 
 def deploy(args):
@@ -194,37 +386,11 @@ def deploy(args):
 
     folders = sorted((p for p in MODS.iterdir() if p.is_dir()), key=lambda p: p.name.lower())
     for folder in folders:
-        mod_id = folder.name
-        file = folder / "mod.json"
-        if not file.exists():
-            print(f"{mod_id}: no mod.json: left out")
+        read = read_mod(folder, problems, args.dry_run)
+        if read is None:
             continue
-        if not is_folder_name(mod_id):
-            problems.append(f"{mod_id}: not a name a mod folder can have")
-            continue
-        try:
-            mod = json.loads(file.read_text(encoding="utf-8"))
-        except json.JSONDecodeError as ex:
-            problems.append(f"{mod_id}/mod.json: {ex}")
-            continue
-        version = mod.get("version") if isinstance(mod.get("version"), str) and mod["version"] else "1.0.0"
-        keep_empty_folders(folder, args.dry_run)  # only adds .gitkeeps, which the zips leave out
-        found = contents(folder)
-        audio = [r for r, d in found.items() if d is not None and Path(r).suffix.lower() in AUDIO]
-        if audio:
-            problems.append(f"{mod_id}: audio files aren't published (players add their own): {', '.join(audio)}")
-            continue
+        mod_id, version, found, entry = read
         old = entries.get(mod_id)
-        entry = {
-            "id": mod_id,
-            "name": mod["name"] if isinstance(mod.get("name"), str) and mod["name"] else mod_id,
-            "category": category(mod, folder),
-            "version": version,
-            "description": description(mod),
-        }
-        for field in ("name", "description"):
-            if field not in mod:
-                print(f"{mod_id}: no \"{field}\" in mod.json, the list shows {'the folder name' if field == 'name' else 'nothing'}")
         old_zip = ROOT / old["zip"] if old and isinstance(old.get("zip"), str) and "://" not in old["zip"] else None
         same_files = old_zip is not None and old_zip.exists() and zip_contents(old_zip) == found
         if old and old.get("version") == version and same_files and not args.force:
@@ -240,10 +406,9 @@ def deploy(args):
             problems.append(f"{mod_id}: changed since {old.get('version')} was published; raise \"version\" in "
                             f"mods/{mod_id}/mod.json (or --force to replace {version} as it is)")
             continue
-        pictures = [r for r, d in found.items() if d is not None and Path(r).suffix.lower() in PICTURES]
-        if pictures and not args.allow_pictures:
-            problems.append(f"{mod_id}: {len(pictures)} pictures ({', '.join(pictures[:3])}{', …' if len(pictures) > 3 else ''}); "
-                            "check they're your own work, not the game's art, then pass --allow-pictures")
+        problem = pictures_problem(mod_id, found, args)
+        if problem:
+            problems.append(problem)
             continue
         data = make_zip(mod_id, found)
         zip_rel = f"zips/{mod_id}-{version}.zip"
@@ -269,30 +434,47 @@ def deploy(args):
         else:
             print(f"{mod_id}: in mods.json without a folder under mods/: kept (--prune takes it out)")
 
+    tester, tester_changed = deploy_tester(args, problems, writes, deletes)
+    if tester is not None:
+        if tester:
+            index["tester"] = TESTER_INDEX.name
+        else:
+            index.pop("tester", None)
+            if TESTER_INDEX.exists():
+                deletes.append(TESTER_INDEX)
+
     if problems:
         for p in problems:
             print(f"problem: {p}", file=sys.stderr)
         fail("nothing written; fix these and run it again")
-    if not changed and not removed:
+    # Files written before but never committed (a .gitignore that hid them, say).
+    uncommitted = git("status", "--porcelain", "--", *PUBLISHED, check=False).strip()
+    if not changed and not removed and not tester_changed and not deletes and not uncommitted:
         print("nothing to deploy")
         return
+    if uncommitted and not changed and not removed and not tester_changed:
+        print("files not yet committed:\n" + uncommitted)
     index["mods"] = sorted(entries.values(), key=lambda m: m["id"].lower())
     if args.dry_run:
         print("dry run: nothing written")
         return
-    ZIPS.mkdir(exist_ok=True)
     for file, data in writes:
+        file.parent.mkdir(parents=True, exist_ok=True)
         file.write_bytes(data)
     for file in deletes:
         file.unlink()
+    if tester:
+        TESTER_INDEX.write_bytes(tester)
     INDEX.write_text(json.dumps(index, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
-    git("add", "-A", "--", "mods", "zips", "mods.json")
+    git("add", "-A", "--", *PUBLISHED)
     if not git("diff", "--cached", "--name-only").strip():
         print("nothing to commit")
         return
-    message = args.message or "mods: " + ", ".join(
-        [f"{i} {v}" + (" listing" if kind == "listing" else "") for i, v, kind in changed] + [f"{i} taken down" for i in removed])
+    message = args.message or "mods: " + ", ".join(  # tester mods unnamed, since the commit is public
+        [f"{i} {v}" + (" listing" if kind == "listing" else "") for i, v, kind in changed] + [f"{i} taken down" for i in removed]
+        + ([f"{tester_changed} tester mod{'s' if tester_changed != 1 else ''}"] if tester_changed else [])) \
+        if changed or removed or tester_changed else "mods: files not yet committed"
     git("commit", "-q", "-m", message)
     print(f"committed: {message}")
     if args.no_push:
@@ -301,7 +483,7 @@ def deploy(args):
     subprocess.run(["git", "-C", str(ROOT), "push", "-q"], check=True)
     print("pushed")
     if not args.no_wait:
-        wait_for_pages({i: v for i, v, _ in changed})
+        wait_for_pages({i: v for i, v, _ in changed}, tester or None)
 
 
 def import_mods(args):
@@ -350,6 +532,7 @@ def main():
     parser.add_argument("--no-wait", action="store_true", help="don't wait for Pages to serve it")
     parser.add_argument("--force", action="store_true", help="repack mods whose version isn't raised")
     parser.add_argument("--prune", action="store_true", help="take mods without a folder under mods/ out of mods.json")
+    parser.add_argument("--new-tester-key", action="store_true", help="re-encrypt every tester mod with a changed tester key")
     parser.add_argument("-m", "--message", help="the commit message (default: mods: <id> <version>, …)")
     args = parser.parse_args()
     if args.command == "import":

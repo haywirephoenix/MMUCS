@@ -7,7 +7,11 @@ mods.json                     the list MMUCS reads
 index.html                    the page people see
 mods/<id>/                    each mod's folder, as it goes in _mods
 zips/<id>-<version>.zip       each mod's folder, zipped (deploy.py writes these)
-deploy.py                     publishes the mods under mods/
+tester/<id>/                  tester versions, never committed (deploy.py encrypts them)
+tester.json.enc               the tester versions' list, encrypted
+zips/tester/<hash>.bin        each tester version's zip, encrypted
+deploy.py                     publishes the mods under mods/ and tester/
+.gitignore                    keeps tester/ and .tester-key out of git
 .nojekyll                     serve the files as they are
 ```
 
@@ -45,6 +49,12 @@ After that, edit the mod in `mods/<id>/`, raise its `version` and run `./deploy.
 
 - **Empty folders** (a music mod's `music/` that players fill, a hi-res mod's rooms) get a `.gitkeep`, since git keeps no empty folders. The zip leaves it out and holds the folder itself, so it's made on install.
 - **Audio** is never published. **Pictures** are published only with `--allow-pictures`: check they're your own work. `mprobe mods --strip` turns object images and costume cels into overlays drawn over the player's own game, so the zips hold only your work. It leaves out a hi-res mod's pictures, which are the game's art upscaled: share how you made those instead.
+
+## Tester versions
+
+Put a mod for testers in `tester/<id>/` (laid out like `mods/<id>/`; it may share a public mod's id) and the tester key in `.tester-key` (or `MMUCS_TESTER_KEY`), then run `./deploy.py`. It zips and encrypts each one into `zips/tester/`, lists them in `tester.json.enc` (encrypted too), and points `mods.json` at that with `"tester"`. Testers type the key in the Mods view's **Settings ▸ Tester key**: the tester versions then show in the list (as *Tester*), in place of public ones unless those are newer. Without the key nothing of them shows, not even their names.
+
+`tester/` and `.tester-key` stay out of git (`.gitignore`); deploy.py won't run tester mods unless `tester/` is ignored. To change the key, run `./deploy.py --new-tester-key` with the new one, and give testers the new key.
 
 Each `mods.json` entry has the zip's SHA-256, and MMUCS checks every download against it. `mprobe mods --pack shared --to <repo>` packs into a repository too, without `mods/` or the version check.
 
