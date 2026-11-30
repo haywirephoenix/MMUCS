@@ -261,7 +261,7 @@ public static class BackgroundMatcher
     }
 
     /// <summary>Gives MOD/mod.json the scale, so the game draws its images as a hi-res mod's, keeping what else it says.</summary>
-    private static void SetScale(string outDir, int scale)
+    internal static void SetScale(string outDir, int scale)
     {
         Directory.CreateDirectory(outDir);
         string file = Path.Combine(outDir, "mod.json");
