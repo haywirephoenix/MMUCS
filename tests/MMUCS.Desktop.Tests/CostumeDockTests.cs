@@ -87,7 +87,7 @@ public class CostumeDockTests(ITestOutputHelper output)
     /// <summary>Cels | Preview | Chores + Palette: the drags below move panels sideways (the default is stacked).</summary>
     private static IRootDock SideBySide(CostumeDockFactory factory)
     {
-        DockLayoutStore.Node Pane(string kind, string id, double share, params string[] panels) =>
+        static DockLayoutStore.Node Pane(string kind, string id, double share, params string[] panels) =>
             new() { Kind = kind, Id = id, Proportion = share, Active = panels[0], Panels = [.. panels] };
         var root = factory.TryRestore(new DockLayoutStore.Node
         {

@@ -72,7 +72,7 @@ public class WalkTests
         Assert.Equal(Actor.NewLeg, a.Moving);
         var path = WalkOut(vm, a);
         Assert.Equal((150, 50), path[^1]);
-        Assert.Equal(new[] { 57, 65, 73 }, path.Take(3).Select(p => p.X)); // a shade under 8 a frame: full size is 255, the fraction carries
+        Assert.Equal([57, 65, 73], path.Take(3).Select(p => p.X)); // a shade under 8 a frame: full size is 255, the fraction carries
         Assert.All(path, p => Assert.Equal(50, p.Y));
         Assert.Equal((2, 90, 0), (a.Walkbox, a.Facing, a.Moving)); // (standing is checked in the game test: without a costume no animation starts)
 

@@ -38,11 +38,11 @@ public class RoomActorsScanTests
             if (part is int v) { b.Add(0x01); b.AddRange(BitConverter.GetBytes(v)); } // push-word
             else if (part is byte[] raw) b.AddRange(raw);
         }
-        return b.ToArray();
+        return [.. b];
     }
 
-    private static readonly byte[] SetActor = { 0xAC, 0x7A }, SetCostume = { 0xAC, 0x64 }, Elevation = { 0xAC, 0x6E },
-        Put = { 0xA1 }, Add = { 0x0E }, Sub = { 0x0F };
+    private static readonly byte[] SetActor = [0xAC, 0x7A], SetCostume = [0xAC, 0x64], Elevation = [0xAC, 0x6E],
+        Put = [0xA1], Add = [0x0E], Sub = [0x0F];
 
     [Fact]
     public void Constant_sums_are_read_as_positions_and_elevation_lifts_the_drawing()
@@ -91,7 +91,7 @@ public class RoomActorsScanTests
     {
         // start-script 88(local2, 150, third); put-actor local2 at 36,155 in-room current-room
         var dresser = RoomActors.ParamCostumes(Dresser());
-        var caller = Script(0, 88, PushVar(Local2), 150, third, 3, new byte[] { 0x79 },
+        var caller = Script(0, 88, PushVar(Local2), 150, third, 3, "y"u8.ToArray(),
                             PushVar(Local2), 36, 155, PushVar(4), Put);
         var found = Assert.Single(RoomActors.ScanScript(caller, 14, no => no == 88 ? dresser : null));
         Assert.Equal((costume, 36, 155, 16, 88, 150), (found.Costume, found.X, found.Y, found.Anim, found.Via, found.Scale));
@@ -118,7 +118,7 @@ public class RoomActorsScanTests
                        12, 3, new byte[] { 0xA4 });                         // 85: else do-animation 12 3
         var found = Assert.Single(RoomActors.ScanScript(s, 9));
         Assert.Equal(7, found.Anim);
-        Assert.Equal(new[] { 7, 3 }, found.AnimChoices.Select(a => a.Anim));
+        Assert.Equal([7, 3], found.AnimChoices.Select(a => a.Anim));
     }
 
     [Fact]
@@ -133,7 +133,7 @@ public class RoomActorsScanTests
         Assert.False(RoomActors.ScanScript(guarded, 52).Single(p => p.Costume == 267).Passing);
     }
 
-    private static readonly byte[] NeverZClip = { 0xAC, 0x74 }, AlwaysZClip = { 0xAC, 0x75 }, IgnoreBoxes = { 0xAC, 0x76 };
+    private static readonly byte[] NeverZClip = [0xAC, 0x74], AlwaysZClip = [0xAC, 0x75], IgnoreBoxes = [0xAC, 0x76];
 
     [Fact]
     public void The_z_clip_set_while_it_wears_the_costume_counts_even_after_the_placement()
@@ -161,7 +161,7 @@ public class RoomActorsScanTests
         Assert.Equal(RoomActors.ClipByBox, Assert.Single(RoomActors.ScanScript(s255, 10)).Clip);
     }
 
-    private static readonly byte[] FollowBoxes = { 0xAC, 0x77 };
+    private static readonly byte[] FollowBoxes = [0xAC, 0x77];
 
     [Fact]
     public void Always_zclip_minus_one_is_by_box_as_the_engine_keeps_the_clip_in_a_byte()
@@ -200,10 +200,10 @@ public class RoomActorsScanTests
         // barber: if (…) costume 114 else costume 112; always-zclip 3; put-actor 4 at 196,329
         var s = Script(4, SetActor, 114, SetCostume, Jump(0x66, 7), 112, SetCostume, 3, AlwaysZClip, 4, 196, 329, 21, Put);
         var found = RoomActors.ScanScript(s, 21);
-        Assert.Equal(new[] { (112, 3), (114, 3) }, found.Select(f => (f.Costume, f.Clip)).OrderBy(x => x).ToArray());
+        Assert.Equal([(112, 3), (114, 3)], [.. found.Select(f => (f.Costume, f.Clip)).OrderBy(x => x)]);
     }
 
-    private static readonly byte[] XOf = { 0xEB }, YOf = { 0xEC };
+    private static readonly byte[] XOf = [0xEB], YOf = [0xEC];
 
     [Fact]
     public void Elevation_then_a_put_at_y_of_plus_it_keeps_the_picture_and_sorts_by_the_lower_y()
@@ -239,7 +239,7 @@ public class RoomActorsScanTests
     {
         // barber: costume 122 put at 320,240; put-actor 4 in room 0; put-actor 4 back at 196,329 (122 draws Bill meanwhile)
         var s = Script(1, SetActor, 122, SetCostume, 1, 320, 240, 21, Put, 4, 0, 0, 0, Put, 4, 196, 329, 21, Put);
-        Assert.Equal(new[] { 4 }, RoomActors.ScanScript(s, 21).Single(p => p.Costume == 122).Removes);
+        Assert.Equal([4], RoomActors.ScanScript(s, 21).Single(p => p.Costume == 122).Removes);
         // Taken out for good: a scene ending, not the costume drawing it.
         var gone = Script(1, SetActor, 122, SetCostume, 1, 320, 240, 21, Put, 4, 0, 0, 0, Put);
         Assert.Empty(Assert.Single(RoomActors.ScanScript(gone, 21)).Removes);
@@ -274,7 +274,7 @@ public class ZPlanesTests
     {
         var dst = new byte[5];
         // run of 3 x FF, then 2 literal bytes
-        ZPlanes.DecompressStrip(new byte[] { 0x83, 0xFF, 0x02, 0x0F, 0xF0 }, dst, strip: 0, strips: 1, height: 5);
+        ZPlanes.DecompressStrip([0x83, 0xFF, 0x02, 0x0F, 0xF0], dst, strip: 0, strips: 1, height: 5);
         Assert.Equal(new byte[] { 0xFF, 0xFF, 0xFF, 0x0F, 0xF0 }, dst);
     }
 
@@ -298,7 +298,7 @@ public class ZPlanesTests
         room.Data[1 * 4 + 1] = 0xF0;
         var objPlane = new ZPlane(1, 1);
         objPlane.Data[0] = 0x0F;
-        var composed = ZPlanes.Compose(new[] { room }, 1, 32, 2, new[] { (new RoomObject { X = 8, Y = 1, Width = 8, Height = 1 }, new[] { objPlane }) });
+        var composed = ZPlanes.Compose([room], 1, 32, 2, [(new RoomObject { X = 8, Y = 1, Width = 8, Height = 1 }, new[] { objPlane })]);
         Assert.Equal(0xFF, composed[0].Data[1 * 4 + 1]);
     }
 
@@ -309,7 +309,7 @@ public class ZPlanesTests
         Array.Fill(room.Data, (byte)0xFF);
         var objPlane = new ZPlane(1, 1); // one empty strip: clears the room's mask there
         var obj = new RoomObject { X = 8, Y = 1, Width = 8, Height = 1, MaskOr = false };
-        var composed = ZPlanes.Compose(new[] { room, room }, 2, 32, 2, new[] { (obj, new[] { objPlane, null }) });
+        var composed = ZPlanes.Compose([room, room], 2, 32, 2, [(obj, new[] { objPlane, null })]);
         Assert.False(composed[0].IsSet(8, 1));  // plane 1: the object's empty strip
         Assert.True(composed[0].IsSet(8, 0));   // above the object: the room's
         Assert.True(composed[1].IsSet(8, 1));   // plane 2: the object has none, the room's stays
@@ -338,7 +338,7 @@ public class ReviewMarksTests : IDisposable
     };
 
     private static MMUCS.Core.ReviewMark Mark(string note, params MMUCS.Core.ReviewTarget[] targets) =>
-        new() { Room = 14, Note = note, Targets = targets.ToList() };
+        new() { Room = 14, Note = note, Targets = [.. targets] };
 
     [Fact]
     public void Marks_are_saved_numbered_and_replaced_for_the_same_set_of_things()
@@ -435,7 +435,7 @@ public class PlacementTimingTests
 {
     // A setup script: a top-level line, a line inside an if, and a line inside a cut-scene block.
     private static readonly ScriptLine[] Lines =
-    {
+    [
         new(0, 0, "actor 18 costume 80"),
         new(10, 0, "put-actor 18 at 1460,0 in-room 15"),
         new(20, 0, "if (bit44) {"),
@@ -446,7 +446,7 @@ public class PlacementTimingTests
         new(60, 2, "put-actor 1 at 925,241 in-room current-room"),
         new(-1, 1, "}"),
         new(-1, 0, "}"),
-    };
+    ];
 
     [Theory]
     [InlineData(true, 12, PlacementTime.OnEntry)]     // top level of a script the room opens with
@@ -465,11 +465,11 @@ public class PlacementTimingTests
             if (part is int v) { b.Add(0x01); b.AddRange(BitConverter.GetBytes(v)); }
             else if (part is byte[] raw) b.AddRange(raw);
         }
-        return b.ToArray();
+        return [.. b];
     }
 
     private static byte[] Op(byte op, int operand) { var b = new byte[5]; b[0] = op; BitConverter.GetBytes(operand).CopyTo(b, 1); return b; }
-    private static readonly byte[] Costume = { 0xAC, 0x64 };
+    private static readonly byte[] Costume = [0xAC, 0x64];
     private const int Bit5 = unchecked((int)0x80000005), CurrentRoom = 31;
 
     [Fact]
@@ -527,11 +527,11 @@ public class WalkboxScaleTests
     public void A_box_scales_by_its_own_scale_or_by_its_slot_interpolated_by_y()
     {
         var slots = new[] { new ScaleSlot(50, 100, 250, 300) };
-        Assert.Equal(12, Walkboxes.ScaleAt(new[] { Box(0, 0), Box(0, 12) }, slots, 1, 5, 5));
-        Assert.Equal(150, Walkboxes.ScaleAt(new[] { Box(0, 0), Box(1, 255) }, slots, 1, 5, 200));
-        Assert.Equal(250, Walkboxes.ScaleAt(new[] { Box(0, 0), Box(1, 255) }, slots, 1, 5, 300));
-        Assert.Equal(255, Walkboxes.ScaleAt(new[] { Box(0, 0), Box(1, 255) }, slots, 1, 5, 400)); // clipped to 255
-        Assert.Equal(255, Walkboxes.ScaleAt(new[] { Box(0, 0), Box(1, 255) }, slots, 5, 5, 5));   // no such box
+        Assert.Equal(12, Walkboxes.ScaleAt([Box(0, 0), Box(0, 12)], slots, 1, 5, 5));
+        Assert.Equal(150, Walkboxes.ScaleAt([Box(0, 0), Box(1, 255)], slots, 1, 5, 200));
+        Assert.Equal(250, Walkboxes.ScaleAt([Box(0, 0), Box(1, 255)], slots, 1, 5, 300));
+        Assert.Equal(255, Walkboxes.ScaleAt([Box(0, 0), Box(1, 255)], slots, 1, 5, 400)); // clipped to 255
+        Assert.Equal(255, Walkboxes.ScaleAt([Box(0, 0), Box(1, 255)], slots, 5, 5, 5));   // no such box
     }
 }
 

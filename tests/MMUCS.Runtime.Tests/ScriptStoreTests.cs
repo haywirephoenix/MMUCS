@@ -122,7 +122,7 @@ public class ScriptStoreTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void A_mod_s_cel_PNG_replaces_the_costume_s_cel_in_its_own_colours_at_its_meta_offset()
+    public async Task A_mod_s_cel_PNG_replaces_the_costume_s_cel_in_its_own_colours_at_its_meta_offset()
     {
         if (Game == null) return;
         var root = Root.Value;
@@ -181,7 +181,8 @@ public class ScriptStoreTests(ITestOutputHelper output)
             var alone = Assert.Single(AkosFrames.CelInPlace(data, 48).Cels);
             Assert.Equal((-565, -185, w), (alone.X, alone.Y, alone.Width));
             Assert.Equal((-552, -185), (Assert.Single(AkosFrames.CelInPlace(game, 48).Cels).X, AkosFrames.CelInPlace(game, 48).Cels[0].Y));
-            Assert.Same(surface, AkosCelCache.GetCachedCelAsync(data, 48, bakeImages: false, cacheDisabled: true, default).GetAwaiter().GetResult().Surface);
+            var cachedCel = await AkosCelCache.GetCachedCelAsync(data, 48, bakeImages: false, cacheDisabled: true, default);
+            Assert.Same(surface, cachedCel.Surface);
         }
         finally { Directory.Delete(dir, true); }
     }

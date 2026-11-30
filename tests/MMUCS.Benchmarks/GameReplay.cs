@@ -56,7 +56,7 @@ public static class GameReplay
         using var surface = SKSurface.Create(new SKImageInfo(1920, 1080, SKColorType.Rgba8888, SKAlphaType.Premul));
         var viewport = new SKRect(0, 0, 1920, 1080);
         var proc = Process.GetCurrentProcess();
-        var seg = new Segment(game, proc);
+        var seg = new Segment(game);
         long nextSample = (long)(every * 60);
         GameFrame last = null;
         var watch = new Stopwatch();
@@ -68,7 +68,7 @@ public static class GameReplay
             if (game.CurrentRoom != seg.Room)
             {
                 seg.Print(proc, "");
-                seg = new Segment(game, proc);
+                seg = new Segment(game);
             }
             for (int k = 0; k < presents; k++)
             {
@@ -113,28 +113,17 @@ public static class GameReplay
     }
 
     /// <summary>A stretch of one room: frame costs and memory from its start.</summary>
-    private sealed class Segment
+    private sealed class Segment(ScriptedGame game)
     {
-        private readonly ScriptedGame _game;
-        private readonly long _jiffy;
-        private readonly int _palette;
-        private readonly long _allocated;
-        private readonly int[] _gcs;
+        private readonly ScriptedGame _game = game;
+        private readonly long _jiffy = game.Loop?.Jiffies ?? 0;
+        private readonly int _palette = game.Vm?.Palette.Version ?? 0;
+        private readonly long _allocated = GC.GetTotalAllocatedBytes();
+        private readonly int[] _gcs = [GC.CollectionCount(0), GC.CollectionCount(1), GC.CollectionCount(2)];
         private readonly TimeSpan _paused = GC.GetTotalPauseDuration();
-        public int Room { get; }
+        public int Room { get; } = game.CurrentRoom;
         private int _count;
         private double _capture, _captureMax, _draw, _drawMax;
-
-        public Segment(ScriptedGame game, Process proc)
-        {
-            _game = game;
-            Room = game.CurrentRoom;
-            _jiffy = game.Loop?.Jiffies ?? 0;
-            _palette = game.Vm?.Palette.Version ?? 0;
-            _allocated = GC.GetTotalAllocatedBytes();
-            _gcs = [GC.CollectionCount(0), GC.CollectionCount(1), GC.CollectionCount(2)];
-        }
-
         private GameFrame _last;
 
         public void Add(double capture, double draw, GameFrame frame)

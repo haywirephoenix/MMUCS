@@ -23,19 +23,19 @@ var benchmarks = new (string Name, string About, Action Run)[]
 
 string name = args.Length > 0 ? args[0] : null;
 string game = args.Length > 1 ? args[1] : Environment.GetEnvironmentVariable("MMUCS_GAME");
-var chosen = name == "all" ? benchmarks.Where(b => b.Name is not ("audio" or "replay")).ToArray() : benchmarks.Where(b => b.Name == name).ToArray();
+var chosen = name == "all" ? [.. benchmarks.Where(b => b.Name is not ("audio" or "replay"))] : benchmarks.Where(b => b.Name == name).ToArray();
 if (chosen.Length == 0 || string.IsNullOrEmpty(game) || !File.Exists(game))
 {
     Console.WriteLine("usage: MMUCS.Benchmarks <benchmark|all> [path/to/COMI.LA0]   (or set MMUCS_GAME)");
-    foreach (var b in benchmarks) Console.WriteLine($"  {b.Name,-9} {b.About}");
+    foreach (var (Name, About, Run) in benchmarks) Console.WriteLine($"  {Name,-9} {About}");
     return string.IsNullOrEmpty(name) ? 0 : 1;
 }
 
 Host.GameFile = game;
-foreach (var b in chosen)
+foreach (var (Name, About, Run) in chosen)
 {
-    Console.WriteLine($"── {b.Name}: {b.About}");
-    b.Run();
+    Console.WriteLine($"── {Name}: {About}");
+    Run();
     Console.WriteLine();
 }
 return 0;

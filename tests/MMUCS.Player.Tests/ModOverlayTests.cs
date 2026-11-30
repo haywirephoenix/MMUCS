@@ -35,7 +35,8 @@ public class ModOverlayTests
         // second, changes its third and adds one below.
         var game = Surface(3, 1, 1, 2, 3);
         var modded = Surface(3, 2, 2, 9, 0, 0, 0, 5);
-        uint Colour(byte v) => v == 0 ? 0 : 0xFF000000u | v;
+        static uint Colour(byte v) => v == 0 ? 0 : 0xFF000000u | v;
+
         var argb = modded.Pixels.Select(Colour).ToArray();
         // The game's image starts left of the mod's: the overlay is widened by a column to erase its first pixel.
         var stripped = ModOverlay.Strip(argb, modded, game, -1, 0, 0);

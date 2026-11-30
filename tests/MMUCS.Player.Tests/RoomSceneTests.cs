@@ -88,7 +88,7 @@ public class RoomSceneTests
 
             // Drawn smaller than the game (a small window), it blends neighbouring game pixels as a filtered image does
             // (within Skia's own rounding on the CPU).
-            SKBitmap Small(RoomScene scene)
+            static SKBitmap Small(RoomScene scene)
             {
                 var bitmap = new SKBitmap(10, 5);
                 using var canvas = new SKCanvas(bitmap);
@@ -284,7 +284,7 @@ public class RoomSceneTests
         try
         {
             File.WriteAllText(Path.Combine(dir, "_mods", "Upscaled", "mod.json"), """{ "enabled": true, "scale": 2 }""");
-            void Png(string file, int w, int h, Func<int, int, (byte, byte, byte)> colour)
+            static void Png(string file, int w, int h, Func<int, int, (byte, byte, byte)> colour)
             {
                 var rgba = new byte[w * h * 4];
                 for (int y = 0; y < h; y++)

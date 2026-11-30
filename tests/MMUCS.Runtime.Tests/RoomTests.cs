@@ -66,7 +66,7 @@ public class RoomTests
     public void Leaving_ends_the_room_s_scripts_but_not_global_ones()
     {
         // In room 4: a looping local script and a looping global one, each counting a variable up.
-        var loop = (int v) => new Asm().Label("top").Op(0x6e, v).Break().Jump(0x66, "top");
+        static Asm loop(int v) => new Asm().Label("top").Op(0x6e, v).Break().Jump(0x66, "top");
         var vm = Machine(loop(100).Local(4, 2000), loop(101).Global(20), new Asm().Mark(0).End().Entry(5));
         vm.CurrentRoom = 4;
         vm.RunScript(2000);

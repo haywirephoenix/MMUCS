@@ -105,8 +105,10 @@ public class DefaultLayoutTests
     [Fact]
     public void Hidden_objects_panel_is_saved_and_restored_hidden()
     {
-        var room = new RoomViewModel();
-        room.ShowObjectsPanel = false;
+        var room = new RoomViewModel
+        {
+            ShowObjectsPanel = false
+        };
         Assert.False(room.ViewerLayout.IsPanelShown(RoomDockFactory.ObjectsId));
 
         // Capture it as the layout file does, then rebuild.

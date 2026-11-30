@@ -18,7 +18,11 @@ public class ModRepositoryTests : IDisposable
 
     public ModRepositoryTests() => Directory.CreateDirectory(_dir);
 
-    public void Dispose() => Directory.Delete(_dir, true);
+    public void Dispose()
+    {
+        Directory.Delete(_dir, true);
+        GC.SuppressFinalize(this);
+    }
 
     private static ZipArchive Zip(params (string Name, string Text)[] files)
     {

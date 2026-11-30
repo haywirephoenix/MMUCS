@@ -191,14 +191,19 @@ public class MusicTests
     }
 
     [Fact]
-    public void Room_11_s_wait_for_a_sound_waits_a_frame_at_a_time()
+    public async Task Room_11_s_wait_for_a_sound_waits_a_frame_at_a_time()
     {
         // local 2016's loop: sound-kludge, then straight back (no break-here).
         var wait = new Asm().Label("loop").List(12, 5, 1792, 127).Op(0xb2).Jump(0x66, "loop").End().Local(11, 2016);
         var vm = new ScriptVm(ScriptStore.Of(wait), new VmState(GameLimits.Comi)) { CurrentRoom = 11 };
         int sent = 0;
         vm.SoundKludge = _ => { sent++; return true; };
-        Assert.True(Task.Run(() => vm.RunScript(2016)).Wait(5000), "the loop never gave the frame back");
+
+        var runTask = Task.Run(() => vm.RunScript(2016));
+        var completed = await Task.WhenAny(runTask, Task.Delay(5000));
+
+        Assert.True(completed == runTask, "the loop never gave the frame back");
+        await runTask;
         Assert.Equal(1, sent);
     }
 

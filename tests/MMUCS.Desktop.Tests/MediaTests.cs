@@ -155,7 +155,7 @@ public class VoiceLineTests
     {
         var bytes = new byte[] { 1, 2 }.Concat(System.Text.Encoding.ASCII.GetBytes("/BCCB301/IT'S EL"))
             .Concat(new byte[] { 0xFF, 0x03 }).Concat(System.Text.Encoding.ASCII.GetBytes("POLLO!")).Concat(new byte[] { 0, 9 }).ToArray();
-        Assert.Equal(new[] { ("BCCB301", "IT'S EL POLLO!") }, VoiceLines.Strings(bytes));
+        Assert.Equal([("BCCB301", "IT'S EL POLLO!")], VoiceLines.Strings(bytes));
     }
 
     [Fact]

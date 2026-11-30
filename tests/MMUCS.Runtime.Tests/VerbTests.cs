@@ -146,8 +146,8 @@ public class VerbTests
         Seconds(24.5);
 
         // Hold on Wally for the verb coin, and let go over its mouth.
-        var wally = vm.Actors[2].Drawn!.Value;
-        loop.Mouse = ((wally.Left + wally.Right) / 2, (wally.Top + wally.Bottom) / 2);
+        var (Left, Top, Right, Bottom) = vm.Actors[2].Drawn!.Value;
+        loop.Mouse = ((Left + Right) / 2, (Top + Bottom) / 2);
         loop.Press(MouseButton.Left);
         Seconds(0.6);
         loop.Mouse = (315, 285);

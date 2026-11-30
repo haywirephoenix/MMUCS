@@ -11,7 +11,7 @@ public class SubtitleTests
 {
     private static string Game => Environment.GetEnvironmentVariable("MMUCS_GAME") is { } g && File.Exists(g) ? g : null;
 
-    private static byte[] U16(params int[] values) => values.SelectMany(v => new[] { (byte)v, (byte)(v >> 8) }).ToArray();
+    private static byte[] U16(params int[] values) => [.. values.SelectMany(v => new[] { (byte)v, (byte)(v >> 8) })];
 
     /// <summary>A row: its byte length, then the skip/run pairs.</summary>
     private static byte[] Row(params byte[][] parts)
@@ -149,7 +149,7 @@ public class SubtitleTests
 
             // Replace 'A' with a white full-colour pixel 2 wide (and a clear one): it is drawn in the ink's colour.
             using (var fs = File.Create(Path.Combine(fontDir, "glyph", "0065.png")))
-                PngWriter.Write(fs, 2, 1, new byte[] { 255, 255, 255, 255, 0, 0, 0, 0 });
+                PngWriter.Write(fs, 2, 1, [255, 255, 255, 255, 0, 0, 0, 0]);
             var modded = FontPack.Load(fontDir, font);
             Assert.False(modded['A'].IsIndexed);
             Assert.Equal(2f, modded.CharWidth('A'));
@@ -168,15 +168,15 @@ public class SubtitleTests
     public void The_png_reader_reads_what_the_writer_writes()
     {
         var ms = new MemoryStream();
-        PngWriter.WriteIndexed(ms, 3, 2, new byte[] { 0, 1, 2, 2, 1, 0 }, Enumerable.Range(0, 768).Select(i => (byte)i).ToArray(),
-            alpha: new byte[] { 0, 255, 255 });
+        PngWriter.WriteIndexed(ms, 3, 2, [0, 1, 2, 2, 1, 0], Enumerable.Range(0, 768).Select(i => (byte)i).ToArray(),
+            alpha: [0, 255, 255]);
         var indexed = PngReader.Read(ms.ToArray());
         Assert.Equal(new byte[] { 0, 1, 2, 2, 1, 0 }, indexed.Indices);
         Assert.Equal(0u, indexed.Palette[0] >> 24);
         Assert.Equal(0xFF030405u, indexed.Palette[1]);
 
         ms = new MemoryStream();
-        PngWriter.Write(ms, 1, 2, new byte[] { 1, 2, 3, 4, 5, 6, 7, 8 });
+        PngWriter.Write(ms, 1, 2, [1, 2, 3, 4, 5, 6, 7, 8]);
         Assert.Equal(new uint[] { 0x04010203, 0x08050607 }, PngReader.Read(ms.ToArray()).Argb);
     }
 

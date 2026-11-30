@@ -173,7 +173,7 @@ public class ModdingToolsTests
             .Select(a => (Akos: a, Folder: CostumeCelMods.FolderOf(a).Replace('\\', '/'), Cels: Cels(a)))
             .Where(c => c.Cels.Count(Busy) >= 3).Take(2).ToList();
         var (a, b) = (costumes[0], costumes[1]);
-        int[] busyA = Enumerable.Range(0, a.Cels.Length).Where(i => Busy(a.Cels[i])).Take(2).ToArray();
+        int[] busyA = [.. Enumerable.Range(0, a.Cels.Length).Where(i => Busy(a.Cels[i])).Take(2)];
         int celB = Enumerable.Range(0, b.Cels.Length).First(i => Busy(b.Cels[i]));
         const int scale = 2;
 
@@ -261,7 +261,7 @@ public class ModdingToolsTests
         try
         {
             File.WriteAllText(Path.Combine(Directory.CreateDirectory(mod).FullName, "mod.json"), """{ "enabled": true, "name": "Upscaled Icons", "scale": 4 }""");
-            byte[] Picture(byte red)
+            static byte[] Picture(byte red)
             {
                 var px = new byte[4 * 3 * 4];
                 for (int i = 0; i < 12; i++) (px[i * 4], px[i * 4 + 3]) = (i % 2 == 0 ? red : (byte)0, i % 3 == 0 ? (byte)0 : (byte)255);
