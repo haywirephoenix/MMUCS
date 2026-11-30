@@ -20,7 +20,9 @@ public enum UpscaleMethod
 /// mod's scale, in place. The first time a picture is upscaled its game-size original is moved to
 /// <c>_source/&lt;same path&gt;</c>, and every later run reads it from there, so a run can be repeated (another method,
 /// a fix) or done in chunks (<see cref="Options.Start"/>, <see cref="Options.Limit"/>) without enlarging a picture twice.
-/// The mods leave <c>_source</c> alone, as they leave <c>_unplaced</c>.
+/// The mods leave <c>_source</c> alone, as they leave <c>_unplaced</c>. Pictures with the same game-size pixels (a
+/// room's copy on each disc) are upscaled once and the result written to each (<see cref="Distinct"/>), and the
+/// chunks count those once.
 /// </summary>
 public static class Upscaler
 {
@@ -28,9 +30,15 @@ public static class Upscaler
 
     public sealed record Options(UpscaleMethod Method, int Scale, int Start = 0, int? Limit = null);
 
-    /// <summary>One picture done: its place in the whole list, the list's length, its path under the folder, its size
-    /// before and after, and how long it took (or why it failed).</summary>
-    public sealed record Progress(int Index, int Count, string Name, int Width, int Height, int OutWidth, int OutHeight, TimeSpan Time, string Error);
+    /// <summary>One picture done: its place in the list of distinct pictures, that list's length, its path under the
+    /// folder, the other paths with the same game-size picture that got the same result, its size before and after,
+    /// and how long it took (or why it failed).</summary>
+    public sealed record Progress(int Index, int Count, string Name, IReadOnlyList<string> Copies, int Width, int Height, int OutWidth, int OutHeight, TimeSpan Time, string Error);
+
+    /// <summary>Pictures whose game-size pixels are the same (such as a room's copy on each disc, 003_icons and
+    /// 003_icons_comi.la2): <see cref="Name"/>, the first by path, is upscaled and the result written to the
+    /// <see cref="Copies"/> too.</summary>
+    public sealed record Picture(string Name, IReadOnlyList<string> Copies);
 
     /// <summary>The scale <paramref name="modFolder"/>'s mod.json gives, or null.</summary>
     public static int? ModScale(string modFolder)
@@ -57,50 +65,98 @@ public static class Upscaler
         return names.ToList();
     }
 
-    /// <summary>Upscales the pictures from <see cref="Options.Start"/> (0-based), at most <see cref="Options.Limit"/>
-    /// of them, reporting each as it's done. Returns how many failed.</summary>
+    /// <summary>The pictures under <paramref name="modFolder"/> (<see cref="Pictures"/>), those with the same game-size
+    /// pixels made one, in order of their first path. One that won't read stands alone (and fails when upscaled).</summary>
+    public static List<Picture> Distinct(string modFolder)
+    {
+        var groups = new List<(string Name, List<string> Copies)>();
+        var byPixels = new Dictionary<string, int>();
+        foreach (string name in Pictures(modFolder))
+        {
+            string key;
+            try
+            {
+                var png = PngReader.Load(Original(modFolder, name));
+                var argb = png.ToArgb();
+                var bytes = new byte[8 + argb.Length * 4];
+                BitConverter.TryWriteBytes(bytes.AsSpan(0), png.Width);
+                BitConverter.TryWriteBytes(bytes.AsSpan(4), png.Height);
+                Buffer.BlockCopy(argb, 0, bytes, 8, argb.Length * 4);
+                key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+            {
+                key = "unreadable:" + name;
+            }
+            if (byPixels.TryGetValue(key, out int g)) groups[g].Copies.Add(name);
+            else
+            {
+                byPixels[key] = groups.Count;
+                groups.Add((name, []));
+            }
+        }
+        return groups.Select(g => new Picture(g.Name, g.Copies)).ToList();
+    }
+
+    /// <summary>Where <paramref name="name"/>'s game-size original is: in _source once it has been upscaled.</summary>
+    private static string Original(string modFolder, string name)
+    {
+        string source = Path.Combine(modFolder, SourceFolder, name);
+        return File.Exists(source) ? source : Path.Combine(modFolder, name);
+    }
+
+    /// <summary>Upscales the distinct pictures (<see cref="Distinct"/>) from <see cref="Options.Start"/> (0-based), at
+    /// most <see cref="Options.Limit"/> of them, each written to its copies too, reporting each as it's done. Returns
+    /// how many failed.</summary>
     public static int Run(string modFolder, Options options, Action<Progress> report)
     {
         if (options.Method == UpscaleMethod.Xbrz && (options.Scale < XbrzScaler.MinScale || options.Scale > XbrzScaler.MaxScale))
             throw new ArgumentException($"xbrz scales by {XbrzScaler.MinScale} to {XbrzScaler.MaxScale}, not {options.Scale}");
         if (options.Scale < 2) throw new ArgumentException($"scale {options.Scale}: 2 or more");
-        var all = Pictures(modFolder);
+        var all = Distinct(modFolder);
         int end = options.Limit is int limit ? Math.Min(all.Count, options.Start + limit) : all.Count;
         int failed = 0;
         for (int index = options.Start; index < end; index++)
         {
-            string name = all[index];
+            var picture = all[index];
             var sw = System.Diagnostics.Stopwatch.StartNew();
             try
             {
-                var (w, h, ow, oh) = UpscaleOne(modFolder, name, options);
-                report(new Progress(index, all.Count, name, w, h, ow, oh, sw.Elapsed, null));
+                var (w, h, ow, oh) = UpscaleOne(modFolder, picture, options);
+                report(new Progress(index, all.Count, picture.Name, picture.Copies, w, h, ow, oh, sw.Elapsed, null));
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException)
             {
                 failed++;
-                report(new Progress(index, all.Count, name, 0, 0, 0, 0, sw.Elapsed, ex.Message));
+                report(new Progress(index, all.Count, picture.Name, picture.Copies, 0, 0, 0, 0, sw.Elapsed, ex.Message));
             }
         }
         return failed;
     }
 
-    private static (int W, int H, int OW, int OH) UpscaleOne(string modFolder, string name, Options options)
+    private static (int W, int H, int OW, int OH) UpscaleOne(string modFolder, Picture picture, Options options)
     {
-        string target = Path.Combine(modFolder, name);
-        string source = Path.Combine(modFolder, SourceFolder, name);
-        if (!File.Exists(source))
+        // Every copy's original goes to _source first, so each later run finds them all there.
+        foreach (string name in picture.Copies.Prepend(picture.Name))
         {
+            string target = Path.Combine(modFolder, name), source = Path.Combine(modFolder, SourceFolder, name);
+            if (File.Exists(source)) continue;
             Directory.CreateDirectory(Path.GetDirectoryName(source));
             File.Move(target, source);
         }
-        var png = PngReader.Load(source);
+        var png = PngReader.Load(Path.Combine(modFolder, SourceFolder, picture.Name));
         uint[] scaled = Scale(png.ToArgb(), png.Width, png.Height, options.Method, options.Scale);
         int ow = png.Width * options.Scale, oh = png.Height * options.Scale;
-        Directory.CreateDirectory(Path.GetDirectoryName(target));
-        string temp = target + ".tmp";
-        using (var stream = File.Create(temp)) PngWriter.Write(stream, ow, oh, ToRgba(scaled));
-        File.Move(temp, target, overwrite: true);
+        using var encoded = new MemoryStream();
+        PngWriter.Write(encoded, ow, oh, ToRgba(scaled));
+        foreach (string name in picture.Copies.Prepend(picture.Name))
+        {
+            string target = Path.Combine(modFolder, name);
+            Directory.CreateDirectory(Path.GetDirectoryName(target));
+            string temp = target + ".tmp";
+            File.WriteAllBytes(temp, encoded.ToArray());
+            File.Move(temp, target, overwrite: true);
+        }
         return (png.Width, png.Height, ow, oh);
     }
 
