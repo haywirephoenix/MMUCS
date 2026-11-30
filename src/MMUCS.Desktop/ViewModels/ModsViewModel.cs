@@ -29,6 +29,13 @@ public sealed partial class ModsViewModel : ObservableObject, IDisposable
     private bool _fetched, _disposed;
     private CancellationTokenSource _cts = new();
 
+    /// <summary>How many downloads run at once; the rest wait their turn.</summary>
+    private const int MaxDownloads = 3;
+    private readonly SemaphoreSlim _downloadSlots = new(MaxDownloads);
+
+    /// <summary>The downloads queued or under way, by mod id: kept here so they outlive <see cref="Rescan"/>'s new items.</summary>
+    private readonly Dictionary<string, ModDownload> _downloads = new(StringComparer.OrdinalIgnoreCase);
+
     public ModsViewModel(string gameFile, AppSettings settings, GameViewModel game)
     {
         _gameFile = gameFile;
@@ -73,12 +80,9 @@ public sealed partial class ModsViewModel : ObservableObject, IDisposable
     /// <summary>What happened last: a fetch, an install, or why it failed.</summary>
     [ObservableProperty] public partial string Status { get; set; }
 
-    /// <summary>Whether a download or fetch is under way.</summary>
-    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(InstallSelectedCommand), nameof(RefreshRepoCommand))]
+    /// <summary>Whether the repository is being read.</summary>
+    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(RefreshRepoCommand))]
     public partial bool IsBusy { get; set; }
-
-    /// <summary>The share of a download done (0–1).</summary>
-    [ObservableProperty] public partial double Progress { get; set; }
 
     /// <summary>The page shown: 0 the mods, 1 Settings.</summary>
     [ObservableProperty] public partial int ActiveTabIndex { get; set; }
@@ -132,7 +136,7 @@ public sealed partial class ModsViewModel : ObservableObject, IDisposable
         var offered = (_index?.Mods ?? []).GroupBy(e => e.Id, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
         Mods.Clear();
         foreach (string id in installed.Keys.Union(offered.Keys, StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase))
-            Mods.Add(new ModItem(this, installed.GetValueOrDefault(id), offered.GetValueOrDefault(id)));
+            Mods.Add(new ModItem(this, installed.GetValueOrDefault(id), offered.GetValueOrDefault(id), _downloads.GetValueOrDefault(id)));
         OnPropertyChanged(nameof(FilteredMods));
         OnPropertyChanged(nameof(HasModsFolder));
         SelectedMod = Mods.FirstOrDefault(m => m.Id.Equals(selected, StringComparison.OrdinalIgnoreCase));
@@ -202,29 +206,68 @@ public sealed partial class ModsViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void ResetRepository() => RepositoryUrl = ModRepository.DefaultUrl;
 
+    /// <summary>The install button: queues the picked mod's download.</summary>
     [RelayCommand(CanExecute = nameof(CanInstall))]
-    private async Task InstallSelected()
+    private void InstallSelected()
     {
-        if (SelectedMod is not { Offered: { } entry } mod) return;
-        IsBusy = true;
-        Progress = 0;
-        Status = $"Downloading {mod.Name} {entry.Version}…";
+        if (SelectedMod is { } mod) Download(mod);
+    }
+
+    private bool CanInstall() => SelectedMod is { Offered: not null, Download: null };
+
+    /// <summary>
+    /// Queues <paramref name="mod"/>'s download from the repository (nothing if it's already queued). Up to
+    /// <see cref="MaxDownloads"/> run at once; its list entry shows the progress, and the list is read again when it's done.
+    /// </summary>
+    internal void Download(ModItem mod)
+    {
+        if (_disposed || mod.Offered is not { } entry || _downloads.ContainsKey(mod.Id)) return;
+        var download = new ModDownload(CancellationTokenSource.CreateLinkedTokenSource(_cts.Token));
+        _downloads[mod.Id] = download;
+        mod.Download = download;
+        InstallSelectedCommand.NotifyCanExecuteChanged();
+        _ = RunDownloadAsync(mod.Id, mod.Name, entry, download);
+    }
+
+    /// <summary>Stops <paramref name="mod"/>'s download, queued or under way.</summary>
+    internal void CancelDownload(ModItem mod)
+    {
+        if (_downloads.TryGetValue(mod.Id, out var download)) download.Cancel();
+    }
+
+    private async Task RunDownloadAsync(string id, string name, ModRepository.Entry entry, ModDownload download)
+    {
+        bool slot = false;
+        Status = $"{name} {entry.Version} queued";
         try
         {
-            await ModRepository.DownloadAsync(Http, entry, _gameFile, new Progress<double>(p => Progress = p), _cts.Token);
-            Status = $"{mod.Name} {entry.Version} installed";
+            await _downloadSlots.WaitAsync(download.Token);
+            slot = true;
+            download.IsQueued = false;
+            Status = $"Downloading {name} {entry.Version}…";
+            await ModRepository.DownloadAsync(Http, entry, _gameFile, new Progress<double>(p => download.Progress = p), download.Token);
+            Status = $"{name} {entry.Version} installed";
             _game.ReloadMods();
+        }
+        catch (OperationCanceledException) when (download.Token.IsCancellationRequested)
+        {
+            if (!_disposed) Status = $"{name}: download stopped";
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException)
         {
-            Status = $"Couldn't install {mod.Name}: {ex.Message}";
+            Status = $"Couldn't install {name}: {ex.Message}";
             Log.Warn($"Mods: {entry.Zip}: {ex.Message}");
         }
-        finally { IsBusy = false; }
-        if (!_disposed) Rescan();
+        finally
+        {
+            if (slot && !_disposed) _downloadSlots.Release();
+            _downloads.Remove(id);
+            download.Dispose();
+        }
+        if (_disposed) return;
+        Rescan();
+        InstallSelectedCommand.NotifyCanExecuteChanged();
     }
-
-    private bool CanInstall() => !IsBusy && SelectedMod is { Offered: not null };
 
     /// <summary>Makes the _mods folder beside the game.</summary>
     [RelayCommand]
@@ -252,7 +295,24 @@ public sealed partial class ModsViewModel : ObservableObject, IDisposable
         _disposed = true;
         _cts.Cancel();
         _cts.Dispose();
+        _downloadSlots.Dispose();
     }
+}
+
+/// <summary>A mod's download, queued or under way: what its list entry's bar and status show.</summary>
+public sealed partial class ModDownload(CancellationTokenSource cts) : ObservableObject, IDisposable
+{
+    public CancellationToken Token { get; } = cts.Token;
+
+    /// <summary>Waiting for a free slot.</summary>
+    [ObservableProperty] public partial bool IsQueued { get; set; } = true;
+
+    /// <summary>The share downloaded (0–1).</summary>
+    [ObservableProperty] public partial double Progress { get; set; }
+
+    public void Cancel() { try { cts.Cancel(); } catch (ObjectDisposedException) { } }
+
+    public void Dispose() => cts.Dispose();
 }
 
 /// <summary>A mod in the Mods view: installed, offered by the repository, or both.</summary>
@@ -260,14 +320,38 @@ public sealed partial class ModItem : ObservableObject
 {
     private readonly ModsViewModel _owner;
     private bool _enabled;
+    private ModDownload _download;
 
-    public ModItem(ModsViewModel owner, ModRepository.Installed installed, ModRepository.Entry offered)
+    public ModItem(ModsViewModel owner, ModRepository.Installed installed, ModRepository.Entry offered, ModDownload download = null)
     {
         _owner = owner;
         Installed = installed;
         Offered = offered;
-        _enabled = installed?.Enabled ?? false;
+        Download = download;
+        // A new mod being downloaded shows ticked: it'll be on when it lands.
+        _enabled = installed?.Enabled ?? download != null;
     }
+
+    /// <summary>Its download, while one is queued or under way.</summary>
+    public ModDownload Download
+    {
+        get => _download;
+        set
+        {
+            if (_download == value) return;
+            if (_download != null) _download.PropertyChanged -= OnDownloadChanged;
+            _download = value;
+            if (value != null) value.PropertyChanged += OnDownloadChanged;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(IsDownloading));
+            OnPropertyChanged(nameof(InstallStatus));
+        }
+    }
+
+    /// <summary>Whether a download is queued or under way, so its entry's bar shows.</summary>
+    public bool IsDownloading => Download != null;
+
+    private void OnDownloadChanged(object sender, System.ComponentModel.PropertyChangedEventArgs e) => OnPropertyChanged(nameof(InstallStatus));
 
     public ModRepository.Installed Installed { get; }
     public ModRepository.Entry Offered { get; }
@@ -285,7 +369,8 @@ public sealed partial class ModItem : ObservableObject
 
     private static string Show(string version) => string.IsNullOrEmpty(version) ? "—" : version;
 
-    public string InstallStatus => !IsInstalled ? "Available" : HasUpdate ? "Update" : Offered == null ? "Local" : "Installed";
+    public string InstallStatus => Download is { } d ? d.IsQueued ? "Queued" : $"{d.Progress:0%}"
+        : !IsInstalled ? "Available" : HasUpdate ? "Update" : Offered == null ? "Local" : "Installed";
 
     /// <summary>What the install button says for it.</summary>
     public string InstallLabel => !IsInstalled ? "Install" : HasUpdate ? "Update" : "Reinstall";
@@ -293,19 +378,31 @@ public sealed partial class ModItem : ObservableObject
     /// <summary>The download's size, when the repository gives it.</summary>
     public string Size => Offered is { Size: > 0 } o ? o.Size >= 1 << 20 ? $"{o.Size / (double)(1 << 20):0.#} MB" : $"{Math.Max(1, o.Size / 1024)} KB" : "";
 
-    /// <summary>On or off (its mod.json's "enabled"): switching writes it and shows it in the game.</summary>
+    /// <summary>
+    /// On or off (its mod.json's "enabled"): switching writes it and shows it in the game.
+    /// Ticking one that isn't installed downloads it (on when it lands); unticking it again stops that download.
+    /// </summary>
     public bool IsEnabled
     {
         get => _enabled;
         set
         {
-            if (_enabled == value || !IsInstalled) return;
+            if (_enabled == value) return;
+            if (!IsInstalled)
+            {
+                if (Offered == null) return;
+                _enabled = value;
+                OnPropertyChanged();
+                if (value) _owner.Download(this);
+                else _owner.CancelDownload(this);
+                return;
+            }
             _enabled = value;
             OnPropertyChanged();
             _owner.SetEnabled(this, value);
         }
     }
 
-    /// <summary>Whether its checkbox can be used: it's installed.</summary>
-    public bool CanToggle => IsInstalled;
+    /// <summary>Whether its checkbox can be used: it's installed, or the repository offers it to download.</summary>
+    public bool CanToggle => IsInstalled || Offered != null;
 }

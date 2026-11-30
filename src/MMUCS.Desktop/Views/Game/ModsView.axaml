@@ -29,17 +29,35 @@
                   <Button Grid.Column="3" Content="⚙" Command="{Binding OpenSettingsCommand}" ToolTip.Tip="Open the Settings page" />
                 </Grid>
                 <ListBox Grid.Row="1" ItemsSource="{Binding FilteredMods}" SelectedItem="{Binding SelectedMod}">
+                  <ListBox.Styles>
+                    <!-- The entry's download bar fills the whole row, so the row's padding moves inside it. -->
+                    <Style Selector="ListBoxItem">
+                      <Setter Property="Padding" Value="0" />
+                    </Style>
+                    <Style Selector="ProgressBar.download">
+                      <Setter Property="MinHeight" Value="0" />
+                      <Setter Property="CornerRadius" Value="0" />
+                      <Setter Property="Background" Value="Transparent" />
+                      <Setter Property="Foreground" Value="{DynamicResource SystemControlHighlightAccentBrush}" />
+                      <Setter Property="Opacity" Value="0.3" />
+                    </Style>
+                  </ListBox.Styles>
                   <ListBox.ItemTemplate>
                     <DataTemplate x:DataType="vm:ModItem">
-                      <Grid ColumnDefinitions="60,2*,*,110,80,70">
+                      <Panel>
+                      <!-- Its download's progress, behind the entry while one is queued or under way -->
+                      <ProgressBar Classes="download" Minimum="0" Maximum="1" Value="{Binding Download.Progress, FallbackValue=0}"
+                                   IsVisible="{Binding IsDownloading}" VerticalAlignment="Stretch" HorizontalAlignment="Stretch" />
+                      <Grid ColumnDefinitions="60,2*,*,110,80,70" Margin="12,9,12,12">
                         <CheckBox Grid.Column="0" IsChecked="{Binding IsEnabled}" IsEnabled="{Binding CanToggle}"
-                                  ToolTip.Tip="Switch this mod on or off (its mod.json's enabled). Greyed when it isn't installed." />
+                                  ToolTip.Tip="Switch this mod on or off (its mod.json's enabled). Ticking one that isn't installed downloads it; unticking it again stops the download." />
                         <TextBlock Grid.Column="1" Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                         <TextBlock Grid.Column="2" Text="{Binding Category}" VerticalAlignment="Center" />
                         <TextBlock Grid.Column="3" Text="{Binding Version}" VerticalAlignment="Center" />
                         <TextBlock Grid.Column="4" Text="{Binding InstallStatus}" VerticalAlignment="Center" />
                         <TextBlock Grid.Column="5" Text="{Binding Size}" VerticalAlignment="Center" />
                       </Grid>
+                      </Panel>
                     </DataTemplate>
                   </ListBox.ItemTemplate>
                 </ListBox>
@@ -116,12 +134,9 @@
         </TabItem>
       </TabControl>
 
-      <!-- What happened last, with a download's progress -->
-      <Grid Grid.Row="1" ColumnDefinitions="*,Auto" Margin="0,8,0,0">
-        <TextBlock Grid.Column="0" Text="{Binding Status}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                   Foreground="{DynamicResource SubtleTextBrush}" />
-        <ProgressBar Grid.Column="1" Width="160" Minimum="0" Maximum="1" Value="{Binding Progress}" IsVisible="{Binding IsBusy}" Margin="8,0" />
-      </Grid>
+      <!-- What happened last (each download's progress is on its list entry) -->
+      <TextBlock Grid.Row="1" Margin="0,8,0,0" Text="{Binding Status}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                 Foreground="{DynamicResource SubtleTextBrush}" />
     </Grid>
   </Border>
 </UserControl>
