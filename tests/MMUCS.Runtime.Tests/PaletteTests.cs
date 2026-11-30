@@ -82,6 +82,38 @@ public class PaletteTests
     }
 
     [Fact]
+    public void A_shadow_table_over_256_brightens_as_light()
+    {
+        var p = new ScreenPalette();
+        p.SetShadow(2, 550, 550, 550, 0, 255); // room 20's spotlight beams
+        p.SetShadow(6, 189, 189, 189, 0, 255);
+        Assert.Equal(new byte[] { 255, 255, 255 }, p.ShadowFactors[6..9]);
+        Assert.Equal(new byte[] { 137, 137, 137 }, p.ShadowGains[6..9]); // dodge by 137/255: ×550/256
+        Assert.Equal(new byte[] { 0, 0, 0 }, p.ShadowGains[18..21]);     // a shadow: no gain
+        Assert.Equal(188, p.ShadowFactors[18]);
+    }
+
+    [Fact]
+    public void Room_20_s_spotlight_beams_draw_as_light_not_shadow()
+    {
+        if (Game == null) return;
+        var root = ScummProject.Load(ScummProject.FindRelatedFiles(Game), null);
+        var data = new ScriptStore(root).Costume(107).Data;
+        var frame = AkosFrames.Compose(data, 14 * 8 + 4); // a beam (anim 14), facing south
+        var p = new ScreenPalette();
+        p.SetShadow(2, 550, 550, 550, 0, 255);
+        var lit = new AkosShadow(3, p.ShadowFactors, p.ShadowGains);
+        AkosFrames.Render(data, frame, out _, out _, shadow: lit);
+        Assert.Null(lit.Image);
+        Assert.NotNull(lit.Light);
+
+        var shaded = new AkosShadow(3, p.ShadowFactors); // without the gains, as before: a shade that does nothing
+        AkosFrames.Render(data, frame, out _, out _, shadow: shaded);
+        Assert.NotNull(shaded.Image);
+        Assert.Null(shaded.Light);
+    }
+
+    [Fact]
     public void Room_instructions_change_the_screen_s_colours()
     {
         var code = new Asm()
