@@ -45,7 +45,24 @@ public static class HiResImages
     private static readonly LinkedList<(string File, DateTime Written, SKImage Image)> Kept = [];
 
     /// <summary>The picture in <paramref name="file"/>, or null when it won't decode.</summary>
-    public static SKImage Get(string file)
+    public static SKImage Get(string file) => Get(file, file, () =>
+    {
+        using var encoded = SKImage.FromEncodedData(file);
+        return encoded?.ToRasterImage(ensurePixelData: true);
+    });
+
+    /// <summary>
+    /// A hi-res costume cel's PNG as the game view draws it (<see cref="CostumeCelMods.HiResPixels"/>: its shadow left to the
+    /// game's), or null when it won't decode.
+    /// </summary>
+    public static SKImage Cel(AkosHiResCel cel) => cel == null ? null : Get(cel.File + "#cel", cel.File, () =>
+    {
+        var rgba = CostumeCelMods.HiResPixels(cel);
+        return SKImage.FromPixelCopy(new SKImageInfo(rgba.Width, rgba.Height, SKColorType.Rgba8888, SKAlphaType.Unpremul), rgba.Data, rgba.Stride);
+    });
+
+    /// <summary>The picture kept as <paramref name="key"/> for <paramref name="file"/> as it's written now, else <paramref name="load"/>'s.</summary>
+    private static SKImage Get(string key, string file, Func<SKImage> load)
     {
         DateTime written;
         try { written = File.GetLastWriteTimeUtc(file); }
@@ -53,7 +70,7 @@ public static class HiResImages
         lock (Kept)
         {
             for (var node = Kept.First; node != null; node = node.Next)
-                if (node.Value.File == file && node.Value.Written == written)
+                if (node.Value.File == key && node.Value.Written == written)
                 {
                     Kept.Remove(node);
                     Kept.AddFirst(node);
@@ -61,11 +78,7 @@ public static class HiResImages
                 }
         }
         SKImage image = null;
-        try
-        {
-            using var encoded = SKImage.FromEncodedData(file);
-            image = encoded?.ToRasterImage(ensurePixelData: true);
-        }
+        try { image = load(); }
         catch (Exception ex) { Log.Warn($"Hi-res mod image {file}: {ex.Message}"); }
         if (image == null)
         {
@@ -74,7 +87,7 @@ public static class HiResImages
         }
         lock (Kept)
         {
-            Kept.AddFirst((file, written, image));
+            Kept.AddFirst((key, written, image));
             // Images let go aren't disposed: a frame drawn on another thread may still hold one.
             while (Kept.Count > 1 && Kept.Sum(k => (long)k.Image.Width * k.Image.Height * 4) > MaxBytes) Kept.RemoveLast();
         }

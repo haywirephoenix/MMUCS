@@ -164,16 +164,31 @@ public static class RoomSceneBuilder
     /// it; without, in the costume's room's palette. With <paramref name="shadow"/> its shadow colours draw
     /// as that says (in mode 3, into its layer).
     /// </summary>
+    /// <remarks>With <paramref name="hiRes"/> the picture leaves out what the frame's hi-res mod cels cover (<see cref="HiResFrame"/> draws them).</remarks>
     public static (RgbaImage Image, int OriginX, int OriginY)? CostumeFrame(AkosData data, ScummBlock akos, AkosFrame frame, int scale, bool mirrored,
-        byte[] screen = null, int[] remap = null, AkosShadow shadow = null, CancellationToken token = default)
+        byte[] screen = null, int[] remap = null, AkosShadow shadow = null, CancellationToken token = default, bool hiRes = false)
     {
         if (frame is not { IsEmpty: false }) return null;
         lock (data)
         {
             if (screen == null) AkosParser.UpdatePaletteOnly(data, akos, data.DefaultPaletteIndex);
-            var rgba = AkosFrames.RenderScaled(data, frame, scale, out int ox, out int oy, mirrored, token, screen, remap, shadow);
+            var rgba = AkosFrames.RenderScaled(data, frame, scale, out int ox, out int oy, mirrored, token, screen, remap, shadow, hiRes);
             return rgba == null ? null : (rgba, ox, oy);
         }
+    }
+
+    /// <summary>
+    /// The hi-res mod cels' layer of a costume frame (<see cref="AkosFrames.HiResPlan"/>), over its picture of
+    /// <paramref name="width"/>×<paramref name="height"/> with the origin at <paramref name="originX"/>,<paramref name="originY"/>
+    /// (made by <see cref="CostumeFrame"/> with hiRes), or null when the frame draws none.
+    /// </summary>
+    public static HiResActor HiResFrame(AkosData data, AkosFrame frame, int scale, bool mirrored, int[] remap, bool shadowLayer,
+        int width, int height, int originX, int originY)
+    {
+        if (data.ModCels == null || frame is not { IsEmpty: false }) return null;
+        AkosFrames.HiResFrame plan;
+        lock (data) plan = AkosFrames.HiResPlan(data, frame, scale, mirrored, remap, shadowLayer);
+        return plan == null ? null : HiResActor.Build(plan, width, height, originX, originY);
     }
 
     /// <summary>
@@ -185,7 +200,9 @@ public static class RoomSceneBuilder
     /// colours draw by its shadow mode: in mode 3, as a layer the scene multiplies onto what's under it, or, for
     /// a table that brightens (<paramref name="shadowGains"/>, <see cref="ScreenPalette.ShadowGains"/>), a light layer it dodges on.
     /// With <paramref name="indexed"/> the frames are index images (<see cref="PaletteImages"/>), for a scene with a
-    /// <see cref="RoomScene.Palette"/>: they don't change with the colours, so the cache holds for any palette.
+    /// <see cref="RoomScene.Palette"/>: they don't change with the colours, so the cache holds for any palette. Their hi-res
+    /// mod cels (<see cref="AkosModCel.HiRes"/>) are drawn at their resolution then (<see cref="HiResActor"/>, tinted by the
+    /// palette as it's drawn); without, the cels as they are in game pixels.
     /// </summary>
     public static List<SceneActor> SceneActors(IReadOnlyList<ActorPicture> pictures, int planes,
         Dictionary<string, ActorImage> cache = null, double slide = 1, byte[] screen = null, byte[] shadowFactors = null, bool indexed = false, byte[] shadowGains = null)
@@ -203,9 +220,12 @@ public static class RoomSceneBuilder
             {
                 try
                 {
-                    image = CostumeFrame(p.Costume.Data, p.Costume.Block, p.Frame, p.Scale, p.Mirrored, screen, screen == null ? null : p.Remap, shadow, default) is var (rgba, ox, oy)
+                    var data = p.Costume.Data;
+                    bool hiRes = indexed && data.ModCels != null;
+                    image = CostumeFrame(data, p.Costume.Block, p.Frame, p.Scale, p.Mirrored, screen, screen == null ? null : p.Remap, shadow, default, hiRes) is var (rgba, ox, oy)
                         ? new ActorImage(SkiaImages.Of(rgba), shadow?.Image is { } layer ? SkiaImages.Of(layer) : null, ox, oy,
-                            shadow?.Light is { } light ? SkiaImages.Of(light) : null) : null;
+                            shadow?.Light is { } light ? SkiaImages.Of(light) : null,
+                            hiRes ? HiResFrame(data, p.Frame, p.Scale, p.Mirrored, p.Remap, shadow?.Mode == 3, rgba.Width, rgba.Height, ox, oy) : null) : null;
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
@@ -216,13 +236,16 @@ public static class RoomSceneBuilder
             if (image == null) continue;
             int plane = p.FromBox ? Math.Min(p.ZPlane, planes) : p.ZPlane;
             var (x, y) = Slid(p, slide);
-            list.Add(new SceneActor(image.Image, x - image.OriginX, y - image.OriginY, 1, plane, i, p.Actor, image.Shadow, image.Light));
+            list.Add(new SceneActor(image.Image, x - image.OriginX, y - image.OriginY, 1, plane, i, p.Actor, image.Shadow, image.Light, image.HiRes));
         }
         return list;
     }
 
-    /// <summary>A rendered actor frame: its picture, its shadow and light layers (or null) and where the actor's origin is in them.</summary>
-    public sealed record ActorImage(SKImage Image, SKImage Shadow, int OriginX, int OriginY, SKImage Light = null);
+    /// <summary>
+    /// A rendered actor frame: its picture, its shadow and light layers (or null), where the actor's origin is in them, and its
+    /// hi-res mod cels' layer (or null).
+    /// </summary>
+    public sealed record ActorImage(SKImage Image, SKImage Shadow, int OriginX, int OriginY, SKImage Light = null, HiResActor HiRes = null);
 
     /// <summary>The most an actor moves in a frame and still slides there; further is a jump, drawn where it lands.</summary>
     public const int MaxSlide = 32;

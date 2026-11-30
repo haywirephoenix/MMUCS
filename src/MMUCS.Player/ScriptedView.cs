@@ -33,6 +33,7 @@ public sealed class ScriptedView(ScriptedGame game)
     private readonly Dictionary<(int Object, int Image), RgbaImage> _cursors = [];
     private readonly HashSet<int> _cursorsLoading = []; // objects whose images are loading
     private readonly Dictionary<string, RoomSceneBuilder.ActorImage> _actorImages = [];
+    private const long MaxHiResBytes = 256L << 20; // the most the kept actor frames' hi-res layers take
     private readonly Dictionary<ScreenText, SubtitleOverlay> _texts = [];
     private SubtitleRenderer _textsBy;
     private string _sceneKey, _pendingKey;
@@ -302,7 +303,8 @@ public sealed class ScriptedView(ScriptedGame game)
     /// <summary>The actors as the engine drew them in the last frame, each frame rendered once (in indices, for any colours) and kept while it's shown.</summary>
     private List<SceneActor> SceneActors(RoomScene scene, IReadOnlyList<ActorPicture> pictures)
     {
-        if (_actorImages.Count > 512) _actorImages.Clear();
+        // Hi-res mod cels make big frames: those kept are let go past MaxHiResBytes too.
+        if (_actorImages.Count > 512 || _actorImages.Values.Sum(i => i?.HiRes?.Bytes ?? 0) > MaxHiResBytes) _actorImages.Clear();
         return RoomSceneBuilder.SceneActors(pictures, scene.ZMasks.Count, _actorImages, Game.ActorSlide, _screen, Game.Vm.Palette.ShadowFactors, indexed: true, shadowGains: Game.Vm.Palette.ShadowGains);
     }
 

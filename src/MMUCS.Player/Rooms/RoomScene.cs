@@ -12,9 +12,11 @@ public sealed record SceneObject(RoomObject Object, SKImage Image, int X, int Y,
 /// <summary>
 /// An actor's frame placed in the room: its top left in room pixels, drawn <paramref name="Scale"/> times its
 /// size, cut by z-plane <paramref name="ZPlane"/> (0: none). Actors are drawn in order of
-/// <paramref name="Depth"/> (y before elevation), then <paramref name="Actor"/>.
+/// <paramref name="Depth"/> (y before elevation), then <paramref name="Actor"/>. <paramref name="HiRes"/> is its hi-res mod
+/// cels' layer, drawn over the image (which has holes where they cover), or null.
 /// </summary>
-public sealed record SceneActor(SKImage Image, float X, float Y, float Scale = 1, int ZPlane = 0, int Depth = 0, int Actor = 0, SKImage Shadow = null, SKImage Light = null);
+public sealed record SceneActor(SKImage Image, float X, float Y, float Scale = 1, int ZPlane = 0, int Depth = 0, int Actor = 0, SKImage Shadow = null, SKImage Light = null,
+    HiResActor HiRes = null);
 
 /// <summary>
 /// A room as the engine draws it, ready to draw on any thread: the background, the objects shown in the
@@ -114,9 +116,15 @@ public sealed class RoomScene
     public static void DrawActor(SKCanvas canvas, SceneActor a, SKImage mask, SKSamplingOptions sampling, SKColor? cutColor = null, SKImage palette = null)
     {
         var bounds = SKRect.Create(a.X, a.Y, a.Image.Width * a.Scale, a.Image.Height * a.Scale);
+        // The frame's picture, then its hi-res cels over it (tinted to the screen's colours).
+        void Frame(SKPaint paint)
+        {
+            DrawImage(canvas, a.Image, bounds, sampling, palette, paint);
+            a.HiRes?.Draw(canvas, bounds, palette, paint);
+        }
         if (mask == null)
         {
-            DrawImage(canvas, a.Image, bounds, sampling, palette);
+            Frame(null);
             if (a.Shadow != null) canvas.DrawImage(a.Shadow, bounds, sampling, Multiply);
             if (a.Light != null) canvas.DrawImage(a.Light, bounds, sampling, Dodge);
             return;
@@ -126,12 +134,12 @@ public sealed class RoomScene
             // The hidden pixels in the colour: the frame's shape, tinted, kept only where the mask is.
             canvas.SaveLayer(bounds, null);
             using (var tint = new SKPaint { ColorFilter = SKColorFilter.CreateBlendMode(color, SKBlendMode.SrcIn) })
-                DrawImage(canvas, a.Image, bounds, sampling, palette, tint);
+                Frame(tint);
             using (var keep = new SKPaint { BlendMode = SKBlendMode.DstIn })
                 canvas.DrawImage(mask, 0, 0, keep);
             canvas.Restore();
         }
-        else if (a.Scale == 1)
+        else if (a.Scale == 1 && a.HiRes == null)
         {
             // The frame and its shade cut by the plane once for where they stand (on the CPU, in room pixels),
             // and drawn as they are: no offscreen layers, and nothing cut where the plane has nothing under them.
@@ -141,8 +149,9 @@ public sealed class RoomScene
             if (a.Light != null) canvas.DrawImage(Cut(a.Light, x, y, mask), bounds, sampling, Dodge);
             return;
         }
+        // In a layer the plane's mask cuts, in room pixels (a hi-res frame's cut has the plane's game-pixel edges).
         canvas.SaveLayer(bounds, null);
-        DrawImage(canvas, a.Image, bounds, sampling, palette);
+        Frame(null);
         canvas.DrawImage(mask, 0, 0, MaskOut);
         canvas.Restore();
         // The shade, cut by the same plane, multiplied onto what's under it (the actor included); then the light.
