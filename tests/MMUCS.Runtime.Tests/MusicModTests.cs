@@ -107,6 +107,36 @@ public class MusicModTests
     }
 
     [Fact]
+    public void AModsTrackSwitchedToWithAHookIsPlayedByTheGamesTrackFromWhereItsJumpsGo()
+    {
+        // The song's verses: seqVerse2 switches to the same track with hook 2, and the game's jumps from its
+        // start to verse 2 (2311-Song: frame 358 → "start2"). The mod's track only plays the first verse.
+        var mod = ImusSound.Build(100, 1, 400, [new(0, 400)], [new(400, 0, 0, 500)], [], 400, (_, _) => { }, "/mods/music/Album/41 - Song.flac");
+        var own = ImusSound.Build(100, 1, 400, [new(0, 200), new(200, 200)], [new(10, 200, 2, 0), new(400, 200, 0, 0)], [], 400, (_, _) => { });
+        var music = new MixerMusic(_ => mod) { Own = _ => own };
+        var verse1 = new MusicCue(3, 2311, "seqVerse1", 0, 0, 60, "2311-Song");
+        var verse2 = new MusicCue(2, 2312, "seqVerse2", 0, 2, 60, "2311-Song");
+        music.Start(verse1, 0);
+        SpinWait.SpinUntil(() => { music.Update(); return music.IsLoaded; }, 5000);
+        Assert.Equal("/mods/music/Album/41 - Song.flac", music.Replacement);
+
+        music.Switch(verse2, 1000, samePlace: false, 2);
+        SpinWait.SpinUntil(() => { music.Update(); return music.IsLoaded && music.Current == verse2; }, 5000);
+        Assert.Null(music.Replacement);
+        Assert.Equal(new MusicPlace(verse2, 2, 200), music.Place);
+
+        // A hook the game's track has no jump for: the mod's track plays it, from its start.
+        var verse9 = new MusicCue(2, 2319, "seqSongEnd", 0, 9, 60, "2311-Song");
+        var plain = new MixerMusic(_ => mod) { Own = _ => own };
+        plain.Start(verse1, 0);
+        SpinWait.SpinUntil(() => { plain.Update(); return plain.IsLoaded; }, 5000);
+        plain.Switch(verse9, 1000, samePlace: false, 9);
+        SpinWait.SpinUntil(() => { plain.Update(); return plain.IsLoaded && plain.Current == verse9; }, 5000);
+        Assert.Equal("/mods/music/Album/41 - Song.flac", plain.Replacement);
+        Assert.Equal(new MusicPlace(verse9, 9, 0), plain.Place);
+    }
+
+    [Fact]
     public void BlankEntriesAreLeftToTheGameOtherFieldsAreIgnoredAndFilesAreFoundUnderMusic()
     {
         string dir = Path.Combine(Path.GetTempPath(), "mmucs-mods-" + Guid.NewGuid().ToString("N"));
