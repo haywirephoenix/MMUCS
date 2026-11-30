@@ -72,8 +72,9 @@ usage: mprobe [--game FILE] COMMAND ...
                        the UpscaledIcons template) to the mod.json "scale" (or --scale), in place, a line per
                        picture. xbrz (default, scales 2-6) rounds pixel art's edges; trace draws each colour as
                        smooth shapes, like a vector drawing. The originals go to MOD/_source the first time and
-                       are read from there after, so runs repeat safely. --start (0-based) and --limit pick a
-                       chunk of the sorted list; the last line says where the next chunk starts. Needs no game.
+                       are read from there after, so runs repeat safely. Identical pictures (both discs' copies
+                       of a room) are upscaled once and written to each. --start (0-based) and --limit pick a
+                       chunk of the distinct pictures; the last line says where the next chunk starts. Needs no game.
   match TRACK [FILE] [--in DIR] [--chunks]
   match all --out FILE [--in DIR] [--only T,T…]
                        Where game music track TRACK (1100, or a name: Hold1) is in a FLAC, to the sample: its
