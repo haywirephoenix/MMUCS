@@ -285,9 +285,11 @@ public static class ModRepository
         {
             // Every folder gets its own entry ("WideScreenMod/music/"), so one left empty (the music a player adds,
             // the pictures of a hi-res mod) is still there once installed.
-            foreach (var dir in Directory.EnumerateDirectories(folder, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
+            // _source (the game-size originals the upscaler keeps) is the game's own art: never shared.
+            bool Shared(string path) => !Path.GetRelativePath(folder, path).Replace('\\', '/').Split('/')[0].Equals(Imaging.Upscaling.Upscaler.SourceFolder, StringComparison.Ordinal);
+            foreach (var dir in Directory.EnumerateDirectories(folder, "*", SearchOption.AllDirectories).Where(Shared).Order(StringComparer.Ordinal))
                 zip.CreateEntry($"{id}/{Path.GetRelativePath(folder, dir).Replace('\\', '/')}/");
-            foreach (var file in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
+            foreach (var file in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories).Where(Shared).Order(StringComparer.Ordinal))
                 zip.CreateEntryFromFile(file, $"{id}/{Path.GetRelativePath(folder, file).Replace('\\', '/')}", CompressionLevel.Optimal);
         }
         string sha;
