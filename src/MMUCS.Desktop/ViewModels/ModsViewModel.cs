@@ -28,7 +28,7 @@ public sealed partial class ModsViewModel : ObservableObject, IDisposable
     private ModRepository.Index _index;
     private List<ModRepository.Entry> _tester = [];
     private bool _fetched, _disposed;
-    private CancellationTokenSource _cts = new();
+    private readonly CancellationTokenSource _cts = new();
 
     /// <summary>How many downloads run at once; the rest wait their turn.</summary>
     private const int MaxDownloads = 3;
@@ -286,8 +286,8 @@ public sealed partial class ModsViewModel : ObservableObject, IDisposable
             slot = true;
             download.IsQueued = false;
             Status = $"Downloading {name} {entry.Version}…";
-            await ModRepository.DownloadAsync(Http, entry, _gameFile, new Progress<double>(p => download.Progress = p), download.Token,
-                TesterKey?.Trim());
+            await ModRepository.DownloadAsync(Http, entry, _gameFile, new Progress<double>(p => download.Progress = p),
+                TesterKey?.Trim(), download.Token);
             Status = $"{name} {entry.Version} installed";
             _game.ReloadMods();
         }
@@ -381,9 +381,9 @@ public sealed partial class ModItem : ObservableObject
         set
         {
             if (_download == value) return;
-            if (_download != null) _download.PropertyChanged -= OnDownloadChanged;
+            _download?.PropertyChanged -= OnDownloadChanged;
             _download = value;
-            if (value != null) value.PropertyChanged += OnDownloadChanged;
+            value?.PropertyChanged += OnDownloadChanged;
             OnPropertyChanged();
             OnPropertyChanged(nameof(IsDownloading));
             OnPropertyChanged(nameof(InstallStatus));

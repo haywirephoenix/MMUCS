@@ -248,8 +248,8 @@ public sealed partial class AkosViewModel : ObservableObject
             for (int i = 0; i < data.CelInfos.Length && i < data.CelOffsets.Length; i++)
             {
                 // A mod's cel at its own size.
-                var size = data.ModCels?.GetValueOrDefault(i)?.Surface is { } mod ? (mod.Width, mod.Height) : (data.CelInfos[i].Width, data.CelInfos[i].Height);
-                Cels.Add(new CelItem(i, size.Item1, size.Item2));
+                var (Width, Height) = data.ModCels?.GetValueOrDefault(i)?.Surface is { } mod ? (mod.Width, mod.Height) : (data.CelInfos[i].Width, data.CelInfos[i].Height);
+                Cels.Add(new CelItem(i, Width, Height));
             }
 
             BuildChoreTree(data);

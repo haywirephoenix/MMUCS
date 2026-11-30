@@ -301,7 +301,7 @@ public sealed partial class ModdingToolsViewModel : ObservableObject
             foreach (var mod in report.Mods)
                 CheckRows.Add(new ModCheckRow(mod.Name,
                     $"{mod.Id}{(mod.Version.Length > 0 ? " " + mod.Version : "")} · {mod.Category}{(mod.Enabled ? "" : " · off")}",
-                    mod.Worst, mod.Lines.Select(l => new LevelLine(l.Level, l.Text)).ToList()));
+                    mod.Worst, [.. mod.Lines.Select(l => new LevelLine(l.Level, l.Text))]));
             int warn = report.Mods.Count(m => m.Worst == ModCheck.Level.Warning), bad = report.Mods.Count(m => m.Worst == ModCheck.Level.Problem);
             CheckSummary = report.Mods.Count == 0 ? "No mods." :
                 $"{report.Mods.Count} mod{(report.Mods.Count == 1 ? "" : "s")}: " +

@@ -335,7 +335,7 @@ public partial class MainWindow : Window
 
         _reopenItem.IsChecked = Vm.ReopenLastFileOnStartup;
         _exportItem.IsEnabled = Vm.HasProject;
-        if (_moddingToolsItem != null) _moddingToolsItem.IsEnabled = Vm.HasProject;
+        _moddingToolsItem?.IsEnabled = Vm.HasProject;
         _exportRoomItem.IsEnabled = Vm.Room.HasRoom;
         _exportCelsItem.IsEnabled = Vm.Costume.HasCostume;
     }

@@ -101,8 +101,9 @@ public static class LinuxDesktopEntry
             return Quote(process);
         }
 
-        string dll = typeof(LinuxDesktopEntry).Assembly.Location;
-        return string.IsNullOrEmpty(dll) ? null : Quote(process) + " " + Quote(dll);
+        // Run through dotnet, so not a single-file build: the app's dll sits in the app's folder.
+        string dll = Path.Combine(AppContext.BaseDirectory, typeof(LinuxDesktopEntry).Assembly.GetName().Name + ".dll");
+        return File.Exists(dll) ? Quote(process) + " " + Quote(dll) : null;
     }
 
     /// <summary>Quotes an Exec argument per the Desktop Entry spec (then escapes backslashes for the string value).</summary>

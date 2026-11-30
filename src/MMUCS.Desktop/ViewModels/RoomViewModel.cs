@@ -351,17 +351,17 @@ public sealed partial class RoomViewModel : ObservableObject
         if (state > 0 && obj.ImageCount > 0 && ObimDecoders.TryGetObimInfo(obj.Block, out var info))
         {
             int frame = RoomObjectStates.FrameFor(state, info.TotalFrames > 0 ? info.TotalFrames : 1);
-            var loaded = await ObjectImageAsync(Room, obj, frame, CancellationToken.None);
+            var (Image, X, Y, HiRes) = await ObjectImageAsync(Room, obj, frame, CancellationToken.None);
             if (Room?.Objects.Contains(obj) != true)
             {
                 return; // another room opened meanwhile
             }
 
             var set = new ImageSet();
-            var image = set.Add(loaded.Image?.ToSkImage());
+            var image = set.Add(Image?.ToSkImage());
             if (ObjectLayers != null)
             {
-                ObjectLayers = [.. ObjectLayers.Select(l => ReferenceEquals(l.Object, obj) && !l.IsActorOnly ? l with { Image = image, ImageX = loaded.X, ImageY = loaded.Y, HiRes = loaded.HiRes } : l)];
+                ObjectLayers = [.. ObjectLayers.Select(l => ReferenceEquals(l.Object, obj) && !l.IsActorOnly ? l with { Image = image, ImageX = X, ImageY = Y, HiRes = HiRes } : l)];
                 // The image this one replaces goes with its set when it came from an earlier state change.
                 _stateImages.Remove(obj, out var old);
                 _stateImages[obj] = set;
@@ -473,9 +473,9 @@ public sealed partial class RoomViewModel : ObservableObject
                 if (ObimDecoders.TryGetObimInfo(obj.Block, out var info))
                 {
                     int frame = RoomObjectStates.FrameFor(StateOf(obj), info.TotalFrames > 0 ? info.TotalFrames : 1);
-                    var result = await ObjectImageAsync(room, obj, frame, CancellationToken.None);
-                    image = set.Add(result.Image?.ToSkImage());
-                    (x, y, hiRes) = (result.X, result.Y, result.HiRes);
+                    var (Image, X, Y, HiRes) = await ObjectImageAsync(room, obj, frame, CancellationToken.None);
+                    image = set.Add(Image?.ToSkImage());
+                    (x, y, hiRes) = (X, Y, HiRes);
                 }
                 loaded.Add((obj, set, image, x, y, hiRes));
                 if (!ReferenceEquals(Room, room))
@@ -1339,7 +1339,7 @@ public sealed partial class RoomViewModel : ObservableObject
         lock (modded)
         {
             AkosParser.UpdatePaletteOnly(modded, actor.Akos, modded.DefaultPaletteIndex);
-            var rgba = AkosFrames.RenderScaled(modded, AkosFrames.WithModCels(modded, actor.Frame), actor.Scale, out int ox, out int oy, actor.Mirrored, token);
+            var rgba = AkosFrames.RenderScaled(modded, AkosFrames.WithModCels(modded, actor.Frame), actor.Scale, out int ox, out int oy, actor.Mirrored, token: token);
             return rgba == null ? null : (rgba, actor.X - ox, actor.DrawY - oy);
         }
     }
@@ -1411,14 +1411,14 @@ public sealed partial class RoomViewModel : ObservableObject
                     // switches the room's palette from scripts before it shows one (RoomPalettes).
                     // The image for its state on entry (state N shows image N); the first when it starts hidden.
                     int frame = RoomObjectStates.FrameFor(StateOf(obj), info.TotalFrames > 0 ? info.TotalFrames : 1);
-                    var result = await ObjectImageAsync(room, obj, frame, token);
+                    var (Image, X, Y, HiRes) = await ObjectImageAsync(room, obj, frame, token);
                     if (token.IsCancellationRequested)
                     {
                         return;
                     }
 
-                    rgba = result.Image;
-                    (imageX, imageY, hiRes) = (result.X, result.Y, result.HiRes);
+                    rgba = Image;
+                    (imageX, imageY, hiRes) = (X, Y, HiRes);
                     image = images.Add(rgba?.ToSkImage());
                 }
                 costumes.TryGetValue(obj, out var costume);
