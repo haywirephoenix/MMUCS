@@ -690,9 +690,9 @@ public static class AkosFrames
     /// <summary>
     /// How the game view draws a frame with hi-res mod cels in it (<see cref="AkosModCel.HiRes"/>), in the frame's picture as
     /// <see cref="RenderScaled"/> makes it (<see cref="Width"/>×<see cref="Height"/>, the origin at <see cref="OriginX"/>,<see cref="OriginY"/>):
-    /// the picture, made with <c>hiRes</c>, has holes where the PNGs cover; over it goes a layer <see cref="Scale"/> times its size
-    /// made by <see cref="Steps"/> in order: each PNG drawn where its cel lands, and the pixels of the cels drawn after it
-    /// punched out of what's there, so a limb drawn later stays in front.
+    /// the picture, made with <c>hiRes</c>, has holes where the PNGs cover; over it go <see cref="Steps"/> in order, in a layer
+    /// of their own: each PNG drawn where its cel lands, and the pixels of the cels drawn after it punched out of what's
+    /// there, so a limb drawn later stays in front. <see cref="Scale"/> is the largest of the PNGs' scales.
     /// <see cref="Indices"/> and <see cref="Base"/> say, for each picture pixel a PNG covers, the screen colour it's drawn in
     /// and the colour its PNG was made in (the costume's room's, as the export draws it), so the layer can be tinted as the
     /// colours on the screen change (a fade, a light, the actor's own colours): elsewhere <see cref="Base"/> is see-through.

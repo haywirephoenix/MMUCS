@@ -126,6 +126,7 @@ public sealed class RoomScene
         {
             Frame(null);
             if (a.Shadow != null) canvas.DrawImage(a.Shadow, bounds, sampling, Multiply);
+            a.HiRes?.DrawShadow(canvas, bounds, Multiply);
             if (a.Light != null) canvas.DrawImage(a.Light, bounds, sampling, Dodge);
             return;
         }
@@ -154,12 +155,14 @@ public sealed class RoomScene
         Frame(null);
         canvas.DrawImage(mask, 0, 0, MaskOut);
         canvas.Restore();
-        // The shade, cut by the same plane, multiplied onto what's under it (the actor included); then the light.
-        foreach (var (layer, blend) in new[] { (a.Shadow, Multiply), (a.Light, Dodge) })
+        // The shade (the hi-res cels' own with it), cut by the same plane, multiplied onto what's under it (the actor
+        // included); then the light.
+        foreach (var (layer, blend, hiRes) in new[] { (a.Shadow, Multiply, a.HiRes is { HasShadow: true }), (a.Light, Dodge, false) })
         {
-            if (layer == null) continue;
+            if (layer == null && !hiRes) continue;
             canvas.SaveLayer(bounds, blend);
-            canvas.DrawImage(layer, bounds, sampling);
+            if (layer != null) canvas.DrawImage(layer, bounds, sampling);
+            if (hiRes) a.HiRes.DrawShadow(canvas, bounds, null);
             canvas.DrawImage(mask, 0, 0, MaskOut);
             canvas.Restore();
         }
