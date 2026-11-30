@@ -260,19 +260,8 @@ public static class BackgroundMatcher
         };
     }
 
-    /// <summary>Gives MOD/mod.json the scale, so the game draws its images as a hi-res mod's, keeping what else it says.</summary>
-    internal static void SetScale(string outDir, int scale)
-    {
-        Directory.CreateDirectory(outDir);
-        string file = Path.Combine(outDir, "mod.json");
-        System.Text.Json.Nodes.JsonObject json = null;
-        if (File.Exists(file))
-            try { json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(file)) as System.Text.Json.Nodes.JsonObject; }
-            catch (System.Text.Json.JsonException) { }
-        json ??= new() { ["enabled"] = true };
-        json["scale"] = scale;
-        File.WriteAllText(file, json.ToJsonString(GameMods.JsonText) + "\n");
-    }
+    /// <summary>Gives MOD/mod.json the scale (<see cref="GameMods.SetScale"/>).</summary>
+    internal static void SetScale(string outDir, int scale) => GameMods.SetScale(outDir, scale);
 
     private static List<RoomData> LoadRooms(ScummBlock root, CancellationToken cancel)
     {

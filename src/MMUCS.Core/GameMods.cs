@@ -42,6 +42,21 @@ public static class GameMods
     /// <summary>Whether an enabled mod beside <paramref name="gameFile"/> turns on the widescreen view (<see cref="Mod.Widescreen"/>).</summary>
     public static bool AnyWidescreen(string gameFile) => Load(gameFile).Any(m => m.Enabled && m.Widescreen);
 
+    /// <summary>Gives <paramref name="modFolder"/>/mod.json the scale, so the game draws its pictures as a hi-res mod's,
+    /// keeping what else it says; a new one is turned on.</summary>
+    public static void SetScale(string modFolder, int scale)
+    {
+        Directory.CreateDirectory(modFolder);
+        string file = Path.Combine(modFolder, "mod.json");
+        System.Text.Json.Nodes.JsonObject json = null;
+        if (File.Exists(file))
+            try { json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(file)) as System.Text.Json.Nodes.JsonObject; }
+            catch (JsonException) { }
+        json ??= new() { ["enabled"] = true };
+        json["scale"] = scale;
+        File.WriteAllText(file, json.ToJsonString(JsonText) + "\n");
+    }
+
     /// <summary>The mods folder for <paramref name="gameFile"/>: "_mods" beside it, or null without a game file.</summary>
     public static string Folder(string gameFile) =>
         string.IsNullOrEmpty(gameFile) || Path.GetDirectoryName(Path.GetFullPath(gameFile)) is not { } dir

@@ -98,6 +98,13 @@ public static class Upscaler
         return groups.Select(g => new Picture(g.Name, g.Copies)).ToList();
     }
 
+    /// <summary>How many of the pictures have been upscaled already (their originals are in _source).</summary>
+    public static int Upscaled(string modFolder)
+    {
+        string source = Path.Combine(modFolder, SourceFolder);
+        return Directory.Exists(source) ? Directory.EnumerateFiles(source, "*.png", SearchOption.AllDirectories).Count() : 0;
+    }
+
     /// <summary>Where <paramref name="name"/>'s game-size original is: in _source once it has been upscaled.</summary>
     private static string Original(string modFolder, string name)
     {
@@ -107,8 +114,8 @@ public static class Upscaler
 
     /// <summary>Upscales the distinct pictures (<see cref="Distinct"/>) from <see cref="Options.Start"/> (0-based), at
     /// most <see cref="Options.Limit"/> of them, each written to its copies too, reporting each as it's done. Returns
-    /// how many failed.</summary>
-    public static int Run(string modFolder, Options options, Action<Progress> report)
+    /// how many failed. <paramref name="cancel"/> stops it between pictures.</summary>
+    public static int Run(string modFolder, Options options, Action<Progress> report, System.Threading.CancellationToken cancel = default)
     {
         if (options.Method == UpscaleMethod.Xbrz && (options.Scale < XbrzScaler.MinScale || options.Scale > XbrzScaler.MaxScale))
             throw new ArgumentException($"xbrz scales by {XbrzScaler.MinScale} to {XbrzScaler.MaxScale}, not {options.Scale}");
@@ -118,6 +125,7 @@ public static class Upscaler
         int failed = 0;
         for (int index = options.Start; index < end; index++)
         {
+            cancel.ThrowIfCancellationRequested();
             var picture = all[index];
             var sw = System.Diagnostics.Stopwatch.StartNew();
             try

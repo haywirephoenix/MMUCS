@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using MMUCS.Core.Audio;
 using MMUCS.Core.Scumm;
+using Copies = System.Collections.Generic.Dictionary<string, (string Folder, MMUCS.Core.Scumm.RoomModel Room)>;
 
 namespace MMUCS.Core;
 
@@ -81,10 +82,17 @@ public sealed class ModCheck
         progress?.Report("reading the game's rooms");
         var rooms = new Dictionary<string, RoomModel>(StringComparer.OrdinalIgnoreCase);
         var costumes = new Dictionary<string, ScummBlock>(StringComparer.OrdinalIgnoreCase);
+        // The export's folders for a room's later copies (the same room on the other disc, "003_icons_comi.la2"),
+        // with the folder the game reads for every copy: the mods' pictures there are never drawn.
+        var copies = new Copies(StringComparer.OrdinalIgnoreCase);
+        foreach (var (_, room, folder, baseName) in ScummExporters.RoomFolders(root))
+        {
+            if (folder == baseName) rooms.TryAdd(folder, room);
+            else copies[folder] = (baseName, room);
+        }
         foreach (var lflf in root.FindChildrenRecursive(ScummTag.LFLF))
         {
             cancel.ThrowIfCancellationRequested();
-            if (RoomModel.TryCreate(lflf, out var room)) rooms.TryAdd(ScummExporters.RoomFolderName(room), room);
             foreach (var akos in lflf.Children.Where(c => c.Tag == ScummTag.AKOS))
                 if (CostumeCelMods.FolderOf(akos) is { } f) costumes.TryAdd(f.Replace('\\', '/'), akos);
         }
@@ -98,13 +106,13 @@ public sealed class ModCheck
         Music(check, gameFile, verifyAudio, Of, Problems, progress, cancel);
         cancel.ThrowIfCancellationRequested();
         progress?.Report("object images");
-        ObjectImages(check, gameFile, rooms, Of, Problems);
+        ObjectImages(check, gameFile, rooms, copies, Of, Problems);
         cancel.ThrowIfCancellationRequested();
         progress?.Report("costume cels");
         CostumeCels(check, gameFile, costumes, Of, Problems, cancel);
         cancel.ThrowIfCancellationRequested();
         progress?.Report("hi-res images");
-        HiRes(check, gameFile, rooms, all, Of, Problems);
+        HiRes(check, gameFile, rooms, copies, all, Of, Problems);
 
         foreach (var (mod, m) in check.Mods.Zip(all).Where(p => p.First.Enabled && p.First.Lines.Count == 0))
             mod.Add(Level.Note, "Nothing the game uses: no tracks, no rooms/ folder and no widescreen switch.");
@@ -154,7 +162,7 @@ public sealed class ModCheck
         }
     }
 
-    private static void ObjectImages(ModCheck check, string gameFile, Dictionary<string, RoomModel> rooms, Func<string, Mod> of, Action<IEnumerable<string>, Level> problems)
+    private static void ObjectImages(ModCheck check, string gameFile, Dictionary<string, RoomModel> rooms, Copies copies, Func<string, Mod> of, Action<IEnumerable<string>, Level> problems)
     {
         var images = ObjectImageMods.Load(gameFile);
         foreach (string name in images.Mods)
@@ -162,6 +170,7 @@ public sealed class ModCheck
             if (of(name) is not { } mod) continue;
             string under = Path.Combine(mod.Folder, "rooms");
             int shown = 0;
+            var copyFolders = new SortedSet<string>(StringComparer.Ordinal);
             foreach (var png in Directory.EnumerateFiles(under, "*.png", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
             {
                 var parts = Path.GetRelativePath(under, png).Split(Path.DirectorySeparatorChar);
@@ -169,6 +178,7 @@ public sealed class ModCheck
                 if (parts is [_, "costumes", ..]) continue;
                 string rel = Path.GetRelativePath(mod.Folder, png).Replace('\\', '/');
                 if (parts.Length != 3 || parts[1] != "objects") { mod.Add(Level.Warning, $"{rel}: not used: an object image goes at rooms/<room>/objects/<file>.png."); continue; }
+                if (copies.ContainsKey(parts[0])) { copyFolders.Add(parts[0]); continue; }
                 if (!rooms.TryGetValue(parts[0], out var room)) { mod.Add(Level.Warning, $"{rel}: not used: the game has no room folder called {parts[0]}."); continue; }
                 var hit = room.Objects.SelectMany(o => Enumerable.Range(0, Math.Max(1, o.ImageCount)).Select(f => (o, f)))
                     .FirstOrDefault(t => ScummExporters.ObjectFrameFile(t.o, t.f) == parts[2]);
@@ -177,6 +187,7 @@ public sealed class ModCheck
                 if (images.Find(room, hit.o, hit.f) is { } found && found.File != png) mod.Add(Level.Note, $"{rel}: {found.Mod}'s image of this object is drawn instead (it comes first).");
                 else shown++;
             }
+            foreach (string folder in copyFolders) CopyFolder(copies, mod, mod.Folder, folder);
             mod.Add(shown > 0 ? Level.Ok : Level.Note, $"Replaces {shown} object image{(shown == 1 ? "" : "s")}.");
         }
         problems(images.Problems, Level.Problem);
@@ -223,7 +234,7 @@ public sealed class ModCheck
         problems(cels.Problems, Level.Problem);
     }
 
-    private static void HiRes(ModCheck check, string gameFile, Dictionary<string, RoomModel> rooms, List<GameMods.Mod> all, Func<string, Mod> of, Action<IEnumerable<string>, Level> problems)
+    private static void HiRes(ModCheck check, string gameFile, Dictionary<string, RoomModel> rooms, Copies copies, List<GameMods.Mod> all, Func<string, Mod> of, Action<IEnumerable<string>, Level> problems)
     {
         var hires = HiResMods.Load(gameFile);
         var used = new HashSet<string>(StringComparer.Ordinal);
@@ -254,16 +265,46 @@ public sealed class ModCheck
             int b = backgrounds.GetValueOrDefault(name), o = objects.GetValueOrDefault(name);
             mod.Lines.Insert(0, new Line(b + o > 0 ? Level.Ok : Level.Note,
                 $"Hi-res ×{m.Scale}: {b} room background{(b == 1 ? "" : "s")} and {o} object image{(o == 1 ? "" : "s")}."));
+            var copyFolders = new SortedSet<string>(StringComparer.Ordinal);
             foreach (var png in Directory.EnumerateFiles(Path.Combine(m.Folder, "rooms"), "*.png", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
-                if (!used.Contains(png) && !png.Contains(Path.DirectorySeparatorChar + "costumes" + Path.DirectorySeparatorChar))
-                    mod.Add(Level.Warning, $"{Path.GetRelativePath(m.Folder, png).Replace('\\', '/')}: not drawn: it names no room or object, or another mod's comes first.");
+            {
+                if (used.Contains(png) || png.Contains(Path.DirectorySeparatorChar + "costumes" + Path.DirectorySeparatorChar)) continue;
+                string rel = Path.GetRelativePath(m.Folder, png).Replace('\\', '/');
+                string folder = rel.Split('/')[1];
+                if (copies.ContainsKey(folder)) { copyFolders.Add(folder); continue; }
+                mod.Add(Level.Warning, hires.Background(RoomOf(folder)) is { } bg && bg.File != png || ObjectDrawnFrom(hires, RoomOf(folder), rel) is { } other && other != png
+                    ? $"{rel}: not drawn: another mod's picture of it comes first."
+                    : $"{rel}: not drawn: it names no room or object.");
+            }
+            foreach (string folder in copyFolders) CopyFolder(copies, mod, m.Folder, folder);
             string unplaced = Path.Combine(m.Folder, "_unplaced");
             if (Directory.Exists(unplaced) && Directory.EnumerateFiles(unplaced).Count() is var left and > 0)
                 mod.Add(Level.Note, $"_unplaced holds {left} image{(left == 1 ? "" : "s")} that matched no room or object: sort {(left == 1 ? "it" : "them")} by hand.");
         }
         problems(hires.Problems, Level.Problem);
 
+        RoomModel RoomOf(string folder) => rooms.GetValueOrDefault(folder);
         string Rel(HiResMods.Image image) => of(image.Mod) is { } mod ? Path.GetRelativePath(mod.Folder, image.File).Replace('\\', '/') : image.File;
+    }
+
+    /// <summary>One line for a mod's folder named for a room's later copy: none of its pictures are used.</summary>
+    private static void CopyFolder(Copies copies, Mod mod, string modFolder, string folder)
+    {
+        var (first, room) = copies[folder];
+        int count = Directory.EnumerateFiles(Path.Combine(modFolder, "rooms", folder), "*.png", SearchOption.AllDirectories).Count();
+        mod.Add(Level.Warning, $"rooms/{folder}: not used ({count} picture{(count == 1 ? "" : "s")}): it's the export's folder for room {room.RoomNo}'s " +
+                               $"copy on the other disc, and the game draws rooms/{first} for both. Delete it, or move anything only it has into rooms/{first}.");
+    }
+
+    /// <summary>The file the hi-res mods draw for the object image at <paramref name="rel"/> (rooms/&lt;room&gt;/objects/&lt;file&gt;), or null.</summary>
+    private static string ObjectDrawnFrom(HiResMods hires, RoomModel room, string rel)
+    {
+        var parts = rel.Split('/');
+        if (room == null || parts.Length != 4 || parts[2] != "objects") return null;
+        foreach (var obj in room.Objects)
+            for (int f = 0; f < Math.Max(1, obj.ImageCount); f++)
+                if (ScummExporters.ObjectFrameFile(obj, f) == parts[3]) return hires.Object(room, obj, f)?.File;
+        return null;
     }
 
     /// <summary>A PNG's width and height from its header, without decoding it; null when it isn't a PNG.</summary>

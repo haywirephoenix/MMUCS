@@ -357,12 +357,26 @@ public class ScummExporters
     private static List<RoomJob> PlanRooms(ScummBlock root, string outputFolder)
     {
         var jobs = new List<RoomJob>();
-        var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (lflf, room, name, baseName) in RoomFolders(root))
+        {
+            var costumes = lflf.Children.Where(c => c.Tag == ScummTag.AKOS).ToList();
+            jobs.Add(new RoomJob(room, Path.Combine(outputFolder, "rooms", name), baseName, costumes));
+        }
+        return jobs;
+    }
 
+    /// <summary>
+    /// Each room's folder under rooms/ as the export names it. A room's first copy gets <see cref="RoomFolderName(RoomModel)"/>
+    /// (<paramref name="root"/>'s order); a later one (the same room on the other disc) has its file's name added,
+    /// "003_icons_comi.la2". The game, and so the mods, use only the first name, for every copy.
+    /// </summary>
+    public static List<(ScummBlock Lflf, RoomModel Room, string Folder, string BaseName)> RoomFolders(ScummBlock root)
+    {
+        var list = new List<(ScummBlock, RoomModel, string, string)>();
+        var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var lflf in root.FindChildrenRecursive(ScummTag.LFLF))
         {
             if (!RoomModel.TryCreate(lflf, out var room)) continue;
-
             string baseName = RoomFolderName(room);
             string name = baseName;
             if (!usedNames.Add(name))
@@ -371,11 +385,9 @@ public class ScummExporters
                 name = $"{baseName}_{file}";
                 for (int n = 2; !usedNames.Add(name); n++) name = $"{baseName}_{file}_{n}";
             }
-
-            var costumes = lflf.Children.Where(c => c.Tag == ScummTag.AKOS).ToList();
-            jobs.Add(new RoomJob(room, Path.Combine(outputFolder, "rooms", name), baseName, costumes));
+            list.Add((lflf, room, name, baseName));
         }
-        return jobs;
+        return list;
     }
 
     private static async Task<(int written, int failed)> ExportBackgroundsAsync(RoomJob job, bool allPalettes, CancellationToken token)
