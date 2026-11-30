@@ -130,6 +130,121 @@ public class ModdingToolsTests
         finally { Directory.Delete(dir, true); }
     }
 
+    /// <summary>A costume's cels as the export writes them (null: empty).</summary>
+    private static RgbaImage[] Cels(ScummBlock akos)
+    {
+        var d = AkosParser.Parse(akos);
+        var cels = new RgbaImage[d.CelOffsets.Length];
+        for (int i = 0; i < cels.Length; i++)
+        {
+            var cel = AkosCelCache.GetCachedCelAsync(d, i, bakeImages: true, cacheDisabled: true, CancellationToken.None).GetAwaiter().GetResult();
+            cels[i] = IndexedRenderer.RenderWithConfig(cel.ShaderDataImage, d.ResolvedColors, new CelExportConfig());
+        }
+        return cels;
+    }
+
+    /// <summary><paramref name="image"/> with <paramref name="pad"/> see-through columns on its left, each pixel made <paramref name="scale"/>×<paramref name="scale"/>, keeping its alpha.</summary>
+    private static (int W, int H, byte[] Rgba) UpscaleCel(RgbaImage image, int scale, int pad = 0)
+    {
+        int w = (image.Width + pad) * scale, h = image.Height * scale;
+        var rgba = new byte[w * h * 4];
+        for (int y = 0; y < h; y++)
+            for (int x = pad * scale; x < w; x++)
+                Array.Copy(image.Data, (y / scale) * image.Stride + (x / scale - pad) * 4, rgba, (y * w + x) * 4, 4);
+        return (w, h, rgba);
+    }
+
+    private static bool Busy(RgbaImage image)
+    {
+        if (image == null || image.Width < 12 || image.Height < 12) return false;
+        var colours = new HashSet<int>();
+        for (int i = 0; i < image.Data.Length; i += 4) if (image.Data[i + 3] > 200) colours.Add(BitConverter.ToInt32(image.Data, i));
+        return colours.Count >= 6;
+    }
+
+    [Fact]
+    public async Task Actors_places_cels_by_their_export_names_and_by_picture_writes_the_mod_and_check_mods_reports_it()
+    {
+        if (Game == null) return;
+        var root = ScummProject.Load(ScummProject.FindRelatedFiles(Game), null);
+        // Two costumes in rooms with at least three cels with something to match on.
+        var costumes = root.FindChildrenRecursive(ScummTag.AKOS).Where(a => CostumeCelMods.FolderOf(a) != null)
+            .Select(a => (Akos: a, Folder: CostumeCelMods.FolderOf(a).Replace('\\', '/'), Cels: Cels(a)))
+            .Where(c => c.Cels.Count(Busy) >= 3).Take(2).ToList();
+        var (a, b) = (costumes[0], costumes[1]);
+        int[] busyA = Enumerable.Range(0, a.Cels.Length).Where(i => Busy(a.Cels[i])).Take(2).ToArray();
+        int celB = Enumerable.Range(0, b.Cels.Length).First(i => Busy(b.Cels[i]));
+        const int scale = 2;
+
+        string dir = Path.Combine(Path.GetTempPath(), "mmucs-modding-actors-" + Guid.NewGuid().ToString("N"));
+        string source = Path.Combine(dir, "upscaled");
+        try
+        {
+            // One cel in the export's folders; one drawn out 3 pixels to the left, with its offset in a meta.json beside it;
+            // one named anyhow; noise; a broken file.
+            string exported = Path.Combine(source, a.Folder);
+            Directory.CreateDirectory(exported);
+            var (w, h, px) = UpscaleCel(a.Cels[busyA[0]], scale);
+            Png(Path.Combine(exported, ScummExporters.CelFile(busyA[0])), w, h, px);
+            (w, h, px) = UpscaleCel(a.Cels[busyA[1]], scale, pad: 3);
+            Png(Path.Combine(exported, ScummExporters.CelFile(busyA[1])), w, h, px);
+            File.WriteAllText(Path.Combine(exported, "meta.json"), $$"""{ "cels": { "cel_{{busyA[1]:D3}}": { "x": -3, "y": 0 } } }""");
+            Directory.CreateDirectory(Path.Combine(source, "loose"));
+            (w, h, px) = UpscaleCel(b.Cels[celB], scale);
+            Png(Path.Combine(source, "loose", "guy 1.png"), w, h, px);
+            var noise = new byte[37 * scale * 23 * scale * 4];
+            new Random(7).NextBytes(noise);
+            Png(Path.Combine(source, "loose", "noise.png"), 37 * scale, 23 * scale, noise);
+            File.WriteAllText(Path.Combine(source, "loose", "broken.png"), "not a picture");
+
+            var vm = new ModdingToolsViewModel(root, Path.Combine(dir, "COMI.LA0"), null, ModdingTool.Actors);
+            var actors = vm.Actors;
+            Assert.True(vm.IsActors);
+            Assert.Equal(Path.Combine(dir, "_mods", "UpscaledActors"), actors.DestinationFolder);
+            Assert.False(actors.CanMatch);
+            actors.SourceFolder = source;
+            actors.Scale = scale;
+            Assert.Equal("5 images to match.", actors.SourceHint);
+
+            await actors.MatchAsync();
+            var rows = actors.Rows.ToDictionary(r => r.Image);
+            string named = $"{a.Folder}/{ScummExporters.CelFile(busyA[0])}", wider = $"{a.Folder}/{ScummExporters.CelFile(busyA[1])}";
+            Assert.Equal(named, rows[named].Target);
+            Assert.Equal("1.000", rows[named].Score);
+            Assert.Equal(ModCheck.Level.Ok, rows[named].Level);
+            Assert.Equal(wider, rows[wider].Target);
+            Assert.Equal(ModCheck.Level.Note, rows[wider].Level);
+            Assert.Contains("placed at -3,0 by its meta.json", rows[wider].Detail);
+            // By picture: to costume B's cel, and to any other cel that is the same drawing.
+            Assert.StartsWith($"{b.Folder}/{ScummExporters.CelFile(celB)}", rows["loose/guy 1.png"].Target.Split(" and ")[0]);
+            Assert.Equal("1.000", rows["loose/guy 1.png"].Score);
+            Assert.Equal(ModCheck.Level.Warning, rows["loose/noise.png"].Level);
+            Assert.Equal("_unplaced/loose/noise.png", rows["loose/noise.png"].Target);
+            Assert.Equal(ModCheck.Level.Problem, rows["loose/broken.png"].Level);
+            Assert.StartsWith("4 images: 2 by name, 1 by picture, 1 unplaced, 1 unreadable.", actors.MatchSummary);
+            Assert.True(actors.CanWrite);
+            actors.Scale = 3;
+            Assert.False(actors.CanWrite);
+            actors.Scale = scale;
+
+            await actors.WriteAsync();
+            Assert.True(actors.HasWritten);
+            string mod = actors.DestinationFolder;
+            Assert.Equal(scale, System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(mod, "mod.json"))).RootElement.GetProperty("scale").GetInt32());
+            Assert.True(File.Exists(Path.Combine(mod, named)));
+            Assert.True(File.Exists(Path.Combine(mod, b.Folder, ScummExporters.CelFile(celB))));
+            Assert.True(File.Exists(Path.Combine(mod, "_unplaced", "loose", "noise.png")));
+            var meta = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(mod, a.Folder, "meta.json"))).RootElement;
+            Assert.Equal(-3, meta.GetProperty("cels").GetProperty($"cel_{busyA[1]:D3}").GetProperty("x").GetInt32());
+
+            // Check mods reads it as the game will: hi-res cels at ×2.
+            await vm.CheckAsync();
+            var row = vm.CheckRows.Single(r => r.Subtitle.StartsWith("UpscaledActors"));
+            Assert.Contains(row.Lines, l => l.Text.StartsWith("Replaces ") && l.Text.Contains($"at ×{scale}"));
+        }
+        finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
+    }
+
     [Fact]
     public void Check_mods_says_when_there_is_no_mods_folder_and_skips_a_mod_that_is_off()
     {
