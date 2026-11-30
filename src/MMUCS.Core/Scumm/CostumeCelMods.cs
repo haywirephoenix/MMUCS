@@ -22,13 +22,22 @@ namespace MMUCS.Core.Scumm;
 /// a pale see-through pixel under half opaque, is transparent. A cel whose entry has <c>"base": "game"</c>
 /// (<c>{ "x": -13, "y": 0, "base": "game" }</c>) is drawn over the game's cel (<see cref="ModOverlay"/>) instead of
 /// in place of it, so its PNG need only hold the pixels its author drew. The first enabled mod by name with a cel wins.
+/// <para>
+/// A hi-res mod (mod.json's <c>"scale"</c> over 1, <see cref="HiResMods"/>) has its cels in the same place, at its scale: the
+/// PNG is the cel's area in game pixels times the scale, and meta.json's offsets are still in game pixels (whole ones: the
+/// PNG's top-left sits on a game pixel's). Its cel is brought down to game pixels (<see cref="DownScale"/>) and taken into
+/// the costume's colours as above, so it places, hit-tests and shades as a palette cel does and every view but the game's
+/// draws that; the game view draws the PNG itself (<see cref="AkosModCel.HiRes"/>). As with backgrounds and object images,
+/// a hi-res mod's cel comes before any palette mod's (the hi-res mods first, by name, then the palette mods, by name), and
+/// a cel no hi-res mod has is the palette mods' as before.
+/// </para>
 /// </summary>
 public sealed class CostumeCelMods
 {
     private const string MetaFile = "meta.json";
     private readonly List<GameMods.Mod> _mods = [];
 
-    /// <summary>The enabled mods that have a rooms/ folder (folder names).</summary>
+    /// <summary>The enabled mods that have a rooms/ folder (folder names): the hi-res ones first, then the palette ones.</summary>
     public List<string> Mods { get; } = [];
 
     /// <summary>What couldn't be read: a broken mod.json or meta.json, a PNG that won't decode.</summary>
@@ -40,11 +49,12 @@ public sealed class CostumeCelMods
         var mods = new CostumeCelMods();
         foreach (var mod in GameMods.Load(gameFile, mods.Problems))
         {
-            // A hi-res mod's images are drawn at their scale in full colour (HiResMods), not taken into the palette.
-            if (!mod.Enabled || mod.Scale > 1 || !Directory.Exists(Path.Combine(mod.Folder, "rooms"))) continue;
+            if (!mod.Enabled || !Directory.Exists(Path.Combine(mod.Folder, "rooms"))) continue;
             mods._mods.Add(mod);
-            mods.Mods.Add(mod.Name);
         }
+        // A hi-res mod's cel comes before a palette mod's, as its backgrounds and object images do (GameMods gives them by name).
+        mods._mods.Sort((a, b) => (b.Scale > 1).CompareTo(a.Scale > 1));
+        mods.Mods.AddRange(mods._mods.Select(m => m.Name));
         return mods;
     }
 
@@ -63,8 +73,11 @@ public sealed class CostumeCelMods
         return Path.Combine("rooms", ScummExporters.RoomFolderName(roomNo, name, roomOffset), "costumes", ScummExporters.CostumeFolderName(akos));
     }
 
-    /// <summary>A mod cel found: the mod, its PNG, the offset meta.json gives (null: none), and whether it's drawn over the game's.</summary>
-    public sealed record Cel(string Mod, int Number, string File, int? X, int? Y, bool OverGame = false);
+    /// <summary>
+    /// A mod cel found: the mod, its PNG, the offset meta.json gives (null: none), whether it's drawn over the game's, and the
+    /// mod's scale (over 1: a hi-res cel).
+    /// </summary>
+    public sealed record Cel(string Mod, int Number, string File, int? X, int? Y, bool OverGame = false, int Scale = 1);
 
     /// <summary>The cels the mods have for the costume in <paramref name="akos"/>, by cel number (the first mod's for each).</summary>
     public Dictionary<int, Cel> Find(ScummBlock akos)
@@ -81,7 +94,7 @@ public sealed class CostumeCelMods
                 string stem = Path.GetFileNameWithoutExtension(file);
                 if (!int.TryParse(stem.AsSpan(4), out int number) || cels.ContainsKey(number)) continue;
                 var at = offsets.GetValueOrDefault(stem);
-                cels[number] = new Cel(mod.Name, number, file, at.X, at.Y, at.OverGame);
+                cels[number] = new Cel(mod.Name, number, file, at.X, at.Y, at.OverGame, Math.Max(1, mod.Scale));
             }
         }
         return cels;
@@ -170,12 +183,120 @@ public sealed class CostumeCelMods
         var png = PngReader.Load(cel.File);
         var game = AkosDecoders.DecodeCel(d, cel.Number, default);
         var argb = png.ToArgb();
+        int width = png.Width, height = png.Height;
         var erased = cel.OverGame ? ModOverlay.TakeErased(argb) : null;
-        var surface = Quantize(d, argb, png.Width, png.Height, game);
-        var placed = new AkosModCel(surface, cel.X ?? 0, cel.Y ?? 0, cel.File);
+        AkosHiResCel hiRes = null;
+        if (cel.Scale > 1)
+        {
+            var small = DownScale(argb, width, height, cel.Scale, erased);
+            hiRes = new AkosHiResCel(cel.File, cel.Scale, small.Width, small.Height, small.Covers, small.Shadow);
+            (argb, width, height, erased) = (small.Argb, small.Width, small.Height, small.Erased);
+        }
+        var surface = Quantize(d, argb, width, height, game);
+        var placed = new AkosModCel(surface, cel.X ?? 0, cel.Y ?? 0, cel.File, HiRes: hiRes);
         return cel.OverGame && game != null
             ? (placed with { Overlay = new AkosModOverlay(surface, game, cel.X ?? 0, cel.Y ?? 0, d.TransparentIndex, erased) }).MovedTo(cel.X ?? 0, cel.Y ?? 0)
             : placed;
+    }
+
+    /// <summary>A hi-res cel brought down to game pixels: its ARGB pixels and size, the game pixels it covers, its shadow and those that erase.</summary>
+    public sealed record Small(uint[] Argb, int Width, int Height, bool[] Covers, bool[] Shadow, bool[] Erased);
+
+    /// <summary>
+    /// A hi-res cel's ARGB pixels (<paramref name="width"/>×<paramref name="height"/>, <paramref name="scale"/> to a game pixel)
+    /// in game pixels, each from its <paramref name="scale"/>×<paramref name="scale"/> block (a block past the PNG's edge counts
+    /// what it has as see-through): opaque in the average colour of its opaque pixels when at least half of the block is
+    /// opaque; the palette import's 40% black (the costume's shadow) when it has no opaque pixel and at least half of it is
+    /// shadow (dark and part see-through, a fifth opaque or more); else see-through. A thin line is see-through here but is
+    /// still drawn in the PNG; an outline's soft edge (dark, part see-through, beside opaque pixels) isn't taken for shadow.
+    /// With <paramref name="erased"/> (an overlay's erasing pixels) a block at least half of them erases.
+    /// </summary>
+    public static Small DownScale(uint[] argb, int width, int height, int scale, bool[] erased = null)
+    {
+        int w = (width + scale - 1) / scale, h = (height + scale - 1) / scale, n = scale * scale;
+        var small = new uint[w * h];
+        var covers = new bool[w * h];
+        var shadow = new bool[w * h];
+        bool[] smallErased = null;
+        for (int by = 0; by < h; by++)
+            for (int bx = 0; bx < w; bx++)
+            {
+                int opaque = 0, shade = 0, gone = 0;
+                long r = 0, g = 0, b = 0;
+                for (int y = by * scale; y < Math.Min(height, (by + 1) * scale); y++)
+                    for (int x = bx * scale; x < Math.Min(width, (bx + 1) * scale); x++)
+                    {
+                        int i = y * width + x;
+                        if (erased != null && erased[i]) { gone++; continue; }
+                        uint c = argb[i];
+                        switch (Kind(c))
+                        {
+                            case PixelKind.Opaque:
+                                opaque++;
+                                r += (c >> 16) & 0xFF; g += (c >> 8) & 0xFF; b += c & 0xFF;
+                                break;
+                            case PixelKind.Shadow: shade++; break;
+                        }
+                    }
+                int o = by * w + bx;
+                if (opaque * 2 >= n)
+                {
+                    small[o] = 0xFF000000u | (uint)(r / opaque) << 16 | (uint)(g / opaque) << 8 | (uint)(b / opaque);
+                    covers[o] = true;
+                }
+                else if (opaque == 0 && shade * 2 >= n)
+                {
+                    small[o] = ShadowArgb;
+                    shadow[o] = true;
+                }
+                else if (gone * 2 >= n) (smallErased ??= new bool[w * h])[o] = true;
+            }
+        return new Small(small, w, h, covers, shadow, smallErased);
+    }
+
+    /// <summary>The palette import's shadow pixel: black, 40% opaque (an export's shadow).</summary>
+    private const uint ShadowArgb = 0x66000000;
+
+    private enum PixelKind { Clear, Opaque, Shadow }
+
+    /// <summary>How the palette import (<see cref="Quantize"/>) reads an ARGB pixel: a colour, the costume's shadow, or nothing.</summary>
+    private static PixelKind Kind(uint c)
+    {
+        uint alpha = c >> 24;
+        if (alpha == 0) return PixelKind.Clear;
+        if (alpha == 255) return PixelKind.Opaque;
+        int r = (int)(c >> 16) & 0xFF, g = (int)(c >> 8) & 0xFF, b = (int)c & 0xFF;
+        bool dark = r < 48 && g < 48 && b < 48;
+        if (dark) return alpha >= 51 ? PixelKind.Shadow : PixelKind.Clear;
+        return alpha >= 128 ? PixelKind.Opaque : PixelKind.Clear;
+    }
+
+    /// <summary>
+    /// A hi-res cel's PNG as the game view draws it (RGBA, unpremultiplied): as its author drew it, but for the part-see-through
+    /// pixels in the game pixels that are its shadow (<see cref="AkosHiResCel.Shadow"/>), which are left out for the game's
+    /// shadow to draw; and an overlay's erasing pixels left out. It throws when the PNG won't read.
+    /// </summary>
+    public static RgbaImage HiResPixels(AkosHiResCel cel)
+    {
+        var png = PngReader.Load(cel.File);
+        var argb = png.ToArgb();
+        int w = png.Width, h = png.Height, s = cel.Scale;
+        var rgba = new byte[w * h * 4];
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                uint c = argb[y * w + x];
+                uint alpha = c >> 24;
+                if (alpha == 0 || ModOverlay.Erases(c)) continue;
+                int bx = x / s, by = y / s;
+                if (alpha < 255 && bx < cel.Width && by < cel.Height && cel.Shadow[by * cel.Width + bx]) continue;
+                int o = (y * w + x) * 4;
+                rgba[o] = (byte)(c >> 16);
+                rgba[o + 1] = (byte)(c >> 8);
+                rgba[o + 2] = (byte)c;
+                rgba[o + 3] = (byte)alpha;
+            }
+        return new RgbaImage(w, h, rgba);
     }
 
     /// <summary>

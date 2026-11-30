@@ -459,8 +459,9 @@ public static class AkosFrames
     /// <param name="mirror">Flip it about the actor's origin (<see cref="IsMirrored"/>).</param>
     /// <param name="screen">The colours on the screen (256 RGB triples) to draw in instead of the costume's resolved ones, as the engine does.</param>
     /// <param name="remap">The actor's own colours (<see cref="Global"/>), or null.</param>
+    /// <param name="hiRes">Leave out the pixels a hi-res mod cel's PNG covers (<see cref="AkosModCel.HiResCovers"/>), for the game view to draw the PNG there (<see cref="HiResPlan"/>).</param>
     public static RgbaImage Render(AkosData d, AkosFrame frame, out int originX, out int originY, bool mirror = false, CancellationToken token = default,
-        byte[] screen = null, int[] remap = null, AkosShadow shadow = null)
+        byte[] screen = null, int[] remap = null, AkosShadow shadow = null, bool hiRes = false)
     {
         originX = originY = 0;
         shadow?.Reset();
@@ -482,6 +483,7 @@ public static class AkosFrames
         {
             var surface = GetCel(d, c.Cel, token);
             if (surface == null) continue;
+            var holes = hiRes ? HiResOf(d, c.Cel) : null;
             int x0 = c.X - l, y0 = c.Y - t;
             for (int y = 0; y < surface.Height; y++)
             {
@@ -493,8 +495,9 @@ public static class AkosFrames
                     if (dx < 0 || dx >= w) continue;
                     byte local = surface.Pixels[y * surface.Pitch + x];
                     if (local == transparent) continue;
-                    int global = Global(local, akpl, passthrough, remap);
                     int o = (dy * w + dx) * 4;
+                    if (holes != null && holes.HiResCovers(x, y)) { Hole(rgba, o, shadow); continue; }
+                    int global = Global(local, akpl, passthrough, remap);
                     if (global > 0 && global < 8 && Shade(rgba, o, global, shadow)) continue;
                     Paint(rgba, o, global, colors, screen);
                     shadow?.Clear(o);
@@ -598,16 +601,16 @@ public static class AkosFrames
     /// At 255 this is <see cref="Render"/>.
     /// </summary>
     public static RgbaImage RenderScaled(AkosData d, AkosFrame frame, int scale, out int originX, out int originY, bool mirror = false, CancellationToken token = default,
-        byte[] screen = null, int[] remap = null, AkosShadow shadow = null)
+        byte[] screen = null, int[] remap = null, AkosShadow shadow = null, bool hiRes = false)
     {
         scale = DrawnScale(d, scale);
-        if (scale >= 255) return Render(d, frame, out originX, out originY, mirror, token, screen, remap, shadow);
+        if (scale >= 255) return Render(d, frame, out originX, out originY, mirror, token, screen, remap, shadow, hiRes);
         originX = originY = 0;
         shadow?.Reset();
         if (frame == null || frame.IsEmpty) return null;
         scale = Math.Max(scale, 1);
 
-        var placed = new List<(IndexedSurface Cel, int[] Cols, int[] Rows)>(frame.Cels.Count);
+        var placed = new List<(IndexedSurface Cel, int[] Cols, int[] Rows, AkosModCel Holes)>(frame.Cels.Count);
         int l = int.MaxValue, t = int.MaxValue, r = int.MinValue, b = int.MinValue;
         foreach (var c in frame.Cels)
         {
@@ -617,7 +620,7 @@ public static class AkosFrames
             var rows = ScaledRows(c.Y, surface.Height, scale);
             foreach (int x in cols) { l = Math.Min(l, x); r = Math.Max(r, x + 1); }
             foreach (int y in rows) if (y != int.MinValue) { t = Math.Min(t, y); b = Math.Max(b, y + 1); }
-            placed.Add((surface, cols, rows));
+            placed.Add((surface, cols, rows, hiRes ? HiResOf(d, c.Cel) : null));
         }
         int w = r - l, h = b - t;
         if (l == int.MaxValue || t == int.MaxValue || w <= 0 || h <= 0 || w > 4096 || h > 4096) return null;
@@ -630,7 +633,7 @@ public static class AkosFrames
         var colors = d.ResolvedColors;
         bool passthrough = d.IsPassthroughPalette;
         byte transparent = d.TransparentIndex;
-        foreach (var (surface, cols, rows) in placed)
+        foreach (var (surface, cols, rows, holes) in placed)
             for (int x = 0; x < surface.Width; x++)
             {
                 int dx = cols[x] - l;
@@ -641,14 +644,139 @@ public static class AkosFrames
                     if (rows[y] == int.MinValue) continue;
                     byte local = surface.Pixels[y * surface.Pitch + x];
                     if (local == transparent) continue;
-                    int global = Global(local, akpl, passthrough, remap);
                     int o = ((rows[y] - t) * w + dx) * 4;
+                    if (holes != null && holes.HiResCovers(x, y)) { Hole(rgba, o, shadow); continue; }
+                    int global = Global(local, akpl, passthrough, remap);
                     if (global > 0 && global < 8 && (repeat && shadow?.Mode == 3 || Shade(rgba, o, global, shadow))) continue;
                     Paint(rgba, o, global, colors, screen);
                     shadow?.Clear(o);
                 }
             }
         return new RgbaImage(w, h, rgba);
+    }
+
+    /// <summary>The mod cel <paramref name="cel"/> is when it's a hi-res one (<see cref="AkosModCel.HiRes"/>), else null.</summary>
+    private static AkosModCel HiResOf(AkosData d, int cel) =>
+        d.ModCels != null && d.ModCels.TryGetValue(cel, out var mod) && mod.HiRes != null ? mod : null;
+
+    /// <summary>A pixel a hi-res PNG covers: nothing drawn there, nor the shadow of a cel under it (the PNG covers that too).</summary>
+    private static void Hole(byte[] rgba, int o, AkosShadow shadow)
+    {
+        rgba[o] = rgba[o + 1] = rgba[o + 2] = rgba[o + 3] = 0;
+        shadow?.Clear(o);
+    }
+
+    /// <summary>
+    /// Where each column of a cel <paramref name="width"/> wide at <paramref name="offset"/> lands from the actor's origin as
+    /// <see cref="RenderScaled"/> draws it at <paramref name="scale"/> (at 255, as <see cref="Render"/> does, mirrored about the origin).
+    /// </summary>
+    private static int[] Columns(int offset, int width, int scale, bool mirror)
+    {
+        if (scale < 255) return ScaledColumns(offset, width, scale, mirror);
+        var cols = new int[width];
+        for (int i = 0; i < width; i++) cols[i] = mirror ? -(offset + i) - 1 : offset + i;
+        return cols;
+    }
+
+    /// <summary>The rows' counterpart of <see cref="Columns"/>: int.MinValue for a dropped row.</summary>
+    private static int[] Rows(int offset, int height, int scale)
+    {
+        if (scale < 255) return ScaledRows(offset, height, scale);
+        var rows = new int[height];
+        for (int i = 0; i < height; i++) rows[i] = offset + i;
+        return rows;
+    }
+
+    /// <summary>
+    /// How the game view draws a frame with hi-res mod cels in it (<see cref="AkosModCel.HiRes"/>), in the frame's picture as
+    /// <see cref="RenderScaled"/> makes it (<see cref="Width"/>×<see cref="Height"/>, the origin at <see cref="OriginX"/>,<see cref="OriginY"/>):
+    /// the picture, made with <c>hiRes</c>, has holes where the PNGs cover; over it goes a layer <see cref="Scale"/> times its size
+    /// made by <see cref="Steps"/> in order: each PNG drawn where its cel lands, and the pixels of the cels drawn after it
+    /// punched out of what's there, so a limb drawn later stays in front.
+    /// <see cref="Indices"/> and <see cref="Base"/> say, for each picture pixel a PNG covers, the screen colour it's drawn in
+    /// and the colour its PNG was made in (the costume's room's, as the export draws it), so the layer can be tinted as the
+    /// colours on the screen change (a fade, a light, the actor's own colours): elsewhere <see cref="Base"/> is see-through.
+    /// </summary>
+    public sealed record HiResFrame(int Width, int Height, int OriginX, int OriginY, int Scale, IReadOnlyList<HiResStep> Steps, byte[] Indices, byte[] Base);
+
+    /// <summary>
+    /// A step of a <see cref="HiResFrame"/>: <see cref="Cel"/>'s PNG drawn over its area of
+    /// <see cref="Left"/>..<see cref="Right"/> × <see cref="Top"/>..<see cref="Bottom"/> picture pixels (the cel's Width×Height
+    /// game pixels, as the scale draws them), flipped when <see cref="Mirror"/>; or, without a cel, <see cref="Punch"/>'s
+    /// pixels (one byte a picture pixel, 255: punched) taken out of the layer.
+    /// </summary>
+    public sealed record HiResStep(AkosHiResCel Cel, int Left, int Top, int Right, int Bottom, bool Mirror, byte[] Punch = null);
+
+    /// <summary>
+    /// The <see cref="HiResFrame"/> of <paramref name="frame"/> drawn as <see cref="RenderScaled"/> draws it (the same
+    /// <paramref name="scale"/>, <paramref name="mirror"/> and <paramref name="remap"/>; <paramref name="shadowLayer"/>: its
+    /// shadow pixels go into a layer, shadow mode 3), or null when no hi-res cel of it is drawn.
+    /// </summary>
+    public static HiResFrame HiResPlan(AkosData d, AkosFrame frame, int scale, bool mirror, int[] remap = null, bool shadowLayer = false, CancellationToken token = default)
+    {
+        if (frame == null || frame.IsEmpty || d.ModCels == null || !frame.Cels.Any(c => HiResOf(d, c.Cel) != null)) return null;
+        scale = Math.Max(DrawnScale(d, scale), 1);
+        var placed = new List<(IndexedSurface Cel, int[] Cols, int[] Rows, AkosModCel Mod)>(frame.Cels.Count);
+        int l = int.MaxValue, t = int.MaxValue, r = int.MinValue, b = int.MinValue;
+        foreach (var c in frame.Cels)
+        {
+            var surface = GetCel(d, c.Cel, token);
+            if (surface == null) continue;
+            var cols = Columns(c.X, surface.Width, scale, mirror);
+            var rows = Rows(c.Y, surface.Height, scale);
+            foreach (int x in cols) { l = Math.Min(l, x); r = Math.Max(r, x + 1); }
+            foreach (int y in rows) if (y != int.MinValue) { t = Math.Min(t, y); b = Math.Max(b, y + 1); }
+            placed.Add((surface, cols, rows, HiResOf(d, c.Cel)));
+        }
+        int w = r - l, h = b - t;
+        if (l == int.MaxValue || t == int.MaxValue || w <= 0 || h <= 0 || w > 4096 || h > 4096) return null;
+
+        var akpl = d.Palette.Span;
+        var colors = d.ResolvedColors;
+        bool passthrough = d.IsPassthroughPalette;
+        byte transparent = d.TransparentIndex;
+        var indices = new byte[w * h];
+        var baseRgba = new byte[w * h * 4];
+        var steps = new List<HiResStep>();
+        byte[] punch = null;
+        int layerScale = 1;
+        foreach (var (surface, cols, rows, mod) in placed)
+        {
+            for (int x = 0; x < surface.Width; x++)
+                for (int y = 0; y < surface.Height; y++)
+                {
+                    if (rows[y] == int.MinValue) continue;
+                    byte local = surface.Pixels[y * surface.Pitch + x];
+                    if (local == transparent) continue;
+                    int at = (rows[y] - t) * w + cols[x] - l;
+                    if (mod != null && mod.HiResCovers(x, y))
+                    {
+                        indices[at] = (byte)Global(local, akpl, passthrough, remap);
+                        int own = Global(local, akpl, passthrough);
+                        var col = own < colors.Length ? colors[own] : new ScummColor(1, 0, 1, 1);
+                        (baseRgba[at * 4], baseRgba[at * 4 + 1], baseRgba[at * 4 + 2], baseRgba[at * 4 + 3]) =
+                            ((byte)(col.R * 255), (byte)(col.G * 255), (byte)(col.B * 255), 255);
+                        continue;
+                    }
+                    // A pixel the picture draws (a shadow pixel in a layer only shades): in front of the PNGs drawn so far.
+                    int global = Global(local, akpl, passthrough, remap);
+                    if (steps.Count == 0 || (shadowLayer && global > 0 && global < 8)) continue;
+                    (punch ??= new byte[w * h])[at] = 255;
+                }
+            if (mod?.HiRes is not { } hi) continue;
+            if (punch != null) { steps.Add(new HiResStep(null, 0, 0, w, h, false, punch)); punch = null; }
+            // The PNG's area: its Width×Height game pixels from where it goes in the cel's surface, as the scale draws them.
+            int px = mod.PlaceX - mod.OffsetX, py = mod.PlaceY - mod.OffsetY;
+            int left = int.MaxValue, right = int.MinValue, top = int.MaxValue, bottom = int.MinValue;
+            for (int x = Math.Max(0, px); x < Math.Min(surface.Width, px + hi.Width); x++) { left = Math.Min(left, cols[x]); right = Math.Max(right, cols[x] + 1); }
+            for (int y = Math.Max(0, py); y < Math.Min(surface.Height, py + hi.Height); y++)
+                if (rows[y] != int.MinValue) { top = Math.Min(top, rows[y]); bottom = Math.Max(bottom, rows[y] + 1); }
+            if (left == int.MaxValue || top == int.MaxValue) continue;
+            steps.Add(new HiResStep(hi, left - l, top - t, right - l, bottom - t, mirror));
+            layerScale = Math.Max(layerScale, hi.Scale);
+        }
+        if (punch != null) steps.Add(new HiResStep(null, 0, 0, w, h, false, punch));
+        return steps.Any(s => s.Cel != null) ? new HiResFrame(w, h, -l, -t, layerScale, steps, indices, baseRgba) : null;
     }
 
     /// <summary>

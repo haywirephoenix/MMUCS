@@ -185,6 +185,7 @@ public sealed class ModCheck
     private static void CostumeCels(ModCheck check, string gameFile, Dictionary<string, ScummBlock> costumes, Func<string, Mod> of, Action<IEnumerable<string>, Level> problems, CancellationToken cancel)
     {
         var cels = CostumeCelMods.Load(gameFile);
+        var scales = GameMods.Load(gameFile).GroupBy(m => m.Name).ToDictionary(g => g.Key, g => g.First().Scale);
         foreach (string name in cels.Mods)
         {
             if (of(name) is not { } mod) continue;
@@ -212,7 +213,12 @@ public sealed class ModCheck
                 }
                 folders++;
             }
-            mod.Add(count > 0 ? Level.Ok : Level.Note, $"Replaces {count} costume cel{(count == 1 ? "" : "s")} in {folders} costume{(folders == 1 ? "" : "s")}.");
+            // A hi-res mod without costumes is one of backgrounds and object images: its own line says so.
+            int scale = scales.GetValueOrDefault(name, 1);
+            if (scale > 1 && folders == 0) continue;
+            mod.Add(count > 0 ? Level.Ok : Level.Note, scale > 1
+                ? $"Replaces {count} costume cel{(count == 1 ? "" : "s")} in {folders} costume{(folders == 1 ? "" : "s")} at ×{scale} (drawn over any palette mod's)."
+                : $"Replaces {count} costume cel{(count == 1 ? "" : "s")} in {folders} costume{(folders == 1 ? "" : "s")}.");
         }
         problems(cels.Problems, Level.Problem);
     }
