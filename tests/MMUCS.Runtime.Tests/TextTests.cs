@@ -203,6 +203,44 @@ public class TextTests
         Assert.Equal(80, speech.AskedAhead); // the sync variable plus the engine's 50 ms
     }
 
+    private sealed class FakeMusic : Sound.IMusicOutput
+    {
+        public int PositionMs { get; set; }
+        public (int Sync, int Ms) Asked = (-1, -1);
+        public (int Width, int Height) LipSync(int sync, int ms) { Asked = (sync, ms); return (sync * 10, ms); }
+        public Sound.MusicPlace? Place => null;
+        public int Playing => 0;
+        public void Resume(Sound.MusicPlace place) { }
+        public void Start(Core.Audio.MusicCue cue, int hook) { }
+        public void Switch(Core.Audio.MusicCue cue, int fadeMs, bool samePlace, int hook) { }
+        public void SwitchAtExit(Core.Audio.MusicCue cue, int fadeMs, int hook) { }
+        public void FadeOut(int ms) { }
+        public void SetHook(int hook) { }
+        public void ArmEnd(int soundId) { }
+        public bool TakeEnd() => false;
+    }
+
+    [Fact]
+    public void Kernel_get_gives_the_music_s_position_and_lip_sync()
+    {
+        // The song (room 52) waits for the music's position and moves the singers' mouths by its SYNC blocks.
+        var code = new Asm()
+            .List(225).Op(0xd8).Write(300)
+            .List(226, 2).Op(0xd8).Write(301).List(227, 2).Op(0xd8).Write(302)
+            .End().Global(10);
+        var (vm, _, _) = Machine(code);
+        vm.RunScript(10);
+        Assert.Equal((0, 0, 0), (vm.State[300], vm.State[301], vm.State[302])); // no music: 0
+        Assert.Empty(vm.UnhandledCounts);
+
+        var music = new FakeMusic { PositionMs = 11250 };
+        vm.Music = music;
+        vm.State[EngineVars.Sync] = 30;
+        vm.RunScript(10);
+        Assert.Equal((11250, 20, 11330), (vm.State[300], vm.State[301], vm.State[302]));
+        Assert.Equal((2, 11330), music.Asked); // where it plays plus the sync variable and the engine's 50 ms
+    }
+
     [Fact]
     public void String_width_measures_in_the_charset_given()
     {
