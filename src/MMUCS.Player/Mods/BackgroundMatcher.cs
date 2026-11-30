@@ -158,14 +158,14 @@ public static class BackgroundMatcher
     private sealed record Frame(RoomData Room, RoomObject Object, int Index, int Width, int Height, float[] Grey, bool[] Opaque);
 
     /// <summary>The image files <see cref="Match"/> reads in <paramref name="dir"/>: PNG and JPEG, by leading number then name.</summary>
-    public static List<string> Files(string dir) => Directory.EnumerateFiles(dir)
+    public static List<string> Files(string dir) => [.. Directory.EnumerateFiles(dir)
         .Where(f => Path.GetExtension(f).ToLowerInvariant() is ".png" or ".jpg" or ".jpeg")
-        .OrderBy(f => LeadingNumber(Path.GetFileName(f))).ThenBy(f => f, StringComparer.OrdinalIgnoreCase).ToList();
+        .OrderBy(f => LeadingNumber(Path.GetFileName(f))).ThenBy(f => f, StringComparer.OrdinalIgnoreCase)];
 
     /// <summary>Matches every image in <paramref name="dir"/> (each <paramref name="scale"/> times the game's size) with the game's rooms.</summary>
     public static Result Match(ScummBlock root, string dir, int scale, IProgress<(int Done, int Total, string Item)> progress = null, CancellationToken cancel = default)
     {
-        if (scale < 1) throw new ArgumentOutOfRangeException(nameof(scale));
+        ArgumentOutOfRangeException.ThrowIfLessThan<int>(scale, 1);
         var files = Files(dir);
         progress?.Report((0, files.Count, "reading the rooms"));
         var all = LoadRooms(root, cancel);
@@ -250,12 +250,12 @@ public static class BackgroundMatcher
             .OrderByDescending(t => t.Best.Score).ToList();
         var (room, coarse) = scored[0];
         // To the pixel, within a cell of the coarse place.
-        var fine = BestPlace(grey, w, h, room.Grey, room.Width, room.Height, coarse.X * Cell, coarse.Y * Cell, Cell, 1);
+        var (X, Y, Score) = BestPlace(grey, w, h, room.Grey, room.Width, room.Height, coarse.X * Cell, coarse.Y * Cell, Cell, 1);
         return new Image
         {
             File = file, Width = w, Height = h, Grey = grey, RoomData = room,
             Room = room.Folder, RoomWidth = room.Width, RoomHeight = room.Height,
-            X = fine.X, Y = fine.Y, Score = fine.Score,
+            X = X, Y = Y, Score = Score,
             Second = scored.Count > 1 ? scored[1].Room.Folder : null, SecondScore = scored.Count > 1 ? scored[1].Best.Score : 0,
         };
     }

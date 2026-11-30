@@ -148,15 +148,15 @@ public static partial class CelMatcher
     private static partial Regex NamedCel();
 
     /// <summary>The image files <see cref="Match"/> reads under <paramref name="dir"/>: PNG and JPEG, with subfolders, by path.</summary>
-    public static List<string> Files(string dir) => Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories)
+    public static List<string> Files(string dir) => [.. Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories)
         .Where(f => Path.GetExtension(f).ToLowerInvariant() is ".png" or ".jpg" or ".jpeg")
         .Where(f => !Path.GetRelativePath(dir, f).Replace('\\', '/').StartsWith("_unplaced/", StringComparison.Ordinal))
-        .OrderBy(f => f, StringComparer.Ordinal).ToList();
+        .OrderBy(f => f, StringComparer.Ordinal)];
 
     /// <summary>Matches every image under <paramref name="dir"/> (each <paramref name="scale"/> times its cel's size) with the game's cels.</summary>
     public static Result Match(ScummBlock root, string dir, int scale, IProgress<(int Done, int Total, string Item)> progress = null, CancellationToken cancel = default)
     {
-        if (scale < 1) throw new ArgumentOutOfRangeException(nameof(scale));
+        ArgumentOutOfRangeException.ThrowIfLessThan<int>(scale, 1);
         var files = Files(dir);
         var result = new Result { Folder = dir, Scale = scale };
         var costumes = new Costumes();

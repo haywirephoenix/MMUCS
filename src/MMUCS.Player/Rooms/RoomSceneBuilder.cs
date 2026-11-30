@@ -64,8 +64,8 @@ public static class RoomSceneBuilder
     /// resolution, before any palette mod's.
     /// </summary>
     public static async Task<IndexedRoom> BuildIndexedAsync(RoomModel room, Func<RoomObject, int> stateOf,
-        Func<RoomObject, bool> include = null, CancellationToken token = default, ObjectImageMods mods = null, byte[] shadowTables = null,
-        HiResMods hiRes = null)
+        Func<RoomObject, bool> include = null, ObjectImageMods mods = null, byte[] shadowTables = null,
+        HiResMods hiRes = null, CancellationToken token = default)
     {
         ArgumentNullException.ThrowIfNull(room);
         IndexedSurface background = null;
@@ -152,7 +152,7 @@ public static class RoomSceneBuilder
         lock (actor.Data)
         {
             AkosParser.UpdatePaletteOnly(actor.Data, actor.Akos, actor.Data.DefaultPaletteIndex);
-            var rgba = AkosFrames.RenderScaled(actor.Data, actor.Frame, actor.Scale, out int ox, out int oy, actor.Mirrored, token);
+            var rgba = AkosFrames.RenderScaled(actor.Data, actor.Frame, actor.Scale, out int ox, out int oy, actor.Mirrored, token: token);
             return rgba == null ? null : (rgba, actor.X - ox, actor.DrawY - oy);
         }
     }
@@ -166,13 +166,13 @@ public static class RoomSceneBuilder
     /// </summary>
     /// <remarks>With <paramref name="hiRes"/> the picture leaves out what the frame's hi-res mod cels cover (<see cref="HiResFrame"/> draws them).</remarks>
     public static (RgbaImage Image, int OriginX, int OriginY)? CostumeFrame(AkosData data, ScummBlock akos, AkosFrame frame, int scale, bool mirrored,
-        byte[] screen = null, int[] remap = null, AkosShadow shadow = null, CancellationToken token = default, bool hiRes = false)
+        byte[] screen = null, int[] remap = null, AkosShadow shadow = null, bool hiRes = false, CancellationToken token = default)
     {
         if (frame is not { IsEmpty: false }) return null;
         lock (data)
         {
             if (screen == null) AkosParser.UpdatePaletteOnly(data, akos, data.DefaultPaletteIndex);
-            var rgba = AkosFrames.RenderScaled(data, frame, scale, out int ox, out int oy, mirrored, token, screen, remap, shadow, hiRes);
+            var rgba = AkosFrames.RenderScaled(data, frame, scale, out int ox, out int oy, mirrored, screen, remap, shadow, hiRes, token: token);
             return rgba == null ? null : (rgba, ox, oy);
         }
     }
@@ -222,7 +222,7 @@ public static class RoomSceneBuilder
                 {
                     var data = p.Costume.Data;
                     bool hiRes = indexed && data.ModCels != null;
-                    image = CostumeFrame(data, p.Costume.Block, p.Frame, p.Scale, p.Mirrored, screen, screen == null ? null : p.Remap, shadow, default, hiRes) is var (rgba, ox, oy)
+                    image = CostumeFrame(data, p.Costume.Block, p.Frame, p.Scale, p.Mirrored, screen, screen == null ? null : p.Remap, shadow, hiRes, default) is var (rgba, ox, oy)
                         ? new ActorImage(SkiaImages.Of(rgba), shadow?.Image is { } layer ? SkiaImages.Of(layer) : null, ox, oy,
                             shadow?.Light is { } light ? SkiaImages.Of(light) : null,
                             hiRes ? HiResFrame(data, p.Frame, p.Scale, p.Mirrored, p.Remap, shadow?.Mode == 3, rgba.Width, rgba.Height, ox, oy) : null) : null;
