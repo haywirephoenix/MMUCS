@@ -14,7 +14,7 @@ using MMUCS.Player.Mods;
 
 namespace MMUCS.Desktop.ViewModels;
 
-public enum ModdingTool { Backgrounds = 0, Actors = 1, CheckMods = 2 }
+public enum ModdingTool { Backgrounds = 0, Actors = 1, Icons = 2, CheckMods = 3 }
 
 public sealed partial class ModdingToolItem(ModdingTool tool, string title, string summary) : ObservableObject
 {
@@ -45,7 +45,8 @@ public sealed record ModCheckRow(string Title, string Subtitle, ModCheck.Level L
 /// <summary>
 /// The Modding Tools window (Window ▸ Modding tools): a tool list on the left, the tool on the right. Backgrounds sorts
 /// a folder of upscaled backgrounds into a hi-res mod with <see cref="BackgroundMatcher"/> (a dry run to review, then
-/// Write); Actors does the same for upscaled costume cels (<see cref="ActorsToolViewModel"/>); Check mods shows <see cref="ModCheck"/> for the mods beside the game.
+/// Write); Actors does the same for upscaled costume cels (<see cref="ActorsToolViewModel"/>); Icons upscales a mod's game-size
+/// pictures in place (<see cref="IconsToolViewModel"/>); Check mods shows <see cref="ModCheck"/> for the mods beside the game.
 /// </summary>
 public sealed partial class ModdingToolsViewModel : ObservableObject
 {
@@ -64,19 +65,24 @@ public sealed partial class ModdingToolsViewModel : ObservableObject
     [
         new(ModdingTool.Backgrounds, "Backgrounds", "Upscaled backgrounds into a hi-res mod"),
         new(ModdingTool.Actors, "Actors", "Upscaled costume cels into a hi-res mod"),
+        new(ModdingTool.Icons, "Icons", "Upscale a mod's icons and verb coin"),
         new(ModdingTool.CheckMods, "Check mods", "What each mod replaces, and what's wrong"),
     ];
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsBackgrounds), nameof(IsActors), nameof(IsCheckMods))]
+    [NotifyPropertyChangedFor(nameof(IsBackgrounds), nameof(IsActors), nameof(IsIcons), nameof(IsCheckMods))]
     public partial ModdingToolItem SelectedTool { get; set; }
 
     public bool IsBackgrounds => SelectedTool?.Tool == ModdingTool.Backgrounds;
     public bool IsActors => SelectedTool?.Tool == ModdingTool.Actors;
+    public bool IsIcons => SelectedTool?.Tool == ModdingTool.Icons;
     public bool IsCheckMods => SelectedTool?.Tool == ModdingTool.CheckMods;
 
     /// <summary>The Actors tool.</summary>
     public ActorsToolViewModel Actors { get; }
+
+    /// <summary>The Icons tool.</summary>
+    public IconsToolViewModel Icons { get; }
 
     // ── Shared progress ─────────────────────────────────────────────────────
 
@@ -159,6 +165,7 @@ public sealed partial class ModdingToolsViewModel : ObservableObject
         SourceFolder = _settings?.ModdingBackgroundsSource;
         DestinationFolder = DefaultDestination;
         Actors = new ActorsToolViewModel(this, root, settings);
+        Icons = new IconsToolViewModel(this, settings);
         SelectedTool = Tools[(int)start];
     }
 
@@ -168,7 +175,11 @@ public sealed partial class ModdingToolsViewModel : ObservableObject
         if (value?.Tool == ModdingTool.CheckMods && !_checkedOnce && CanCheck) _ = CheckAsync();
     }
 
-    partial void OnIsBusyChanged(bool value) => Actors?.BusyChanged();
+    partial void OnIsBusyChanged(bool value)
+    {
+        Actors?.BusyChanged();
+        Icons?.BusyChanged();
+    }
 
     partial void OnSourceFolderChanged(string value) => ForgetStaleMatch();
     partial void OnScaleChanged(decimal? value) => ForgetStaleMatch();

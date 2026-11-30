@@ -38,6 +38,14 @@ public partial class ModdingToolsWindow : Window
         if (await PickFolderAsync("Mod folder to write", start) is { } path) Vm.Actors.DestinationFolder = path;
     }
 
+    private async void OnBrowseIconsFolder(object sender, RoutedEventArgs e)
+    {
+        string start = Directory.Exists(Vm.Icons.ModFolder ?? "") ? Vm.Icons.ModFolder : Vm.ModsFolder;
+        if (await PickFolderAsync("Mod folder to upscale", start) is { } path) Vm.Icons.ModFolder = path;
+    }
+
+    private async void OnOpenIconsFolder(object sender, RoutedEventArgs e) => await OpenFolderAsync(Vm.Icons.ModFolder);
+
     private async void OnOpenActorsDestination(object sender, RoutedEventArgs e) => await OpenFolderAsync(Vm.Actors.DestinationFolder);
 
     private async Task<string> PickFolderAsync(string title, string start)

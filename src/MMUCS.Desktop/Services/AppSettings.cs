@@ -63,6 +63,10 @@ public sealed class AppSettings
     // Modding tools: the folder of upscaled costume cels last matched.
     public string ModdingActorsSource { get; set; }
 
+    // Modding tools: the icons mod last upscaled, and how (an UpscaleMethod name).
+    public string ModdingIconsFolder { get; set; }
+    public string ModdingIconsMethod { get; set; }
+
     // Export wizard
     public string LastExportFolder { get; set; }
     public bool ExportBackgrounds { get; set; } = true;
