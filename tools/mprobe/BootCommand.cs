@@ -430,8 +430,16 @@ static class BootCommand
         var factors = vm.Palette.ShadowFactors;
         var set = Enumerable.Range(1, MMUCS.Runtime.Scripts.ScreenPalette.ShadowSlots - 1)
             .Where(t => factors[t * 3] + factors[t * 3 + 1] + factors[t * 3 + 2] > 0)
-            .Select(t => $"{t}: {factors[t * 3]},{factors[t * 3 + 1]},{factors[t * 3 + 2]} of 255").ToList();
+            .Select(t => $"{t}: {factors[t * 3]},{factors[t * 3 + 1]},{factors[t * 3 + 2]} of 255{Brightens(t)}").ToList();
         Console.WriteLine($"shadow tables: {(set.Count == 0 ? "none set" : string.Join(";  ", set))}");
+
+        // A table that brightens (a scale over 256) draws as light: what it multiplies by, from its dodge amounts.
+        string Brightens(int t)
+        {
+            var gains = vm.Palette.ShadowGains;
+            if ((gains[t * 3] | gains[t * 3 + 1] | gains[t * 3 + 2]) == 0) return "";
+            return " (brightens ×" + string.Join(",", Enumerable.Range(t * 3, 3).Select(i => (255.0 / (255 - gains[i])).ToString("0.00"))) + ")";
+        }
     }
 
     /// <summary>The screen colours an actor's costume draws in (its AKPL through the actor's own), as ranges, shadow colours (1–7) left out.</summary>
@@ -476,7 +484,7 @@ static class BootCommand
             Console.WriteLine($"hi-res background from {hiRes.Background(model).Mod} ({hb.Image.Width}×{hb.Image.Height}), {(hb.Tinted == null ? "in the colours it was made in" : "tinted: the screen's colours differ from the room's")}");
         foreach (var o in scene.Objects.Where(o => o.HiRes != null))
             Console.WriteLine($"hi-res object {ScummExporters.ObjectFrameFile(o.Object, 0)[..^7]} ({o.HiRes.Image.Width}×{o.HiRes.Image.Height}){(o.HiRes.Tinted == null ? "" : ", tinted")}");
-        scene = scene.WithActors(MMUCS.Player.Rooms.RoomSceneBuilder.SceneActors(vm.Actors.Pictures, scene.ZMasks.Count, screen: screen, shadowFactors: vm.Palette.ShadowFactors));
+        scene = scene.WithActors(MMUCS.Player.Rooms.RoomSceneBuilder.SceneActors(vm.Actors.Pictures, scene.ZMasks.Count, screen: screen, shadowFactors: vm.Palette.ShadowFactors, shadowGains: vm.Palette.ShadowGains));
         using var surface = SkiaSharp.SKSurface.Create(new SkiaSharp.SKImageInfo(Math.Max(1, scene.Width), Math.Max(1, scene.Height)));
         surface.Canvas.Clear(SkiaSharp.SKColors.Black);
         scene.Draw(surface.Canvas, new SkiaSharp.SKSamplingOptions(SkiaSharp.SKFilterMode.Nearest));
@@ -491,7 +499,7 @@ static class BootCommand
         // The actors over the blasts (layer below 0), cut by the room's planes as the others.
         if (vm.Actors.UpperPictures.Count > 0)
             new MMUCS.Player.Rooms.RoomScene { Width = scene.Width, Height = scene.Height, ZMasks = scene.ZMasks,
-                Actors = MMUCS.Player.Rooms.RoomSceneBuilder.SceneActors(vm.Actors.UpperPictures, scene.ZMasks.Count, screen: screen, shadowFactors: vm.Palette.ShadowFactors) }
+                Actors = MMUCS.Player.Rooms.RoomSceneBuilder.SceneActors(vm.Actors.UpperPictures, scene.ZMasks.Count, screen: screen, shadowFactors: vm.Palette.ShadowFactors, shadowGains: vm.Palette.ShadowGains) }
                 .Draw(surface.Canvas, new SkiaSharp.SKSamplingOptions(SkiaSharp.SKFilterMode.Nearest));
         // The texts on the page, in the game fonts and the screen's colours, as the game window draws them.
         int drawnTexts = 0;
