@@ -44,7 +44,7 @@ public sealed class ScriptedView(ScriptedGame game)
     private RoomScene _shownRoom, _shownUpper; // the last frame's room and actors over it, held while the next scene builds
     private ObjectImageMods _objectMods;
     private HiResMods _hiResMods;
-    private readonly Dictionary<(int Object, int Image), HiResImage> _blastHiRes = [];
+    private readonly Dictionary<(int Object, int Image), HiResImage> _objectHiRes = [];
     private long _pendingSince; // when the scene being built was first wanted (Stopwatch ticks)
     private const double HoldSeconds = 0.15; // the longest the last frame is held for a scene of the same room
     private byte[] _screen;
@@ -73,7 +73,7 @@ public sealed class ScriptedView(ScriptedGame game)
         lock (_cursors)
         {
             _cursors.Clear();
-            _blastHiRes.Clear();
+            _objectHiRes.Clear();
         }
         _actorImages.Clear();
         _sceneKey = null;
@@ -377,7 +377,7 @@ public sealed class ScriptedView(ScriptedGame game)
             int room = vm.State.Objects.IsObject(b.Object) ? vm.State.Objects.Room(b.Object) : 0;
             if (ObjectImage(b.Object, room, b.Image) is not { } rgba) continue;
             HiResImage hiRes;
-            lock (_cursors) hiRes = _blastHiRes.GetValueOrDefault((b.Object, b.Image));
+            lock (_cursors) hiRes = _objectHiRes.GetValueOrDefault((b.Object, b.Image));
             if (hiRes != null)
             {
                 // A hi-res mod's picture of the object, over the game image's place and size.
@@ -408,8 +408,9 @@ public sealed class ScriptedView(ScriptedGame game)
     }
 
     /// <summary>
-    /// The cursor's image: image <i>frame</i> of the object the scripts named, from its room. It's held at the
-    /// hotspot the scripts set, or at its centre while they've set none.
+    /// The cursor's image: image <i>frame</i> of the object the scripts named, from its room, or a hi-res mod's
+    /// picture of it (drawn over the game image's size). It's held at the hotspot the scripts set, or at its centre
+    /// while they've set none, in game pixels either way.
     /// </summary>
     private FrameImage? CursorFrame()
     {
@@ -419,7 +420,10 @@ public sealed class ScriptedView(ScriptedGame game)
         var (obj, room, image) = vm.CursorImage;
         if (obj <= 0 || ObjectImage(obj, room, image) is not { } rgba) return null;
         var hotspot = vm.CursorHotspot is { X: 0, Y: 0 } ? new GamePoint(rgba.Width / 2.0, rgba.Height / 2.0) : new GamePoint(vm.CursorHotspot.X, vm.CursorHotspot.Y);
-        return new FrameImage(SkiaImages.Of(rgba), new GameRect(game.CursorPosition - hotspot, new GameSize(rgba.Width, rgba.Height)));
+        var bounds = new GameRect(game.CursorPosition - hotspot, new GameSize(rgba.Width, rgba.Height));
+        HiResImage hiRes;
+        lock (_cursors) hiRes = _objectHiRes.GetValueOrDefault((obj, image));
+        return hiRes != null ? new FrameImage(hiRes.Image, bounds, Smooth: true) : new FrameImage(SkiaImages.Of(rgba), bounds);
     }
 
     /// <summary>
@@ -453,7 +457,7 @@ public sealed class ScriptedView(ScriptedGame game)
                     lock (_cursors) has = _cursors.ContainsKey((obj, i));
                     if (has) continue;
                     var rgba = images[i] = await RoomSceneBuilder.ObjectImageAsync(model, ro, i - 1);
-                    // A blasted object's hi-res picture (the cursor keeps the game's).
+                    // A hi-res mod's picture of the image, for the cursor and blasted objects.
                     if (rgba != null && _hiResMods.Object(model, ro, i - 1) is { } mod &&
                         await Task.Run(() => HiResImages.Get(mod.File)) is { } picture)
                         hiRes[i] = new HiResImage(picture, 0, 0, rgba.Width, rgba.Height);
@@ -465,7 +469,7 @@ public sealed class ScriptedView(ScriptedGame game)
         {
             if (!_cursors.ContainsKey((obj, image))) images.TryAdd(image, null); // asked for and not there: don't ask again
             foreach (var (i, rgba) in images) _cursors[(obj, i)] = rgba;
-            foreach (var (i, picture) in hiRes) _blastHiRes[(obj, i)] = picture;
+            foreach (var (i, picture) in hiRes) _objectHiRes[(obj, i)] = picture;
             _cursorsLoading.Remove(obj);
         }
         Changed?.Invoke();
