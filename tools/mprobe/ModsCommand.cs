@@ -15,6 +15,7 @@ using MMUCS.Core.Scumm;
 /// line up (where the game's cel sits in the mod's) and writes them there, leaving the offsets it has (set by hand or
 /// in the Inspector) alone; --place FOLDER,… does that in those folders, and --place CEL,… works out just those cels,
 /// offset or not. --check decodes every audio file in the mods and checks it against the MD5 its FLAC stream carries.
+/// --layout DIR writes the empty costume folders of a cel mod into DIR (see <see cref="Layout"/>).
 /// --strip [MOD,…] [--out DIR] writes a copy of each palette mod to share (DIR, else _mods_shared beside the game), with
 /// none of the game's own pictures or music in it: see <see cref="Strip"/>. --report prints <see cref="ModCheck"/>, what the
 /// Modding Tools window's Check mods shows (with --check, the FLACs' MD5 too).
@@ -29,6 +30,12 @@ internal static class ModsCommand
             if (packAt + 1 >= a.Count || a[packAt + 1].StartsWith("--")) { Console.Error.WriteLine("mods --pack DIR [--to REPO]: DIR holds the mods to pack"); return 2; }
             int toAt = a.IndexOf("--to");
             return Pack(a[packAt + 1], toAt >= 0 && toAt + 1 < a.Count ? a[toAt + 1] : a[packAt + 1]);
+        }
+        int layoutAt = a.IndexOf("--layout");
+        if (layoutAt >= 0)
+        {
+            if (layoutAt + 1 >= a.Count || a[layoutAt + 1].StartsWith("--")) { Console.Error.WriteLine("mods --layout DIR: DIR is the mod folder to write the costume folders into"); return 2; }
+            return Layout(root, a[layoutAt + 1]);
         }
         int stripAt = a.IndexOf("--strip");
         if (stripAt >= 0)
@@ -155,6 +162,29 @@ internal static class ModsCommand
     /// is left out (its mod.json stays, and <c>mods --check</c> checks a player's files against their MD5s). A hi-res mod is
     /// the game's art all through, so none is written. Files there already are written over, and others left.
     /// </summary>
+    /// <summary>
+    /// <c>--layout DIR</c>: the folders a costume cel mod fills, rooms/&lt;room&gt;/costumes/akos_&lt;offset&gt;/ for every
+    /// costume in a room (<see cref="CostumeCelMods.FolderOf"/>), each with a .gitkeep so git and the mods repo keep
+    /// it while it's empty. Folders already there are left as they are.
+    /// </summary>
+    private static int Layout(ScummBlock root, string dir)
+    {
+        var folders = root.FindChildrenRecursive(ScummTag.AKOS)
+            .Select(CostumeCelMods.FolderOf).Where(f => f != null).Distinct().Order(StringComparer.Ordinal).ToList();
+        int made = 0;
+        foreach (var relative in folders)
+        {
+            string folder = Path.Combine(dir, relative);
+            if (Directory.Exists(folder)) continue;
+            Directory.CreateDirectory(folder);
+            File.WriteAllBytes(Path.Combine(folder, ".gitkeep"), []);
+            made++;
+        }
+        int rooms = folders.Select(f => f.Split(Path.DirectorySeparatorChar)[1]).Distinct().Count();
+        Console.WriteLine($"{folders.Count} costume folders in {rooms} rooms under {Path.Combine(dir, "rooms")}: {made} made, {folders.Count - made} already there");
+        return 0;
+    }
+
     private static int Strip(ScummBlock root, string gameFile, List<string> named, string outDir)
     {
         var images = ObjectImageMods.Load(gameFile);

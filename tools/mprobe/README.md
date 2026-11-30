@@ -114,6 +114,12 @@ mprobe mods --strip WideScreenMod --out DIR  # one mod, somewhere else
 
 Every folder is kept, even one left empty (a music mod's `music/`, a hi-res mod's rooms), so the copy shows where players put their own files. The jsons are written out again with `×`, `é` and apostrophes as themselves where an older build wrote `\u00D7`. Files already in the output folder are written over, and others there are left alone.
 
+`mods --layout DIR` starts a costume cel mod: it writes `rooms/<room>/costumes/akos_<offset>/` into DIR for every costume in a room, each with a `.gitkeep` so git keeps it while it's empty, and leaves folders already there alone. Add a `mod.json` (with `"scale"` for hi-res cels) and players drop their `cel_NNN.png` files in:
+
+```bash
+mprobe mods --layout ~/src/my-mods/mods/UpscaledActors
+```
+
 `mods --pack` zips each mod folder in a directory, such as `--strip`'s output, for a repository the game window's **Mods** view installs from. Each zip goes under `zips/`, and its entry in `mods.json` gets its SHA-256 and size, replacing any entry with the same id:
 
 ```bash
