@@ -22,6 +22,12 @@ namespace MMUCS.Core;
 ///     "description": "…", "zip": "zips/WideScreenMod-1.0.0.zip", "sha256": "…", "size": 123456 } ] }
 /// </code>
 /// A relative <c>zip</c> is from the mods.json's address. <c>mprobe mods --pack</c> writes the zips and mods.json.
+/// <para>
+/// Tester versions: <c>"tester": "tester.json.enc"</c> names a second list, encrypted with the tester key
+/// (<see cref="TesterCrypto"/>), shaped like mods.json and with its zips encrypted too. Only someone with the key
+/// sees what's in it or can open its zips; its zips' sha256 and size are those of the zip before encryption.
+/// The repository's deploy.py makes it from tester/&lt;id&gt;/ folders it never commits.
+/// </para>
 /// An installed mod's mod.json keeps the version it came as (<c>"version"</c>), so an update shows.
 /// </summary>
 public static class ModRepository
@@ -30,16 +36,19 @@ public static class ModRepository
     public const string DefaultUrl = "https://haywirephoenix.github.io/MMUCS-mods/mods.json";
 
     /// <summary>A mod a repository offers.</summary>
-    public sealed record Entry(string Id, string Name, string Category, string Version, string Description, Uri Zip, string Sha256, long Size);
+    /// <remarks><paramref name="Tester"/>: from the repository's encrypted tester list, its zip encrypted with the tester key.</remarks>
+    public sealed record Entry(string Id, string Name, string Category, string Version, string Description, Uri Zip, string Sha256, long Size, bool Tester = false);
 
-    /// <summary>A repository's mods.json: its name and the mods it offers.</summary>
-    public sealed record Index(string Name, List<Entry> Mods);
+    /// <summary>A repository's mods.json: its name, the mods it offers, and its encrypted tester list's address when it has one.</summary>
+    public sealed record Index(string Name, List<Entry> Mods, Uri Tester = null);
 
     /// <summary>A mod in the game's _mods folder: its folder, its mod.json's name, version and description, whether it's on, and what kind it is.</summary>
     public sealed record Installed(string Id, string Folder, string Name, string Version, string Description, bool Enabled, string Category);
 
     /// <summary>Reads a mods.json (<paramref name="json"/>) found at <paramref name="url"/>; entries without an id or zip are left out.</summary>
-    public static Index Parse(string json, Uri url)
+    public static Index Parse(string json, Uri url) => Parse(json, url, tester: false);
+
+    private static Index Parse(string json, Uri url, bool tester)
     {
         using var doc = JsonDocument.Parse(json, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
         var root = doc.RootElement;
@@ -52,9 +61,10 @@ public static class ModRepository
                 if (!IsFolderName(id) || string.IsNullOrEmpty(zip) || !Uri.TryCreate(url, zip, out var zipUrl)) continue;
                 long size = m.TryGetProperty("size", out var s) && s.TryGetInt64(out long n) ? n : 0;
                 mods.Add(new Entry(id, Str(m, "name") ?? id, Str(m, "category") ?? "Other", Str(m, "version") ?? "", Description(m),
-                    zipUrl, Str(m, "sha256")?.ToLowerInvariant(), size));
+                    zipUrl, Str(m, "sha256")?.ToLowerInvariant(), size, tester));
             }
-        return new Index(Str(root, "name") ?? url.Host, mods);
+        Uri testerUrl = !tester && Str(root, "tester") is { Length: > 0 } t && Uri.TryCreate(url, t, out var u) ? u : null;
+        return new Index(Str(root, "name") ?? url.Host, mods, testerUrl);
     }
 
     /// <summary>
@@ -83,6 +93,17 @@ public static class ModRepository
     {
         string json = await http.GetStringAsync(url, token);
         return Parse(json, url);
+    }
+
+    /// <summary>
+    /// Fetches the repository's encrypted tester list at <paramref name="url"/> (<see cref="Index.Tester"/>) and opens it
+    /// with <paramref name="testerKey"/>: its mods, each <see cref="Entry.Tester"/>. A wrong key throws <see cref="InvalidDataException"/>.
+    /// </summary>
+    public static async Task<List<Entry>> FetchTesterAsync(HttpClient http, Uri url, string testerKey, CancellationToken token = default)
+    {
+        byte[] file = await http.GetByteArrayAsync(url, token);
+        string json = System.Text.Encoding.UTF8.GetString(TesterCrypto.Decrypt(file, testerKey));
+        return Parse(json, url, tester: true).Mods;
     }
 
     /// <summary>Whether <paramref name="id"/> can be a folder under _mods: a plain name, no path in it.</summary>
@@ -137,8 +158,10 @@ public static class ModRepository
     /// <summary>
     /// Downloads <paramref name="entry"/>'s zip, checks its SHA-256 (when the repository gives one) and installs it
     /// (<see cref="Install"/>). <paramref name="progress"/> hears the share downloaded (0–1) when the size is known.
+    /// A tester mod's zip is decrypted with <paramref name="testerKey"/> first.
     /// </summary>
-    public static async Task<string> DownloadAsync(HttpClient http, Entry entry, string gameFile, IProgress<double> progress = null, CancellationToken token = default)
+    public static async Task<string> DownloadAsync(HttpClient http, Entry entry, string gameFile, IProgress<double> progress = null,
+        CancellationToken token = default, string testerKey = null)
     {
         string modsFolder = CreateFolder(gameFile);
         string temp = Path.Combine(modsFolder, $".{entry.Id}.download");
@@ -159,6 +182,12 @@ public static class ModRepository
                     done += read;
                     if (total > 0) progress?.Report(Math.Min(1, done / (double)total));
                 }
+            }
+            if (entry.Tester)
+            {
+                if (string.IsNullOrEmpty(testerKey)) throw new InvalidDataException($"{entry.Id}: a tester mod needs the tester key");
+                byte[] plain = TesterCrypto.Decrypt(await File.ReadAllBytesAsync(temp, token), testerKey);
+                await File.WriteAllBytesAsync(temp, plain, token);
             }
             if (entry.Sha256 is { Length: > 0 } want)
             {
