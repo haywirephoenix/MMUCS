@@ -67,6 +67,13 @@ usage: mprobe [--game FILE] COMMAND ...
                        picture against every game cel of its size, with the runner-up. --out makes MOD a
                        hi-res cel mod: MOD/rooms/<room>/costumes/akos_<offset>/cel_NNN.png, the rest in
                        MOD/_unplaced.
+  upscale MOD [--method xbrz|trace] [--scale N] [--start N] [--limit N]
+                       Upscale the game-size PNGs under MOD/rooms (a hi-res mod laid out as the export, such as
+                       the UpscaledIcons template) to the mod.json "scale" (or --scale), in place, a line per
+                       picture. xbrz (default, scales 2-6) rounds pixel art's edges; trace draws each colour as
+                       smooth shapes, like a vector drawing. The originals go to MOD/_source the first time and
+                       are read from there after, so runs repeat safely. --start (0-based) and --limit pick a
+                       chunk of the sorted list; the last line says where the next chunk starts. Needs no game.
   match TRACK [FILE] [--in DIR] [--chunks]
   match all --out FILE [--in DIR] [--only T,T…]
                        Where game music track TRACK (1100, or a name: Hold1) is in a FLAC, to the sample: its
@@ -140,6 +147,12 @@ if (argv.Count == 0 || argv[0] is "-h" or "--help")
 {
     Console.WriteLine(Usage);
     return 0;
+}
+// upscale works on a mod folder alone.
+if (argv[0] == "upscale")
+{
+    try { return UpscaleCommand.Run(argv, TakeOption); }
+    catch (UsageException ex) { return Fail(ex.Message); }
 }
 if (string.IsNullOrEmpty(game) || !File.Exists(game))
 {
