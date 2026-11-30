@@ -44,6 +44,18 @@ public interface IMusicOutput
 
     /// <summary>Whether an armed "_end" was passed since the last call.</summary>
     bool TakeEnd();
+
+    /// <summary>
+    /// How far into its sound the playing stream is, in ms, jumps and all (ScummVM's getCurMusicPosInMs); 0 when
+    /// none plays. The song's scripts wait for it to pass the verses' places.
+    /// </summary>
+    int PositionMs => 0;
+
+    /// <summary>
+    /// The mouth's width and height at <paramref name="ms"/> into the playing stream's sound, from its SYNC
+    /// block <paramref name="sync"/> (ScummVM's getMusicLipSyncInfo); (0, 0) when none plays or it has none.
+    /// </summary>
+    (int Width, int Height) LipSync(int sync, int ms) => (0, 0);
 }
 
 /// <summary>
@@ -284,12 +296,14 @@ public sealed class ComiMusic(MusicTable table, IMusicOutput output)
 
 /// <summary>
 /// Music nobody hears, for running the scripts headless: a track plays from when it's started or switched
-/// to until it's faded out, and never ends on its own (so a sequence lasts until the scripts end it).
+/// to until it's faded out, and never ends on its own (so a sequence lasts until the scripts end it). Its
+/// position is the time since it started (<see cref="Advance"/>), without the track's loops and jumps.
 /// </summary>
 public sealed class SilentMusic : IMusicOutput
 {
     private int _endArmed;
     private MusicCue _cue;
+    private long _jiffies;
 
     public int Playing => _cue?.SoundId ?? 0;
     public int Hook { get; private set; }
@@ -297,10 +311,15 @@ public sealed class SilentMusic : IMusicOutput
     /// <summary>Where it plays is unknown (nothing is played), so a resumed track starts again from its start.</summary>
     public MusicPlace? Place => _cue == null ? null : new MusicPlace(_cue, Hook, 0);
 
-    public void Resume(MusicPlace place) => (_cue, Hook) = (place.Cue, place.Hook);
-    public void Start(MusicCue cue, int hook) => (_cue, Hook) = (cue, hook);
-    public void Switch(MusicCue cue, int fadeMs, bool samePlace, int hook) => (_cue, Hook) = (cue, hook);
-    public void SwitchAtExit(MusicCue cue, int fadeMs, int hook) => (_cue, Hook) = (cue, hook);
+    public int PositionMs => _cue == null ? 0 : (int)Math.Min(int.MaxValue, _jiffies * 1000 / 60);
+
+    /// <summary>The music's time goes on by <paramref name="jiffies"/> (60ths of a second), once a frame.</summary>
+    public void Advance(int jiffies) => _jiffies += jiffies;
+
+    public void Resume(MusicPlace place) => (_cue, Hook, _jiffies) = (place.Cue, place.Hook, 0);
+    public void Start(MusicCue cue, int hook) => (_cue, Hook, _jiffies) = (cue, hook, 0);
+    public void Switch(MusicCue cue, int fadeMs, bool samePlace, int hook) => (_cue, Hook, _jiffies) = (cue, hook, samePlace ? _jiffies : 0);
+    public void SwitchAtExit(MusicCue cue, int fadeMs, int hook) => (_cue, Hook, _jiffies) = (cue, hook, 0);
     public void FadeOut(int ms) => _cue = null;
     public void SetHook(int hook) => Hook = hook;
     public void ArmEnd(int soundId) => _endArmed = soundId;

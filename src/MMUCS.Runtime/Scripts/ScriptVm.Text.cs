@@ -139,8 +139,8 @@ public sealed partial class ScriptVm
 
     /// <summary>
     /// ScummVM <c>o8_kernelGetFunctions</c>, the parts COMI asks for so far: an actor's talk animation, the
-    /// registry's settings (text on, full volumes, object names), the volumes, the speech's lip sync, actor hits and
-    /// the walkboxes at a point. Others count as not carried out.
+    /// registry's settings (text on, full volumes, object names), the volumes, the speech's and the music's lip
+    /// sync, the music's position, actor hits and the walkboxes at a point. Others count as not carried out.
     /// </summary>
     private bool KernelGet(ScriptSlot s, ScriptInstruction ins)
     {
@@ -158,6 +158,9 @@ public sealed partial class ScriptVm
             0xDD or 0xDE or 0xDF => GroupVolume?.Invoke(args[0]) ?? 127, // the effects', voices' and music's volume (full: 255 / 2)
             0xD3 => KeyState?.Invoke(a1) == true ? 1 : 0, // getKeyState: the cannon's and the ship's Tab, the ship's arrows
             0xE0 => RegistryValue(a1),
+            0xE1 => Music?.PositionMs ?? 0, // imGetMusicPosition: the song (room 52) waits for the music to reach each verse
+            0xE2 => MusicLipSync(a1).Width, // musicLipSyncWidth: the singers' mouths, by SYNC block
+            0xE3 => MusicLipSync(a1).Height,
             _ => null,
         };
         if (value is int v)
@@ -188,6 +191,13 @@ public sealed partial class ScriptVm
     /// variable ahead of where it plays. The talk scripts pick the mouth frame from them every frame.
     /// </summary>
     private (int Width, int Height) LipSync() => Speech?.LipSync(State[EngineVars.Sync] + 50) ?? (0, 0);
+
+    /// <summary>
+    /// ScummVM <c>getMusicLipSyncInfo</c>: the music's SYNC block <paramref name="sync"/> 50 ms plus the
+    /// <c>sync</c> variable ahead of where it plays. The song's script moves the singers' mouths with it.
+    /// </summary>
+    private (int Width, int Height) MusicLipSync(int sync) =>
+        Music is { } music ? music.LipSync(sync, State[EngineVars.Sync] + music.PositionMs + 50) : (0, 0);
 
     /// <summary>
     /// The game's registry settings by name: what the host kept (<see cref="ReadRegistry"/>), or else the

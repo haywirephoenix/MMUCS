@@ -41,6 +41,8 @@ public sealed class MixerMusic(Func<MusicCue, ImusSound> load) : IMusicOutput
         /// jumps for the hook go, or, when it has none, the mod's carries on.
         /// </summary>
         public int ForHook;
+        /// <summary>A mod's track has no lip sync: the game's own track, for its SYNC blocks.</summary>
+        public Task<ImusSound> Syncs;
     }
 
     private readonly Func<MusicCue, ImusSound> _load = load ?? throw new ArgumentNullException(nameof(load));
@@ -88,6 +90,22 @@ public sealed class MixerMusic(Func<MusicCue, ImusSound> load) : IMusicOutput
             if (Playing == 0 || _current is not { } s) return null;
             return new MusicPlace(s.Cue, s.Hook, s.Player?.Frame ?? s.StartFrame);
         }
+    }
+
+    public int PositionMs
+    {
+        get
+        {
+            if (Playing == 0 || _current?.Player is not { } p) return 0;
+            return (int)Math.Min(int.MaxValue, p.Frame * 1000 / Math.Max(1, p.SampleRate));
+        }
+    }
+
+    public (int Width, int Height) LipSync(int sync, int ms)
+    {
+        if (Playing == 0 || _current is not { Player: { } p } s) return (0, 0);
+        var sound = p.Sound.Syncs.Count > 0 ? p.Sound : s.Syncs is { IsCompletedSuccessfully: true } own ? own.Result : null;
+        return sound?.LipSync(sync, ms) ?? (0, 0);
     }
 
     public void Resume(MusicPlace place)
@@ -225,6 +243,12 @@ public sealed class MixerMusic(Func<MusicCue, ImusSound> load) : IMusicOutput
             Log.Info($"Game music: {s.Cue.File}: the mod's track has no jump on hook {s.ForHook}; the game's plays from frame {s.StartFrame}");
         }
         s.Player = new ImusPlayer(s.Load.Result) { Hook = s.Hook };
+        // A mod's track plays in the game's time (it's matched to it) but has no SYNC: the singers' mouths follow the game's.
+        if (s.Load.Result.Source != null && s.Load.Result.Syncs.Count == 0 && Own is { } ownTrack)
+        {
+            var cue = s.Cue;
+            s.Syncs = Task.Run(() => ownTrack(cue));
+        }
         s.Player.EventRaised += e => OnEvent(s, e);
         if (s.SamePlace && s.TakesOverFrom?.Player is { } was) s.Player.Seek(was.Frame);
         else if (s.StartFrame > 0) s.Player.Seek(s.StartFrame);

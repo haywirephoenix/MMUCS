@@ -144,6 +144,9 @@ public sealed partial class ScriptVm
     /// <summary>Whether music track <c>soundId</c> is playing (ScummVM's <c>isSoundRunning</c> for iMUSE's music), for the scripts' workarounds.</summary>
     public Func<int, bool> MusicRunning { get; set; }
 
+    /// <summary>The music playing (its position and lip sync, for kernel-get 225–227); none answers 0.</summary>
+    public Sound.IMusicOutput Music { get; set; }
+
     /// <summary>Plays start-sound's effects; without, start-sound, stop-sound and sound-running count as not carried out.</summary>
     public Sound.SoundEffects Effects { get; set; }
 
