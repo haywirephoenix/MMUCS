@@ -76,6 +76,55 @@ public class ScriptedViewTests
     }
 
     [Fact]
+    public async Task The_cursor_is_a_hi_res_mod_s_picture_of_its_image_where_the_mod_has_one()
+    {
+        if (Game == null) return;
+        var root = ScummProject.Load(ScummProject.FindRelatedFiles(Game), null);
+        string dir = Path.Combine(Path.GetTempPath(), "mmucs-cursor-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            // The game as if beside dir/_mods, which has a ×2 mod.
+            Directory.CreateDirectory(Path.Combine(dir, "_mods", "Upscaled"));
+            File.WriteAllText(Path.Combine(dir, "_mods", "Upscaled", "mod.json"), """{ "enabled": true, "scale": 2 }""");
+            using var game = new ScriptedGame();
+            game.Load(root, Path.Combine(dir, "COMI.LA0"));
+            game.Play();
+            game.SetMouseCaptured(true);
+            game.MoveCursor(GameState.PageToGame(new GamePoint(320, 224)));
+            for (int i = 0; i < 10; i++) game.Tick();
+            var (obj, roomNo, image) = game.Vm.CursorImage;
+            Assert.True(obj > 0);
+
+            // The cursor's image without the picture: the game's.
+            var plainView = new ScriptedView(game);
+            plainView.Capture();
+            await plainView.CursorLoading;
+            var plain = Assert.NotNull(plainView.Capture().Cursor);
+            Assert.False(plain.Smooth);
+
+            // With the mod's picture of that image (named as the export names it), at twice its size.
+            Assert.True(MMUCS.Core.Scumm.RoomModel.TryCreate(game.Scripts.RoomBlock(roomNo), out var model));
+            string name = RoomScripts.ObjectName(root, obj);
+            var ro = model.Objects.Single(o => o.Name == name);
+            string file = Path.Combine(dir, "_mods", "Upscaled", "rooms", ScummExporters.RoomFolderName(model), "objects", ScummExporters.ObjectFrameFile(ro, image - 1));
+            Directory.CreateDirectory(Path.GetDirectoryName(file));
+            int w = (int)plain.Bounds.Width * 2, h = (int)plain.Bounds.Height * 2;
+            var rgba = new byte[w * h * 4];
+            for (int i = 0; i < w * h; i++) (rgba[i * 4], rgba[i * 4 + 2], rgba[i * 4 + 3]) = (255, 255, 255); // magenta
+            using (var f = File.Create(file)) MMUCS.Core.Imaging.PngWriter.Write(f, w, h, rgba);
+
+            var view = new ScriptedView(game);
+            view.Capture();
+            await view.CursorLoading;
+            var cursor = Assert.NotNull(view.Capture().Cursor);
+            Assert.True(cursor.Smooth);
+            Assert.Equal((w, h), (cursor.Image.Width, cursor.Image.Height));
+            Assert.Equal(plain.Bounds, cursor.Bounds); // over the game image's place and size, at its hotspot
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
     public async Task A_script_s_video_shows_on_the_page_instead_of_the_room()
     {
         if (Game == null) return;

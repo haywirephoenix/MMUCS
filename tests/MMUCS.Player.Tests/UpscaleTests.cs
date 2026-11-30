@@ -168,45 +168,68 @@ public class UpscaleTests
     }
 
     [Fact]
-    public void Upscaling_a_mod_keeps_the_originals_in_source_reads_them_again_and_does_chunks()
+    public void Upscaling_a_mod_keeps_the_originals_in_source_reads_them_again_does_chunks_and_upscales_copies_once()
     {
         string mod = Path.Combine(Path.GetTempPath(), "mmucs-upscale-" + Guid.NewGuid().ToString("N"));
         string objects = Path.Combine(mod, "rooms", "003_icons", "objects");
+        string disc2 = Path.Combine(mod, "rooms", "003_icons_comi.la2", "objects");
         Directory.CreateDirectory(objects);
+        Directory.CreateDirectory(disc2);
+        string Source(string file) => Path.Combine(mod, "_source", Path.GetRelativePath(mod, file));
         try
         {
             File.WriteAllText(Path.Combine(mod, "mod.json"), """{ "enabled": true, "scale": 3 }""");
-            var (argb, w, h) = Draw("#r", "r#");
-            var rgba = new byte[w * h * 4];
-            for (int i = 0; i < argb.Length; i++)
+            void Save(string file, params string[] rows)
             {
-                rgba[i * 4] = (byte)(argb[i] >> 16);
-                rgba[i * 4 + 1] = (byte)(argb[i] >> 8);
-                rgba[i * 4 + 2] = (byte)argb[i];
-                rgba[i * 4 + 3] = (byte)(argb[i] >> 24);
+                var (argb, w, h) = Draw(rows);
+                var rgba = new byte[w * h * 4];
+                for (int i = 0; i < argb.Length; i++)
+                {
+                    rgba[i * 4] = (byte)(argb[i] >> 16);
+                    rgba[i * 4 + 1] = (byte)(argb[i] >> 8);
+                    rgba[i * 4 + 2] = (byte)argb[i];
+                    rgba[i * 4 + 3] = (byte)(argb[i] >> 24);
+                }
+                using var f = File.Create(file);
+                PngWriter.Write(f, w, h, rgba);
             }
-            foreach (string name in new[] { "000_a_f0.png", "001_b_f0.png", "002_c_f0.png" })
-                using (var f = File.Create(Path.Combine(objects, name))) PngWriter.Write(f, w, h, rgba);
+            string a = Path.Combine(objects, "000_a_f0.png"), b = Path.Combine(objects, "001_b_f0.png"), c = Path.Combine(objects, "002_c_f0.png");
+            string b2 = Path.Combine(disc2, "001_b_f0.png");
+            Save(a, "#r", "r#");
+            Save(b, "r#", "#r");
+            Save(c, "rr", "##");
+            Save(b2, "r#", "#r"); // disc 2's copy of b
 
             Assert.Equal(3, Upscaler.ModScale(mod));
+            Assert.Equal(4, Upscaler.Pictures(mod).Count);
+            var distinct = Upscaler.Distinct(mod);
+            Assert.Equal(["rooms/003_icons/objects/000_a_f0.png", "rooms/003_icons/objects/001_b_f0.png", "rooms/003_icons/objects/002_c_f0.png"],
+                         distinct.Select(p => p.Name));
+            Assert.Equal(["rooms/003_icons_comi.la2/objects/001_b_f0.png"], distinct[1].Copies);
+
+            // The middle one alone: b, and its copy with it.
             var seen = new List<Upscaler.Progress>();
-            // The middle one alone.
             Assert.Equal(0, Upscaler.Run(mod, new Upscaler.Options(UpscaleMethod.Xbrz, 3, Start: 1, Limit: 1), seen.Add));
             Assert.Equal(1, Assert.Single(seen).Index);
+            Assert.Equal(3, seen[0].Count);
             Assert.Equal("rooms/003_icons/objects/001_b_f0.png", seen[0].Name);
-            Assert.Equal(6, PngReader.Load(Path.Combine(objects, "001_b_f0.png")).Width);
-            Assert.Equal(2, PngReader.Load(Path.Combine(objects, "000_a_f0.png")).Width);
-            Assert.True(File.Exists(Path.Combine(mod, "_source", "rooms", "003_icons", "objects", "001_b_f0.png")));
-            // Again, then all of them with the other method: each from its original, so 6 wide, never 18.
+            Assert.Equal(6, PngReader.Load(b).Width);
+            Assert.Equal(File.ReadAllBytes(b), File.ReadAllBytes(b2));
+            Assert.Equal(2, PngReader.Load(a).Width);
+            Assert.True(File.Exists(Source(b)) && File.Exists(Source(b2)));
+            // Still three distinct pictures, read from _source.
+            Assert.Equal(3, Upscaler.Distinct(mod).Count);
+
+            // All of them with the other method: each from its original, so 6 wide, never 18.
             seen.Clear();
             Assert.Equal(0, Upscaler.Run(mod, new Upscaler.Options(UpscaleMethod.Trace, 3), seen.Add));
             Assert.Equal(3, seen.Count);
-            Assert.Equal(3, Upscaler.Pictures(mod).Count);
-            foreach (string name in new[] { "000_a_f0.png", "001_b_f0.png", "002_c_f0.png" })
+            foreach (string file in new[] { a, b, c, b2 })
             {
-                Assert.Equal(6, PngReader.Load(Path.Combine(objects, name)).Width);
-                Assert.Equal(2, PngReader.Load(Path.Combine(mod, "_source", "rooms", "003_icons", "objects", name)).Width);
+                Assert.Equal(6, PngReader.Load(file).Width);
+                Assert.Equal(2, PngReader.Load(Source(file)).Width);
             }
+            Assert.Equal(File.ReadAllBytes(b), File.ReadAllBytes(b2));
             Assert.Throws<ArgumentException>(() => Upscaler.Run(mod, new Upscaler.Options(UpscaleMethod.Xbrz, 8), _ => { }));
 
             // Packing the mod leaves the game's own art in _source out.
