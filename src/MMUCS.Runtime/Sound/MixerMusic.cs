@@ -41,6 +41,13 @@ public sealed class MixerMusic(Func<MusicCue, ImusSound> load) : IMusicOutput
         /// jumps for the hook go, or, when it has none, the mod's carries on.
         /// </summary>
         public int ForHook;
+        /// <summary>
+        /// The mod's track that started with a hook the game's track took instead (<see cref="Update"/>): it plays
+        /// after all when the game's has no jump for the hook.
+        /// </summary>
+        public Stream Instead;
+        /// <summary>The game's track was asked to take this mod's track's hook already: it plays as it is.</summary>
+        public bool HookOffered;
         /// <summary>A mod's track has no lip sync: the game's own track, for its SYNC blocks.</summary>
         public Task<ImusSound> Syncs;
     }
@@ -178,10 +185,13 @@ public sealed class MixerMusic(Func<MusicCue, ImusSound> load) : IMusicOutput
         s.Hook = hook;
         s.Player?.Hook = hook;
         // A mod's track (one with a file of its own) has no jump on this hook: the game's track may have.
-        if (hook is 0 or ImusPlayer.ExitLoopHook || Own is not { } own || s.Player?.Sound.Source == null || s.Voice is { Finished: true }) return;
+        if (!TakesHook(hook) || Own is not { } own || s.Player?.Sound.Source == null || s.Voice is { Finished: true }) return;
         var cue = s.Cue;
         _current = new Stream { Cue = cue, ForHook = hook, TakesOverFrom = s, Load = Task.Run(() => own(cue)) };
     }
+
+    /// <summary>Whether a hook is one the game's track may jump on that a mod's can't (not none, nor leaving a loop, which a mod's does too).</summary>
+    private static bool TakesHook(int hook) => hook is not (0 or ImusPlayer.ExitLoopHook);
 
     public void ArmEnd(int soundId) => _endArmed = soundId;
 
@@ -228,6 +238,16 @@ public sealed class MixerMusic(Func<MusicCue, ImusSound> load) : IMusicOutput
             _current = same;
             return;
         }
+        if (s.ForHook == 0 && !s.HookOffered && s.StartFrame == 0 && !s.SamePlace && s.Load.Result.Source != null && TakesHook(s.Hook) && Own is { } gameTrack)
+        {
+            // A mod's track starting with a hook (a sequence switching to the same track with one, as the song's
+            // verses do: the game's jumps from its start to the verse): the game's track takes it, as for SetHook.
+            s.HookOffered = true;
+            s.Started = false;
+            var cue = s.Cue;
+            _current = new Stream { Cue = cue, ForHook = s.Hook, Hook = s.Hook, Instead = s, TakesOverFrom = s.TakesOverFrom, Load = Task.Run(() => gameTrack(cue)) };
+            return;
+        }
         if (s.ForHook != 0)
         {
             // Where the game's jumps for the hook go (the most of them, when they go to different places).
@@ -235,7 +255,12 @@ public sealed class MixerMusic(Func<MusicCue, ImusSound> load) : IMusicOutput
             var jumps = sound.Jumps.Where(j => j.Hook == s.ForHook).GroupBy(j => j.Destination).OrderByDescending(g => g.Count()).FirstOrDefault();
             if (jumps == null)
             {
-                _current = s.TakesOverFrom;
+                if (s.Instead is { } mod)
+                {
+                    mod.TakesOverFrom = s.TakesOverFrom; // the mod's track plays as it would have, next frame
+                    _current = mod;
+                }
+                else _current = s.TakesOverFrom;
                 return;
             }
             s.StartFrame = sound.ToFrame(jumps.Key);
