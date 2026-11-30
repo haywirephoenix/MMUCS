@@ -59,6 +59,34 @@ public class SaveLoadTests
     }
 
     [Fact]
+    public void A_load_keeps_the_host_s_music_even_from_a_save_written_without_it()
+    {
+        // A save written while the engine had no music (loaded from one older than the hook) mustn't take the
+        // live music away: the song in room 52 waits on its position (kernel-get 225).
+        var store = ScriptStore.Of([], [], new Dictionary<int, (int, int)> { [5] = (640, 480) });
+        var old = new ScriptVm(store, new VmState(GameLimits.Comi));
+        old.StartScene(5);
+        old.State[100] = 42;
+        using var file = new MemoryStream();
+        StateFile.Write(file, old.SaveState());
+
+        var vm = new ScriptVm(store, new VmState(GameLimits.Comi));
+        var music = new Sound.SilentMusic();
+        var effects = new Sound.SoundEffects(_ => null);
+        vm.Music = music;
+        vm.Effects = effects;
+        file.Position = 0;
+        vm.LoadState((ScriptVm)StateFile.Read(file, vm));
+        Assert.Equal(42, vm.State[100]);
+        Assert.Same(music, vm.Music);
+        Assert.Same(effects, vm.Effects);
+
+        // The temporary save (the F1 menu's) keeps them too.
+        vm.LoadState(old.SaveState());
+        Assert.Same(music, vm.Music);
+    }
+
+    [Fact]
     public void A_load_puts_the_line_s_speech_back_where_it_was_when_the_save_was_taken()
     {
         if (Game == null) return;
