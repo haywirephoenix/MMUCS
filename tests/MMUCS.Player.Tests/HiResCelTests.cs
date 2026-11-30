@@ -213,7 +213,10 @@ public class HiResCelTests
         var actor = Assert.Single(RoomSceneBuilder.SceneActors([picture], 1, shadowFactors: shadows, indexed: true));
         Assert.NotNull(actor.HiRes);
         int w = actor.Image.Width, h = actor.Image.Height;
-        Assert.Equal((w * 4, h * 4), (actor.HiRes.Image.Width, actor.HiRes.Image.Height));
+        // The PNG is drawn live, through a matrix that puts its 4× pixels over the frame's picture.
+        var step = Assert.Single(actor.HiRes.Steps);
+        Assert.Equal(new SKSize(w * 4, h * 4), step.Art.Size);
+        Assert.Equal((0.25f, 0.25f, 0f, 0f), (step.Matrix.ScaleX, step.Matrix.ScaleY, step.Matrix.TransX, step.Matrix.TransY));
         var plan = AkosFrames.HiResPlan(costume.Data, frame, 255, false, shadowLayer: true);
 
         // The game's shadow is a layer, and the PNG leaves its shadow out for it.
