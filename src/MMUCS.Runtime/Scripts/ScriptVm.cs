@@ -144,10 +144,15 @@ public sealed partial class ScriptVm
     /// <summary>Whether music track <c>soundId</c> is playing (ScummVM's <c>isSoundRunning</c> for iMUSE's music), for the scripts' workarounds.</summary>
     public Func<int, bool> MusicRunning { get; set; }
 
-    /// <summary>The music playing (its position and lip sync, for kernel-get 225–227); none answers 0.</summary>
+    /// <summary>
+    /// The music playing (its position and lip sync, for kernel-get 225–227); none answers 0. The host's, so not
+    /// saved: a load keeps the live one (a save that had none, or one from before it was added, would take it away).
+    /// </summary>
+    [field: NonSerialized]
     public Sound.IMusicOutput Music { get; set; }
 
-    /// <summary>Plays start-sound's effects; without, start-sound, stop-sound and sound-running count as not carried out.</summary>
+    /// <summary>Plays start-sound's effects; without, start-sound, stop-sound and sound-running count as not carried out. The host's, so not saved.</summary>
+    [field: NonSerialized]
     public Sound.SoundEffects Effects { get; set; }
 
     /// <summary>A script started a video (its file name, e.g. <c>opening.san</c>), played or not.</summary>

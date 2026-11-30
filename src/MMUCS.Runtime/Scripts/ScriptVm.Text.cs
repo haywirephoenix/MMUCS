@@ -95,7 +95,8 @@ public sealed partial class ScriptVm
     /// </summary>
     public Func<int, int?> GroupVolume { get; set; }
 
-    /// <summary>Speech for lines with a tag; without, lines show for their talk delay only.</summary>
+    /// <summary>Speech for lines with a tag; without, lines show for their talk delay only. The host's, so not saved: a load keeps the live one.</summary>
+    [field: NonSerialized]
     public ISpeech Speech { get; set; }
 
     /// <summary>The string slot <paramref name="m"/>: 0 talk, 1 text, 2 debug, 3 system, 4 blast text.</summary>
