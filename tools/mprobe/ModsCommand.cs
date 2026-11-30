@@ -418,7 +418,8 @@ internal static class ModsCommand
                         Console.WriteLine($"    {Path.GetFileName(cel.File)}: {(m?.Overlay is { } o ? $"{o.Png.Width}x{o.Png.Height}" : "won't read")} over the game's {game} at offset {cel.X ?? 0},{cel.Y ?? 0}");
                         continue;
                     }
-                    string size = m != null ? $"{m.Surface.Width}x{m.Surface.Height}" : "won't read";
+                    // A hi-res cel is placed by its PNG brought down to game pixels (CostumeCelMods.DownScale).
+                    string size = m == null ? "won't read" : m.HiRes is { } hi ? $"{m.Surface.Width}x{m.Surface.Height} (its ×{hi.Scale} PNG in game pixels)" : $"{m.Surface.Width}x{m.Surface.Height}";
                     bool given = cel.X != null || cel.Y != null;
                     string offset = given ? $"offset {cel.X ?? 0},{cel.Y ?? 0}" : "no offset";
                     var gameCel = m != null && number < d.CelOffsets.Length ? AkosDecoders.DecodeCel(d, number, default) : null;
