@@ -27,6 +27,19 @@ public partial class ModdingToolsWindow : Window
         if (await PickFolderAsync("Mod folder to write", start) is { } path) Vm.DestinationFolder = path;
     }
 
+    private async void OnBrowseActorsSource(object sender, RoutedEventArgs e)
+    {
+        if (await PickFolderAsync("Folder of upscaled cels", Vm.Actors.SourceFolder) is { } path) Vm.Actors.SourceFolder = path;
+    }
+
+    private async void OnBrowseActorsDestination(object sender, RoutedEventArgs e)
+    {
+        string start = Directory.Exists(Vm.Actors.DestinationFolder ?? "") ? Vm.Actors.DestinationFolder : Vm.ModsFolder;
+        if (await PickFolderAsync("Mod folder to write", start) is { } path) Vm.Actors.DestinationFolder = path;
+    }
+
+    private async void OnOpenActorsDestination(object sender, RoutedEventArgs e) => await OpenFolderAsync(Vm.Actors.DestinationFolder);
+
     private async Task<string> PickFolderAsync(string title, string start)
     {
         IStorageFolder from = null;

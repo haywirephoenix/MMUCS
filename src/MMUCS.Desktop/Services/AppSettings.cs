@@ -60,6 +60,9 @@ public sealed class AppSettings
     // Modding tools: the folder of upscaled backgrounds last matched.
     public string ModdingBackgroundsSource { get; set; }
 
+    // Modding tools: the folder of upscaled costume cels last matched.
+    public string ModdingActorsSource { get; set; }
+
     // Export wizard
     public string LastExportFolder { get; set; }
     public bool ExportBackgrounds { get; set; } = true;

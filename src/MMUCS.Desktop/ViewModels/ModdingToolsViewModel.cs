@@ -14,7 +14,7 @@ using MMUCS.Player.Mods;
 
 namespace MMUCS.Desktop.ViewModels;
 
-public enum ModdingTool { Backgrounds = 0, CheckMods = 1 }
+public enum ModdingTool { Backgrounds = 0, Actors = 1, CheckMods = 2 }
 
 public sealed partial class ModdingToolItem(ModdingTool tool, string title, string summary) : ObservableObject
 {
@@ -45,7 +45,7 @@ public sealed record ModCheckRow(string Title, string Subtitle, ModCheck.Level L
 /// <summary>
 /// The Modding Tools window (Window ▸ Modding tools): a tool list on the left, the tool on the right. Backgrounds sorts
 /// a folder of upscaled backgrounds into a hi-res mod with <see cref="BackgroundMatcher"/> (a dry run to review, then
-/// Write); Check mods shows <see cref="ModCheck"/> for the mods beside the game.
+/// Write); Actors does the same for upscaled costume cels (<see cref="ActorsToolViewModel"/>); Check mods shows <see cref="ModCheck"/> for the mods beside the game.
 /// </summary>
 public sealed partial class ModdingToolsViewModel : ObservableObject
 {
@@ -63,15 +63,20 @@ public sealed partial class ModdingToolsViewModel : ObservableObject
     public IReadOnlyList<ModdingToolItem> Tools { get; } =
     [
         new(ModdingTool.Backgrounds, "Backgrounds", "Upscaled backgrounds into a hi-res mod"),
+        new(ModdingTool.Actors, "Actors", "Upscaled costume cels into a hi-res mod"),
         new(ModdingTool.CheckMods, "Check mods", "What each mod replaces, and what's wrong"),
     ];
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsBackgrounds), nameof(IsCheckMods))]
+    [NotifyPropertyChangedFor(nameof(IsBackgrounds), nameof(IsActors), nameof(IsCheckMods))]
     public partial ModdingToolItem SelectedTool { get; set; }
 
     public bool IsBackgrounds => SelectedTool?.Tool == ModdingTool.Backgrounds;
+    public bool IsActors => SelectedTool?.Tool == ModdingTool.Actors;
     public bool IsCheckMods => SelectedTool?.Tool == ModdingTool.CheckMods;
+
+    /// <summary>The Actors tool.</summary>
+    public ActorsToolViewModel Actors { get; }
 
     // ── Shared progress ─────────────────────────────────────────────────────
 
@@ -153,6 +158,7 @@ public sealed partial class ModdingToolsViewModel : ObservableObject
         ModsFolder = gameFile == null ? null : GameMods.Folder(gameFile);
         SourceFolder = _settings?.ModdingBackgroundsSource;
         DestinationFolder = DefaultDestination;
+        Actors = new ActorsToolViewModel(this, root, settings);
         SelectedTool = Tools[(int)start];
     }
 
@@ -161,6 +167,8 @@ public sealed partial class ModdingToolsViewModel : ObservableObject
         // Check mods runs the first time it's shown; Check runs it again.
         if (value?.Tool == ModdingTool.CheckMods && !_checkedOnce && CanCheck) _ = CheckAsync();
     }
+
+    partial void OnIsBusyChanged(bool value) => Actors?.BusyChanged();
 
     partial void OnSourceFolderChanged(string value) => ForgetStaleMatch();
     partial void OnScaleChanged(decimal? value) => ForgetStaleMatch();
@@ -262,7 +270,7 @@ public sealed partial class ModdingToolsViewModel : ObservableObject
         finally { End(); }
     }
 
-    private bool IsUnderModsFolder(string dest) => ModsFolder != null &&
+    internal bool IsUnderModsFolder(string dest) => ModsFolder != null &&
         string.Equals(Path.GetDirectoryName(Path.GetFullPath(dest).TrimEnd(Path.DirectorySeparatorChar)), Path.GetFullPath(ModsFolder).TrimEnd(Path.DirectorySeparatorChar), StringComparison.Ordinal);
 
     [RelayCommand]
@@ -295,7 +303,7 @@ public sealed partial class ModdingToolsViewModel : ObservableObject
     [RelayCommand]
     public void Cancel() => _cts?.Cancel();
 
-    private CancellationTokenSource Begin(bool indeterminate = false)
+    internal CancellationTokenSource Begin(bool indeterminate = false)
     {
         _cts = new CancellationTokenSource();
         ProgressIndeterminate = indeterminate;
@@ -306,14 +314,14 @@ public sealed partial class ModdingToolsViewModel : ObservableObject
         return _cts;
     }
 
-    private void End()
+    internal void End()
     {
         _cts = null;
         IsBusy = false;
         ProgressText = null;
     }
 
-    private void Report(int done, int total, string text)
+    internal void Report(int done, int total, string text)
     {
         ProgressMaximum = Math.Max(1, total);
         ProgressValue = done;
