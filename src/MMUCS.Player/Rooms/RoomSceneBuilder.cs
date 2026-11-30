@@ -182,27 +182,30 @@ public static class RoomSceneBuilder
     /// keeps it). <paramref name="cache"/> keeps rendered frames by <see cref="ActorPicture.Key"/>, so it's for one
     /// <paramref name="screen"/> palette (the colours on the screen; null: each costume's room's palette).
     /// With <paramref name="shadowFactors"/> (<see cref="ScreenPalette.ShadowFactors"/>) an actor's shadow
-    /// colours draw by its shadow mode: in mode 3, as a layer the scene multiplies onto what's under it.
+    /// colours draw by its shadow mode: in mode 3, as a layer the scene multiplies onto what's under it, or, for
+    /// a table that brightens (<paramref name="shadowGains"/>, <see cref="ScreenPalette.ShadowGains"/>), a light layer it dodges on.
     /// With <paramref name="indexed"/> the frames are index images (<see cref="PaletteImages"/>), for a scene with a
     /// <see cref="RoomScene.Palette"/>: they don't change with the colours, so the cache holds for any palette.
     /// </summary>
     public static List<SceneActor> SceneActors(IReadOnlyList<ActorPicture> pictures, int planes,
-        Dictionary<string, ActorImage> cache = null, double slide = 1, byte[] screen = null, byte[] shadowFactors = null, bool indexed = false)
+        Dictionary<string, ActorImage> cache = null, double slide = 1, byte[] screen = null, byte[] shadowFactors = null, bool indexed = false, byte[] shadowGains = null)
     {
         if (indexed) screen = PaletteImages.IndexScreen;
         var list = new List<SceneActor>(pictures.Count);
         for (int i = 0; i < pictures.Count; i++)
         {
             var p = pictures[i];
-            var shadow = shadowFactors != null ? new AkosShadow(p.ShadowMode, shadowFactors) : null;
-            string key = p.ShadowMode == 3 && shadowFactors != null ? p.Key + ":" + Convert.ToHexString(shadowFactors) : p.Key;
+            var shadow = shadowFactors != null ? new AkosShadow(p.ShadowMode, shadowFactors, shadowGains) : null;
+            string key = p.ShadowMode == 3 && shadowFactors != null
+                ? p.Key + ":" + Convert.ToHexString(shadowFactors) + (shadowGains == null ? "" : ":" + Convert.ToHexString(shadowGains)) : p.Key;
             ActorImage image = null;
             if (cache == null || !cache.TryGetValue(key, out image))
             {
                 try
                 {
                     image = CostumeFrame(p.Costume.Data, p.Costume.Block, p.Frame, p.Scale, p.Mirrored, screen, screen == null ? null : p.Remap, shadow, default) is var (rgba, ox, oy)
-                        ? new ActorImage(SkiaImages.Of(rgba), shadow?.Image is { } layer ? SkiaImages.Of(layer) : null, ox, oy) : null;
+                        ? new ActorImage(SkiaImages.Of(rgba), shadow?.Image is { } layer ? SkiaImages.Of(layer) : null, ox, oy,
+                            shadow?.Light is { } light ? SkiaImages.Of(light) : null) : null;
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
@@ -213,13 +216,13 @@ public static class RoomSceneBuilder
             if (image == null) continue;
             int plane = p.FromBox ? Math.Min(p.ZPlane, planes) : p.ZPlane;
             var (x, y) = Slid(p, slide);
-            list.Add(new SceneActor(image.Image, x - image.OriginX, y - image.OriginY, 1, plane, i, p.Actor, image.Shadow));
+            list.Add(new SceneActor(image.Image, x - image.OriginX, y - image.OriginY, 1, plane, i, p.Actor, image.Shadow, image.Light));
         }
         return list;
     }
 
-    /// <summary>A rendered actor frame: its picture, its shadow layer (or null) and where the actor's origin is in them.</summary>
-    public sealed record ActorImage(SKImage Image, SKImage Shadow, int OriginX, int OriginY);
+    /// <summary>A rendered actor frame: its picture, its shadow and light layers (or null) and where the actor's origin is in them.</summary>
+    public sealed record ActorImage(SKImage Image, SKImage Shadow, int OriginX, int OriginY, SKImage Light = null);
 
     /// <summary>The most an actor moves in a frame and still slides there; further is a jump, drawn where it lands.</summary>
     public const int MaxSlide = 32;

@@ -14,7 +14,7 @@ public sealed record SceneObject(RoomObject Object, SKImage Image, int X, int Y,
 /// size, cut by z-plane <paramref name="ZPlane"/> (0: none). Actors are drawn in order of
 /// <paramref name="Depth"/> (y before elevation), then <paramref name="Actor"/>.
 /// </summary>
-public sealed record SceneActor(SKImage Image, float X, float Y, float Scale = 1, int ZPlane = 0, int Depth = 0, int Actor = 0, SKImage Shadow = null);
+public sealed record SceneActor(SKImage Image, float X, float Y, float Scale = 1, int ZPlane = 0, int Depth = 0, int Actor = 0, SKImage Shadow = null, SKImage Light = null);
 
 /// <summary>
 /// A room as the engine draws it, ready to draw on any thread: the background, the objects shown in the
@@ -118,6 +118,7 @@ public sealed class RoomScene
         {
             DrawImage(canvas, a.Image, bounds, sampling, palette);
             if (a.Shadow != null) canvas.DrawImage(a.Shadow, bounds, sampling, Multiply);
+            if (a.Light != null) canvas.DrawImage(a.Light, bounds, sampling, Dodge);
             return;
         }
         if (cutColor is { } color)
@@ -137,18 +138,22 @@ public sealed class RoomScene
             int x = (int)MathF.Round(a.X), y = (int)MathF.Round(a.Y);
             DrawImage(canvas, Cut(a.Image, x, y, mask), bounds, sampling, palette);
             if (a.Shadow != null) canvas.DrawImage(Cut(a.Shadow, x, y, mask), bounds, sampling, Multiply);
+            if (a.Light != null) canvas.DrawImage(Cut(a.Light, x, y, mask), bounds, sampling, Dodge);
             return;
         }
         canvas.SaveLayer(bounds, null);
         DrawImage(canvas, a.Image, bounds, sampling, palette);
         canvas.DrawImage(mask, 0, 0, MaskOut);
         canvas.Restore();
-        if (a.Shadow == null) return;
-        // The shade, cut by the same plane, multiplied onto what's under it (the actor included).
-        canvas.SaveLayer(bounds, Multiply);
-        canvas.DrawImage(a.Shadow, bounds, sampling);
-        canvas.DrawImage(mask, 0, 0, MaskOut);
-        canvas.Restore();
+        // The shade, cut by the same plane, multiplied onto what's under it (the actor included); then the light.
+        foreach (var (layer, blend) in new[] { (a.Shadow, Multiply), (a.Light, Dodge) })
+        {
+            if (layer == null) continue;
+            canvas.SaveLayer(bounds, blend);
+            canvas.DrawImage(layer, bounds, sampling);
+            canvas.DrawImage(mask, 0, 0, MaskOut);
+            canvas.Restore();
+        }
     }
 
     /// <summary>The cuts made of an image, by where it stood and the mask: an actor standing still is cut once.</summary>
@@ -212,6 +217,12 @@ public sealed class RoomScene
     /// (the colour scaled by the table's factors), so the layer, in those factors, multiplies.
     /// </summary>
     private static readonly SKPaint Multiply = new() { BlendMode = SKBlendMode.Multiply };
+
+    /// <summary>
+    /// How a light layer draws: a shadow table that brightens multiplies the colour under it by more than 1,
+    /// clamped to white, which colour dodge does (what's under ÷ (1 − the layer's amount)).
+    /// </summary>
+    private static readonly SKPaint Dodge = new() { BlendMode = SKBlendMode.ColorDodge };
 
     /// <summary>A z-plane as an alpha image of <paramref name="width"/>×<paramref name="height"/>: opaque where it hides actors.</summary>
     public static SKImage MaskImage(ZPlane plane, int width, int height)
