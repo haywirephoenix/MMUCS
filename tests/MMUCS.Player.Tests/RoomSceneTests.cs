@@ -302,9 +302,9 @@ public class RoomSceneTests
             Png(Path.Combine(folder, "objects", "041_clring-a-haggis-caber_f0.png"), caber.Width * 2, caber.Height * 2, (_, _) => (0, 0, 255));
 
             string game = Path.Combine(dir, "COMI.LA0");
-            // The palette mods leave a hi-res mod alone; the hi-res mods have it.
+            // The palette object images leave a hi-res mod alone; the hi-res mods have it (and the costume cels, at its scale).
             Assert.Empty(ObjectImageMods.Load(game).Mods);
-            Assert.Empty(CostumeCelMods.Load(game).Mods);
+            Assert.Equal(["Upscaled"], CostumeCelMods.Load(game).Mods);
             var hiRes = HiResMods.Load(game);
             Assert.Equal(["Upscaled"], hiRes.Mods);
             Assert.Equal(2, hiRes.Background(room).Scale);

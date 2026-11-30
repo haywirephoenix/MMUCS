@@ -1,0 +1,280 @@
+using MMUCS.Core;
+using MMUCS.Core.Imaging;
+using MMUCS.Core.Scumm;
+using MMUCS.Player.Rooms;
+using MMUCS.Runtime;
+using MMUCS.Runtime.Scripts;
+using SkiaSharp;
+using Xunit;
+
+namespace MMUCS.Player.Tests;
+
+/// <summary>
+/// Hi-res costume cels (a mod with "scale" over 1, <see cref="CostumeCelMods"/>): brought down to game pixels for
+/// everything but the game view, which draws the PNG at its resolution over the frame's picture, placed, scaled, cut by
+/// z-planes and shaded as the game's cel is. The game tests need MMUCS_GAME.
+/// </summary>
+public class HiResCelTests
+{
+    private static string Game => Environment.GetEnvironmentVariable("MMUCS_GAME") is { } g && File.Exists(g) ? g : null;
+
+    private static readonly Lazy<ScummBlock> Root = new(() => ScummProject.Load(ScummProject.FindRelatedFiles(Game), null));
+
+    [Fact]
+    public void A_hi_res_cel_comes_down_to_game_pixels_by_blocks_its_shadow_kept_apart_from_an_outline_s_soft_edge()
+    {
+        // 4× blocks, left to right: opaque red; the export's shadow; a soft dark outline edge beside opaque black;
+        // a one-pixel line; nothing; erased.
+        const int S = 4, W = 6 * S, H = S;
+        var argb = new uint[W * H];
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++)
+                argb[y * W + x] = (x / S) switch
+                {
+                    0 => 0xFFFF0000,
+                    1 => 0x66000000,
+                    2 => x % S < 2 ? 0xFF000000 : 0x80101010,
+                    3 => x % S == 0 ? 0xFF00FF00 : 0,
+                    5 => ModOverlay.Erase,
+                    _ => 0,
+                };
+        var erased = ModOverlay.TakeErased(argb);
+        var small = CostumeCelMods.DownScale(argb, W, H, S, erased);
+        Assert.Equal((6, 1), (small.Width, small.Height));
+        Assert.Equal(0xFFFF0000, small.Argb[0]);
+        Assert.Equal([true, false, true, false, false, false], small.Covers);
+        Assert.Equal([false, true, false, false, false, false], small.Shadow);
+        Assert.Equal(0x66000000u, small.Argb[1]);
+        // The outline's block is half opaque black: a colour (its soft half doesn't make it shadow).
+        Assert.Equal(0xFF000000u, small.Argb[2]);
+        Assert.Equal(0u, small.Argb[3]);
+        Assert.True(small.Erased[5]);
+        // A PNG's size that isn't a multiple of the scale is rounded up.
+        Assert.Equal(2, CostumeCelMods.DownScale(new uint[5 * 4], 5, 4, 4).Width);
+    }
+
+    /// <summary>
+    /// A game folder whose mods hold costume 140's cel 48 (room 22's Haggis): a palette mod "Wide" with it 13 px wider and cel
+    /// 44 as it is, and a scale-4 mod "Upscaled" with cel 48 four times the size, pure green where the game's cel has a colour
+    /// and the export's shadow where it has a shadow.
+    /// </summary>
+    private sealed class Mods : IDisposable
+    {
+        public readonly string Dir = Path.Combine(Path.GetTempPath(), "mmucs-hires-cels-" + Guid.NewGuid().ToString("N"));
+        public readonly ScummBlock Akos;
+        public readonly AkosData Game;
+        public readonly IndexedSurface Cel;
+        public string GameFile => Path.Combine(Dir, "COMI.LA0");
+
+        public Mods()
+        {
+            Akos = RoomActors.CostumeBlock(Root.Value, 140);
+            Game = AkosParser.Parse(Akos);
+            Cel = AkosDecoders.DecodeCel(Game, 48, default);
+            string rel = CostumeCelMods.FolderOf(Akos);
+            string wide = Path.Combine(Dir, "_mods", "Wide", rel), up = Path.Combine(Dir, "_mods", "Upscaled", rel);
+            Directory.CreateDirectory(wide);
+            Directory.CreateDirectory(up);
+            File.WriteAllText(Path.Combine(Dir, "_mods", "Wide", "mod.json"), """{ "enabled": true }""");
+            File.WriteAllText(Path.Combine(Dir, "_mods", "Upscaled", "mod.json"), """{ "enabled": true, "scale": 4 }""");
+            Png(Path.Combine(wide, "cel_048.png"), Cel, 1, 13, Export);
+            Png(Path.Combine(wide, "cel_044.png"), AkosDecoders.DecodeCel(Game, 44, default), 1, 0, Export);
+            File.WriteAllText(Path.Combine(wide, "meta.json"), """{ "cels": { "cel_048": { "x": -13, "y": 0 } } }""");
+            Png(Path.Combine(up, "cel_048.png"), Cel, 4, 0, _ => (0, 255, 0));
+        }
+
+        private (byte, byte, byte) Export(int global)
+        {
+            var c = Game.ResolvedColors[global];
+            return ((byte)Math.Round(c.R * 255), (byte)Math.Round(c.G * 255), (byte)Math.Round(c.B * 255));
+        }
+
+        /// <summary>A cel as a PNG at <paramref name="scale"/>, widened by <paramref name="pad"/> game pixels on the left, its colours by <paramref name="colour"/>.</summary>
+        private void Png(string file, IndexedSurface cel, int scale, int pad, Func<int, (byte, byte, byte)> colour)
+        {
+            int w = (cel.Width + pad) * scale, h = cel.Height * scale;
+            var rgba = new byte[w * h * 4];
+            var akpl = Game.Palette.Span;
+            for (int y = 0; y < h; y++)
+                for (int x = pad * scale; x < w; x++)
+                {
+                    byte local = cel.Pixels[y / scale * cel.Pitch + x / scale - pad];
+                    if (local == Game.TransparentIndex) continue;
+                    int global = AkosFrames.Global(local, akpl, Game.IsPassthroughPalette), o = (y * w + x) * 4;
+                    if (global is > 0 and < 8) { rgba[o + 3] = 102; continue; }
+                    (rgba[o], rgba[o + 1], rgba[o + 2]) = colour(global);
+                    rgba[o + 3] = 255;
+                }
+            using var f = File.Create(file);
+            PngWriter.Write(f, w, h, rgba);
+        }
+
+        public void Dispose() => Directory.Delete(Dir, true);
+    }
+
+    [Fact]
+    public void A_hi_res_mod_s_cel_wins_over_a_palette_mod_s_and_the_palette_mod_keeps_the_cels_it_alone_has()
+    {
+        if (Game == null) return;
+        using var m = new Mods();
+        var mods = CostumeCelMods.Load(m.GameFile);
+        Assert.Equal(["Upscaled", "Wide"], mods.Mods);
+        var data = new ScriptStore(Root.Value) { CostumeMods = mods }.Costume(140).Data;
+        Assert.Empty(mods.Problems);
+
+        var hi = data.ModCels[48];
+        Assert.Contains("Upscaled", hi.File);
+        Assert.Equal((0, 0, m.Cel.Width, m.Cel.Height), (hi.OffsetX, hi.OffsetY, hi.Surface.Width, hi.Surface.Height));
+        Assert.Equal((4, m.Cel.Width, m.Cel.Height), (hi.HiRes.Scale, hi.HiRes.Width, hi.HiRes.Height));
+        // Brought down, it's the game's cel: it covers where the game's has a colour, and is its shadow where it has one.
+        var akpl = m.Game.Palette.Span;
+        for (int y = 0; y < m.Cel.Height; y++)
+            for (int x = 0; x < m.Cel.Width; x++)
+            {
+                byte local = m.Cel.Pixels[y * m.Cel.Pitch + x];
+                int global = AkosFrames.Global(local, akpl, m.Game.IsPassthroughPalette);
+                bool colour = local != m.Game.TransparentIndex && global is not (> 0 and < 8);
+                bool shadow = local != m.Game.TransparentIndex && global is > 0 and < 8;
+                Assert.Equal(colour, hi.HiResCovers(x, y));
+                Assert.Equal(shadow, hi.HiRes.Shadow[y * hi.HiRes.Width + x]);
+            }
+        Assert.Equal(CostumeCelMods.Place(m.Cel, hi.Surface, m.Game.TransparentIndex) is { } at ? (at.X, at.Y) : (99, 99), (0, 0));
+
+        // Cel 44 only the palette mod has: drawn from it, in game pixels.
+        Assert.Contains("Wide", data.ModCels[44].File);
+        Assert.Null(data.ModCels[44].HiRes);
+
+        // With the hi-res mod off the palette mod's cel 48 is back, 13 px wider.
+        File.WriteAllText(Path.Combine(m.Dir, "_mods", "Upscaled", "mod.json"), """{ "enabled": false, "scale": 4 }""");
+        var off = new ScriptStore(Root.Value) { CostumeMods = CostumeCelMods.Load(m.GameFile) }.Costume(140).Data;
+        Assert.Equal((-13, m.Cel.Width + 13), (off.ModCels[48].OffsetX, off.ModCels[48].Surface.Width));
+        Assert.Null(off.ModCels[48].HiRes);
+    }
+
+    [Fact]
+    public void A_frame_s_hi_res_cel_is_drawn_where_the_game_s_lands_at_the_actor_s_scale_and_mirrored_with_holes_under_it()
+    {
+        if (Game == null) return;
+        using var m = new Mods();
+        var data = new ScriptStore(Root.Value) { CostumeMods = CostumeCelMods.Load(m.GameFile) }.Costume(140).Data;
+        var frame = AkosFrames.CelInPlace(data, 48);
+        var placed = Assert.Single(frame.Cels);
+
+        foreach (var (scale, mirror) in new[] { (255, false), (255, true), (128, false), (128, true) })
+        {
+            var game = AkosFrames.RenderScaled(m.Game, frame, scale, out int gx, out int gy, mirror);
+            var picture = AkosFrames.RenderScaled(data, frame, scale, out int ox, out int oy, mirror, hiRes: true);
+            var plan = AkosFrames.HiResPlan(data, frame, scale, mirror);
+            // The same picture and origin as the game's cel; the PNG over all of it, at its scale.
+            Assert.Equal((game.Width, game.Height, gx, gy), (picture.Width, picture.Height, ox, oy));
+            Assert.Equal((picture.Width, picture.Height, ox, oy, 4), (plan.Width, plan.Height, plan.OriginX, plan.OriginY, plan.Scale));
+            var step = Assert.Single(plan.Steps);
+            Assert.Equal((0, 0, picture.Width, picture.Height, mirror), (step.Left, step.Top, step.Right, step.Bottom, step.Mirror));
+            // The picture's covered pixels are holes; what's left is the game's shadow (as translucent black, without a shadow
+            // mode), which scaled down can land on a covered pixel, where a column the scale drops is drawn over the one before.
+            for (int i = 0; i < picture.Width * picture.Height; i++)
+            {
+                bool covered = plan.Base[i * 4 + 3] == 255;
+                if (covered) Assert.NotEqual(255, picture.Data[i * 4 + 3]);
+                if (covered && scale == 255) Assert.Equal(0, picture.Data[i * 4 + 3]);
+                if (game.Data[i * 4 + 3] == 255) Assert.True(covered, $"scale {scale}, mirror {mirror}: pixel {i} isn't covered");
+            }
+        }
+        // Half size draws the cel about half as wide.
+        var half = AkosFrames.HiResPlan(data, frame, 128, false).Steps[0];
+        Assert.InRange(half.Right - half.Left, placed.Width / 2 - 1, placed.Width / 2 + 1);
+        // Without a hi-res cel there's no plan, and the picture has no holes.
+        Assert.Null(AkosFrames.HiResPlan(m.Game, frame, 255, false));
+    }
+
+    /// <summary>Costume 140's colours as the screen's: index i in the costume's resolved colour i.</summary>
+    private static byte[] Screen(AkosData d, double brightness = 1)
+    {
+        var screen = new byte[256 * 3];
+        for (int i = 0; i < 256 && i < d.ResolvedColors.Length; i++)
+        {
+            var c = d.ResolvedColors[i];
+            (screen[i * 3], screen[i * 3 + 1], screen[i * 3 + 2]) =
+                ((byte)Math.Round(c.R * 255 * brightness), (byte)Math.Round(c.G * 255 * brightness), (byte)Math.Round(c.B * 255 * brightness));
+        }
+        return screen;
+    }
+
+    [Fact]
+    public void The_game_view_draws_a_hi_res_cel_at_its_resolution_cut_by_its_plane_tinted_by_a_fade_and_shaded_by_the_game_s_shadow()
+    {
+        if (Game == null) return;
+        using var m = new Mods();
+        var costume = new ScriptStore(Root.Value) { CostumeMods = CostumeCelMods.Load(m.GameFile) }.Costume(140);
+        var frame = AkosFrames.CelInPlace(costume.Data, 48);
+        var shadows = new byte[8 * 3];
+        Array.Fill(shadows, (byte)128);
+        var picture = new ActorPicture(1, costume, frame, false, 255, 0, 0, 1, false, 0, 0, ShadowMode: 3);
+        var actor = Assert.Single(RoomSceneBuilder.SceneActors([picture], 1, shadowFactors: shadows, indexed: true));
+        Assert.NotNull(actor.HiRes);
+        int w = actor.Image.Width, h = actor.Image.Height;
+        Assert.Equal((w * 4, h * 4), (actor.HiRes.Image.Width, actor.HiRes.Image.Height));
+        var plan = AkosFrames.HiResPlan(costume.Data, frame, 255, false, shadowLayer: true);
+
+        // The game's shadow is a layer, and the PNG leaves its shadow out for it.
+        bool anyShadow = false;
+        var akpl = m.Game.Palette.Span;
+        foreach (byte v in m.Cel.Pixels) anyShadow |= v != m.Game.TransparentIndex && AkosFrames.Global(v, akpl, m.Game.IsPassthroughPalette) is > 0 and < 8;
+        Assert.Equal(anyShadow, actor.Shadow != null);
+
+        // A plane over the left half of the frame; the actor at the room's top left.
+        var hides = new byte[w * h];
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w / 2; x++) hides[y * w + x] = 255;
+        var mask = SKImage.FromPixelCopy(new SKImageInfo(w, h, SKColorType.Alpha8, SKAlphaType.Premul), hides, w);
+        SKBitmap Draw(byte[] screen)
+        {
+            var scene = new RoomScene { Width = w, Height = h, ZMasks = [mask], Palette = PaletteImages.Strip(screen), Actors = [actor with { X = 0, Y = 0 }] };
+            var bitmap = new SKBitmap(w * 4, h * 4);
+            using var canvas = new SKCanvas(bitmap);
+            canvas.Clear(SKColors.Transparent);
+            canvas.Scale(4);
+            scene.Draw(canvas, new SKSamplingOptions(SKFilterMode.Nearest));
+            return bitmap;
+        }
+        using var lit = Draw(Screen(costume.Data));
+        using var faded = Draw(Screen(costume.Data, 0.5));
+        int shown = 0, cut = 0;
+        for (int y = 1; y < h - 1; y++)
+            for (int x = 1; x < w - 1; x++)
+            {
+                // A covered pixel with covered pixels all round (no blending with the edge) and nothing drawn after it.
+                bool inside = true;
+                for (int dy = -1; dy <= 1; dy++)
+                    for (int dx = -1; dx <= 1; dx++) inside &= plan.Base[((y + dy) * w + x + dx) * 4 + 3] == 255;
+                if (!inside) continue;
+                var c = lit.GetPixel(x * 4 + 2, y * 4 + 2);
+                if (x < w / 2)
+                {
+                    Assert.Equal(0, c.Alpha);
+                    cut++;
+                    continue;
+                }
+                // The PNG's own green, not the costume colour the cel came down to; half as bright in the fade.
+                Assert.Equal((0, 255, 0, 255), (c.Red, c.Green, c.Blue, c.Alpha));
+                var f = faded.GetPixel(x * 4 + 2, y * 4 + 2);
+                Assert.InRange(f.Green, 110, 145);
+                shown++;
+            }
+        Assert.True(shown > 10 && cut > 10, $"{shown} shown, {cut} cut");
+    }
+
+    [Fact]
+    public void Mod_check_counts_a_hi_res_mod_s_costume_cels_at_its_scale()
+    {
+        if (Game == null) return;
+        using var m = new Mods();
+        var check = ModCheck.Run(Root.Value, m.GameFile);
+        var up = check.Mods.Single(x => x.Id == "Upscaled");
+        Assert.Contains(up.Lines, l => l.Text == "Replaces 1 costume cel in 1 costume at ×4 (drawn over any palette mod's).");
+        var wide = check.Mods.Single(x => x.Id == "Wide");
+        // The palette mod's cel 48 is drawn instead of by the hi-res one, which comes first.
+        Assert.Contains(wide.Lines, l => l.Text.Contains("cel_048.png: another mod's cel is drawn instead"));
+        Assert.Contains(wide.Lines, l => l.Text.StartsWith("Replaces 1 costume cel"));
+    }
+}
