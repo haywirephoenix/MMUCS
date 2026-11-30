@@ -47,7 +47,7 @@ public static class PixelTracer
     /// drawn <paramref name="scale"/> times as large.</summary>
     public static uint[] Scale(uint[] argb, int width, int height, int scale)
     {
-        if (scale < 1) throw new ArgumentOutOfRangeException(nameof(scale));
+        ArgumentOutOfRangeException.ThrowIfLessThan<int>(scale, 1);
         if (argb.Length != width * height) throw new ArgumentException("the pixels don't fill the size");
         var picture = new Picture(argb, width, height);
         var chains = picture.Chains();

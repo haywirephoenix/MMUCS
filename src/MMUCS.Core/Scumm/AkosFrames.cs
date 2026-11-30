@@ -460,8 +460,8 @@ public static class AkosFrames
     /// <param name="screen">The colours on the screen (256 RGB triples) to draw in instead of the costume's resolved ones, as the engine does.</param>
     /// <param name="remap">The actor's own colours (<see cref="Global"/>), or null.</param>
     /// <param name="hiRes">Leave out the pixels a hi-res mod cel's PNG covers (<see cref="AkosModCel.HiResCovers"/>), for the game view to draw the PNG there (<see cref="HiResPlan"/>).</param>
-    public static RgbaImage Render(AkosData d, AkosFrame frame, out int originX, out int originY, bool mirror = false, CancellationToken token = default,
-        byte[] screen = null, int[] remap = null, AkosShadow shadow = null, bool hiRes = false)
+    public static RgbaImage Render(AkosData d, AkosFrame frame, out int originX, out int originY, bool mirror = false,
+        byte[] screen = null, int[] remap = null, AkosShadow shadow = null, bool hiRes = false,  CancellationToken token = default)
     {
         originX = originY = 0;
         shadow?.Reset();
@@ -600,11 +600,11 @@ public static class AkosFrames
     /// on its own with SCUMM's scale table (<see cref="ScaledColumns"/>), so the result is drawn unscaled.
     /// At 255 this is <see cref="Render"/>.
     /// </summary>
-    public static RgbaImage RenderScaled(AkosData d, AkosFrame frame, int scale, out int originX, out int originY, bool mirror = false, CancellationToken token = default,
-        byte[] screen = null, int[] remap = null, AkosShadow shadow = null, bool hiRes = false)
+    public static RgbaImage RenderScaled(AkosData d, AkosFrame frame, int scale, out int originX, out int originY, bool mirror = false,
+        byte[] screen = null, int[] remap = null, AkosShadow shadow = null, bool hiRes = false, CancellationToken token = default)
     {
         scale = DrawnScale(d, scale);
-        if (scale >= 255) return Render(d, frame, out originX, out originY, mirror, token, screen, remap, shadow, hiRes);
+        if (scale >= 255) return Render(d, frame, out originX, out originY, mirror, screen, remap, shadow, hiRes, token);
         originX = originY = 0;
         shadow?.Reset();
         if (frame == null || frame.IsEmpty) return null;

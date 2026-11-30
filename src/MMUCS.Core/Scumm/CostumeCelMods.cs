@@ -93,8 +93,8 @@ public sealed class CostumeCelMods
             {
                 string stem = Path.GetFileNameWithoutExtension(file);
                 if (!int.TryParse(stem.AsSpan(4), out int number) || cels.ContainsKey(number)) continue;
-                var at = offsets.GetValueOrDefault(stem);
-                cels[number] = new Cel(mod.Name, number, file, at.X, at.Y, at.OverGame, Math.Max(1, mod.Scale));
+                var (X, Y, OverGame) = offsets.GetValueOrDefault(stem);
+                cels[number] = new Cel(mod.Name, number, file, X, Y, OverGame, Math.Max(1, mod.Scale));
             }
         }
         return cels;
@@ -370,10 +370,10 @@ public sealed class CostumeCelMods
             if (!nearest.TryGetValue(rgb, out byte local))
             {
                 int best = int.MaxValue;
-                foreach (var ch in choices)
+                foreach (var (Local, R, G, B) in choices)
                 {
-                    int dr = ch.R - r, dg = ch.G - g, db = ch.B - b, dist = dr * dr + dg * dg + db * db;
-                    if (dist < best) { best = dist; local = ch.Local; if (dist == 0) break; }
+                    int dr = R - r, dg = G - g, db = B - b, dist = dr * dr + dg * dg + db * db;
+                    if (dist < best) { best = dist; local = Local; if (dist == 0) break; }
                 }
                 nearest[rgb] = local;
             }

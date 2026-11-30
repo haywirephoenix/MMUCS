@@ -52,7 +52,7 @@ public static class ModRepository
     {
         using var doc = JsonDocument.Parse(json, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
         var root = doc.RootElement;
-        string Str(JsonElement e, string name) => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+        static string Str(JsonElement e, string name) => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
         var mods = new List<Entry>();
         if (root.TryGetProperty("mods", out var list) && list.ValueKind == JsonValueKind.Array)
             foreach (var m in list.EnumerateArray())
@@ -161,7 +161,7 @@ public static class ModRepository
     /// A tester mod's zip is decrypted with <paramref name="testerKey"/> first.
     /// </summary>
     public static async Task<string> DownloadAsync(HttpClient http, Entry entry, string gameFile, IProgress<double> progress = null,
-        CancellationToken token = default, string testerKey = null)
+        string testerKey = null, CancellationToken token = default)
     {
         string modsFolder = CreateFolder(gameFile);
         string temp = Path.Combine(modsFolder, $".{entry.Id}.download");
@@ -215,10 +215,9 @@ public static class ModRepository
         foreach (var dir in new[] { fresh, old }) if (Directory.Exists(dir)) Directory.Delete(dir, true);
         // A zip of the folder ("WideScreenMod/mod.json", …) or of its files ("mod.json", …).
         var files = zip.Entries.Where(e => !string.IsNullOrEmpty(e.Name)).ToList();
-        string prefix = files.Any(e => e.FullName.Replace('\\', '/') == "mod.json") ? "" :
+        string prefix = (files.Any(e => e.FullName.Replace('\\', '/') == "mod.json") ? "" :
             files.Select(e => e.FullName.Replace('\\', '/')).FirstOrDefault(n => n.EndsWith("/mod.json") && n.Count(c => c == '/') == 1) is { } top
-                ? top[..(top.Length - "mod.json".Length)] : null;
-        if (prefix == null) throw new InvalidDataException($"{id}: the zip has no mod.json");
+                ? top[..(top.Length - "mod.json".Length)] : null) ?? throw new InvalidDataException($"{id}: the zip has no mod.json");
         string root = Path.GetFullPath(fresh) + Path.DirectorySeparatorChar;
         try
         {

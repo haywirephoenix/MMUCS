@@ -62,7 +62,7 @@ public static class Upscaler
         if (Directory.Exists(source))
             foreach (var f in Directory.EnumerateFiles(source, "*.png", SearchOption.AllDirectories))
                 names.Add(Path.GetRelativePath(source, f).Replace('\\', '/'));
-        return names.ToList();
+        return [.. names];
     }
 
     /// <summary>The pictures under <paramref name="modFolder"/> (<see cref="Pictures"/>), those with the same game-size
@@ -95,7 +95,7 @@ public static class Upscaler
                 groups.Add((name, []));
             }
         }
-        return groups.Select(g => new Picture(g.Name, g.Copies)).ToList();
+        return [.. groups.Select(g => new Picture(g.Name, g.Copies))];
     }
 
     /// <summary>How many of the pictures have been upscaled already (their originals are in _source).</summary>
