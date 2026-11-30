@@ -168,4 +168,65 @@ public class ModRepositoryTests : IDisposable
         var index = ModRepository.Parse("""{ "mods": [ { "id": "Wide", "zip": "w.zip", "description": [ "One", "two." ] } ] }""", new Uri("https://example.test/mods.json"));
         Assert.Equal("One two.", Assert.Single(index.Mods).Description);
     }
+
+    [Fact]
+    public void A_tester_file_opens_with_its_key_and_is_refused_with_another_or_when_damaged()
+    {
+        byte[] plain = Encoding.UTF8.GetBytes(new string('x', 100));
+        byte[] file = TesterCrypto.Encrypt(plain, "key");
+        Assert.NotEqual(file, TesterCrypto.Encrypt(plain, "key")); // a fresh salt and nonce each time
+        Assert.Equal(plain, TesterCrypto.Decrypt(file, "key"));
+        Assert.Throws<InvalidDataException>(() => TesterCrypto.Decrypt(file, "kez"));
+        file[50] ^= 1;
+        Assert.Throws<InvalidDataException>(() => TesterCrypto.Decrypt(file, "key"));
+    }
+
+    [Fact]
+    public void A_tester_file_deploy_py_made_opens_here()
+    {
+        // The repository template's deploy.py: encrypt(("made by deploy.py " * 3).encode(), "tester key ✓")
+        byte[] file = Convert.FromBase64String(
+            "TU1VQ1NUSzEB5a2vMBCyH7RbL6jgK6dp0hzJS0gACxNAXS+LiGfYhBU0QbAVxqAUzks56ZhxzLd9hbRH3A4rUzPjZylQDKa7A9tKhdVh0RVPT4gQBYZgsWXu/lJ1YvUoa0Oj80+8iXvEyYTe3mwq1p7VoPFpC7uGWMcxJIVh");
+        Assert.Equal(string.Concat(Enumerable.Repeat("made by deploy.py ", 3)), Encoding.UTF8.GetString(TesterCrypto.Decrypt(file, "tester key ✓")));
+    }
+
+    /// <summary>Serves each address's path from a table.</summary>
+    private sealed class ServeFiles(Dictionary<string, byte[]> files) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) =>
+            Task.FromResult(files.TryGetValue(request.RequestUri.AbsolutePath, out var body)
+                ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(body) }
+                : new HttpResponseMessage(HttpStatusCode.NotFound));
+    }
+
+    [Fact]
+    public async Task A_tester_list_and_its_encrypted_zip_open_and_install_with_the_tester_key()
+    {
+        string source = Path.Combine(_dir, "shared", "Wide");
+        Directory.CreateDirectory(source);
+        File.WriteAllText(Path.Combine(source, "mod.json"), """{ "version": "1.2.0", "description": "Beta" }""");
+        string repo = Path.Combine(_dir, "repo");
+        var entry = ModRepository.Pack(source, Path.Combine(repo, "plain.zip"), repo);
+        byte[] zip = File.ReadAllBytes(Path.Combine(repo, "plain.zip"));
+        entry["zip"] = "zips/tester/abc.bin";
+        string list = $$"""{ "mods": [ {{entry.ToJsonString()}} ] }""";
+        using var http = new HttpClient(new ServeFiles(new()
+        {
+            ["/tester.json.enc"] = TesterCrypto.Encrypt(Encoding.UTF8.GetBytes(list), "key"),
+            ["/zips/tester/abc.bin"] = TesterCrypto.Encrypt(zip, "key"),
+        }));
+
+        var index = ModRepository.Parse("""{ "mods": [], "tester": "tester.json.enc" }""", new Uri("https://example.test/mods.json"));
+        Assert.Equal(new Uri("https://example.test/tester.json.enc"), index.Tester);
+        await Assert.ThrowsAsync<InvalidDataException>(() => ModRepository.FetchTesterAsync(http, index.Tester, "wrong"));
+        var tester = Assert.Single(await ModRepository.FetchTesterAsync(http, index.Tester, "key"));
+        Assert.True(tester.Tester);
+        Assert.Equal(new Uri("https://example.test/zips/tester/abc.bin"), tester.Zip);
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => ModRepository.DownloadAsync(http, tester, Game));
+        Assert.Empty(ModRepository.Scan(Game));
+        await ModRepository.DownloadAsync(http, tester, Game, testerKey: "key");
+        var mod = Assert.Single(ModRepository.Scan(Game));
+        Assert.Equal(("1.2.0", "Beta"), (mod.Version, mod.Description));
+    }
 }
