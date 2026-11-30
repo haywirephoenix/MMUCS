@@ -26,6 +26,7 @@ public sealed partial class ModsViewModel : ObservableObject, IDisposable
     private readonly AppSettings _settings;
     private readonly GameViewModel _game;
     private ModRepository.Index _index;
+    private List<ModRepository.Entry> _tester = [];
     private bool _fetched, _disposed;
     private CancellationTokenSource _cts = new();
 
@@ -42,6 +43,7 @@ public sealed partial class ModsViewModel : ObservableObject, IDisposable
         _settings = settings;
         _game = game;
         RepositoryUrl = settings?.ModRepositoryUrl is { Length: > 0 } url ? url : ModRepository.DefaultUrl;
+        TesterKey = settings?.ModTesterKey ?? "";
     }
 
     private static HttpClient CreateHttp()
@@ -58,7 +60,7 @@ public sealed partial class ModsViewModel : ObservableObject, IDisposable
     public IReadOnlyList<ModItem> FilteredMods => [.. Mods.Where(Shows)];
 
     /// <summary>What the category filter can pick.</summary>
-    public IReadOnlyList<string> Categories { get; } = ["All", "Installed", "Updates", "Widescreen", "Music", "Images", "Hi-res", "Other"];
+    public IReadOnlyList<string> Categories { get; } = ["All", "Installed", "Updates", "Tester", "Widescreen", "Music", "Images", "Hi-res", "Other"];
 
     [ObservableProperty, NotifyPropertyChangedFor(nameof(FilteredMods))]
     public partial string SearchQuery { get; set; } = "";
@@ -100,6 +102,20 @@ public sealed partial class ModsViewModel : ObservableObject, IDisposable
         _settings.Save();
     }
 
+    /// <summary>
+    /// Opens the repository's encrypted tester list (kept in the settings): its mods show, and install, in place of the
+    /// public ones unless those are newer. Changing it reads the repository again.
+    /// </summary>
+    [ObservableProperty] public partial string TesterKey { get; set; }
+
+    partial void OnTesterKeyChanged(string value)
+    {
+        if (_settings == null || _settings.ModTesterKey == value) return;
+        _settings.ModTesterKey = value;
+        _settings.Save();
+        if (_fetched) _ = RefreshRepoAsync();
+    }
+
     /// <summary>The _mods folder beside the game.</summary>
     public string LocalModsPath => GameMods.Folder(_gameFile) ?? "(no game open)";
 
@@ -123,6 +139,7 @@ public sealed partial class ModsViewModel : ObservableObject, IDisposable
         {
             "Installed" => m.IsInstalled,
             "Updates" => m.HasUpdate,
+            "Tester" => m.IsTester,
             "Widescreen" or "Music" or "Images" or "Hi-res" or "Other" => m.Category.Contains(SelectedCategoryFilter, StringComparison.OrdinalIgnoreCase),
             _ => true,
         };
@@ -134,6 +151,11 @@ public sealed partial class ModsViewModel : ObservableObject, IDisposable
         string selected = SelectedMod?.Id;
         var installed = ModRepository.Scan(_gameFile).ToDictionary(m => m.Id, StringComparer.OrdinalIgnoreCase);
         var offered = (_index?.Mods ?? []).GroupBy(e => e.Id, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+        // A tester version takes the public one's place unless the public one is newer (a tie goes to the tester one,
+        // so a build can be tried before its version is raised).
+        foreach (var t in _tester)
+            if (!offered.TryGetValue(t.Id, out var pub) || !ModRepository.IsNewer(pub.Version, t.Version))
+                offered[t.Id] = t;
         Mods.Clear();
         foreach (string id in installed.Keys.Union(offered.Keys, StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase))
             Mods.Add(new ModItem(this, installed.GetValueOrDefault(id), offered.GetValueOrDefault(id), _downloads.GetValueOrDefault(id)));
@@ -187,7 +209,7 @@ public sealed partial class ModsViewModel : ObservableObject, IDisposable
             _index = await ModRepository.FetchAsync(Http, url, _cts.Token);
             _fetched = true;
             RepositoryName = _index.Name;
-            Status = $"{_index.Name}: {_index.Mods.Count} mod{(_index.Mods.Count == 1 ? "" : "s")}";
+            Status = $"{_index.Name}: {_index.Mods.Count} mod{(_index.Mods.Count == 1 ? "" : "s")}{await FetchTesterAsync()}";
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException or InvalidOperationException)
         {
@@ -196,6 +218,25 @@ public sealed partial class ModsViewModel : ObservableObject, IDisposable
         }
         finally { IsBusy = false; }
         if (!_disposed) Rescan();
+    }
+
+    /// <summary>Reads the repository's tester list when there's a key, and says what it found (for the status line).</summary>
+    private async Task<string> FetchTesterAsync()
+    {
+        _tester = [];
+        if (string.IsNullOrWhiteSpace(TesterKey)) return "";
+        if (_index.Tester == null) return "; it has no tester mods";
+        try
+        {
+            _tester = await ModRepository.FetchTesterAsync(Http, _index.Tester, TesterKey.Trim(), _cts.Token);
+            return $", {_tester.Count} tester mod{(_tester.Count == 1 ? "" : "s")}";
+        }
+        catch (InvalidDataException) { return "; the tester key doesn't open its tester mods"; }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
+        {
+            Log.Warn($"Mods: {_index.Tester}: {ex.Message}");
+            return $"; couldn't read its tester mods: {ex.Message}";
+        }
     }
 
     /// <summary>Settings' Test: reads the repository and says what it offers.</summary>
@@ -245,7 +286,8 @@ public sealed partial class ModsViewModel : ObservableObject, IDisposable
             slot = true;
             download.IsQueued = false;
             Status = $"Downloading {name} {entry.Version}…";
-            await ModRepository.DownloadAsync(Http, entry, _gameFile, new Progress<double>(p => download.Progress = p), download.Token);
+            await ModRepository.DownloadAsync(Http, entry, _gameFile, new Progress<double>(p => download.Progress = p), download.Token,
+                TesterKey?.Trim());
             Status = $"{name} {entry.Version} installed";
             _game.ReloadMods();
         }
@@ -362,6 +404,9 @@ public sealed partial class ModItem : ObservableObject
     public string Description => Offered?.Description is { Length: > 0 } d ? d : Installed?.Description ?? "";
     public string Folder => Installed?.Folder;
     public bool IsInstalled => Installed != null;
+    /// <summary>Whether the version offered is a tester version, from the repository's encrypted tester list.</summary>
+    public bool IsTester => Offered is { Tester: true };
+
     public bool HasUpdate => IsInstalled && Offered != null && ModRepository.IsNewer(Offered.Version, Installed.Version);
 
     /// <summary>The version installed, and the repository's when it's newer.</summary>
@@ -370,10 +415,10 @@ public sealed partial class ModItem : ObservableObject
     private static string Show(string version) => string.IsNullOrEmpty(version) ? "—" : version;
 
     public string InstallStatus => Download is { } d ? d.IsQueued ? "Queued" : $"{d.Progress:0%}"
-        : !IsInstalled ? "Available" : HasUpdate ? "Update" : Offered == null ? "Local" : "Installed";
+        : !IsInstalled ? IsTester ? "Tester" : "Available" : HasUpdate ? IsTester ? "Tester update" : "Update" : Offered == null ? "Local" : "Installed";
 
     /// <summary>What the install button says for it.</summary>
-    public string InstallLabel => !IsInstalled ? "Install" : HasUpdate ? "Update" : "Reinstall";
+    public string InstallLabel => (!IsInstalled ? "Install" : HasUpdate ? "Update" : "Reinstall") + (IsTester ? " tester version" : "");
 
     /// <summary>The download's size, when the repository gives it.</summary>
     public string Size => Offered is { Size: > 0 } o ? o.Size >= 1 << 20 ? $"{o.Size / (double)(1 << 20):0.#} MB" : $"{Math.Max(1, o.Size / 1024)} KB" : "";

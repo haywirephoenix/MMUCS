@@ -25,6 +25,8 @@ public sealed class AppSettings
     public bool ShowInfo { get; set; } = true;
     /// <summary>The mods.json the Mods view lists mods to download from (a repository made from mods-repo-template/).</summary>
     public string ModRepositoryUrl { get; set; } = MMUCS.Core.ModRepository.DefaultUrl;
+    /// <summary>Opens the repository's encrypted tester list and zips, so the Mods view shows and installs tester versions ("" for none).</summary>
+    public string ModTesterKey { get; set; } = "";
     /// <summary>Walking actors glide between frames, with the smooth camera (on by default; the window's Smooth walk button).</summary>
     public bool SmoothWalk { get; set; } = true;
     public bool ShowRoomNames { get; set; } = true;

@@ -48,7 +48,7 @@
                       <!-- Its download's progress, behind the entry while one is queued or under way -->
                       <ProgressBar Classes="download" Minimum="0" Maximum="1" Value="{Binding Download.Progress, FallbackValue=0}"
                                    IsVisible="{Binding IsDownloading}" VerticalAlignment="Stretch" HorizontalAlignment="Stretch" />
-                      <Grid ColumnDefinitions="60,2*,*,110,80,70" Margin="12,9,12,12">
+                      <Grid ColumnDefinitions="60,2*,*,110,100,70" Margin="12,9,12,12">
                         <CheckBox Grid.Column="0" IsChecked="{Binding IsEnabled}" IsEnabled="{Binding CanToggle}"
                                   ToolTip.Tip="Switch this mod on or off (its mod.json's enabled). Ticking one that isn't installed downloads it; unticking it again stops the download." />
                         <TextBlock Grid.Column="1" Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
@@ -114,6 +114,18 @@
               <!-- <TextBlock Text="{Binding RepositoryName, StringFormat='Reading: {0}', FallbackValue=''}" Foreground="{DynamicResource SubtleTextBrush}" /> -->
               <TextBlock TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}"
                          Text="A mods.json listing each mod's version, description and zip. Anyone can host one: mods-repo-template/ in MMUCS's source has a GitHub Pages site to start from." />
+            </StackPanel>
+
+            <StackPanel Spacing="6" MaxWidth="640" MinWidth="625" HorizontalAlignment="Center">
+              <TextBlock Text="Tester key" FontWeight="SemiBold" />
+              <Grid ColumnDefinitions="*,Auto">
+                <TextBox Grid.Column="0" Name="TesterKeyBox" PasswordChar="•" PlaceholderText="(none)"
+                         Text="{Binding TesterKey, UpdateSourceTrigger=LostFocus}" />
+                <ToggleButton Grid.Column="1" Content="Show" Margin="8,0,0,0" Name="ShowTesterKey"
+                              IsChecked="{Binding #TesterKeyBox.RevealPassword}" ToolTip.Tip="Show the key as typed" />
+              </Grid>
+              <TextBlock TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}"
+                         Text="Opens the repository's encrypted tester versions: with the key they show in the list (as Tester) and install. The repository is read again when you leave the box." />
             </StackPanel>
 
             <StackPanel Spacing="6" MaxWidth="640" HorizontalAlignment="Center">
