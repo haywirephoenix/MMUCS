@@ -74,6 +74,7 @@ public static class GameReplay
         for (long j = 0; j < endJiffy && game.IsPlaying; j++)
         {
             game.Tick();
+            seg.Scales(game);
             if (game.CurrentRoom != seg.Room)
             {
                 seg.Print(proc, "");
@@ -148,7 +149,17 @@ public static class GameReplay
         // The camera drawn, present to present: steps out of line with the steps either side are hitches the eye sees.
         private GamePoint? _camera;
         private double _step1 = -1, _step2 = -1; // the last two steps (room pixels), newest first
-        private int _moving, _stalls, _jumps, _held;
+        private int _moving, _stalls, _jumps, _held, _scaled;
+        private long _scaledFrame = -1;
+
+        /// <summary>Counts the engine frames where an actor's scale changed (each one slid with the smooth walk).</summary>
+        public void Scales(ScriptedGame game)
+        {
+            if (game.Loop is not { } loop || loop.Frames == _scaledFrame) return;
+            _scaledFrame = loop.Frames;
+            foreach (var p in game.Vm.Actors.Pictures)
+                if (p.FromScale != 0 && p.FromScale != p.Scale) _scaled++;
+        }
 
         public void Add(double capture, double draw, GameFrame frame, GamePoint shown)
         {
@@ -188,7 +199,8 @@ public static class GameReplay
             Console.WriteLine($"{mark,1} {Room,5}  {seconds,7:0.0}  {_count,8}  {_capture / _count,9:0.00} / {_captureMax,7:0.0}  {_draw / _count,8:0.00} / {_drawMax,6:0.0}  " +
                               $"{palette,15}  {(GC.GetTotalAllocatedBytes() - _allocated) / Math.Max(seconds, 0.001) / (1 << 20),8:0.0}  {GC.CollectionCount(0) - _gcs[0],3}/{GC.CollectionCount(1) - _gcs[1],2}/{GC.CollectionCount(2) - _gcs[2],2} {(GC.GetTotalPauseDuration() - _paused).TotalMilliseconds,6:0} ms  " +
                               $"{GC.GetTotalMemory(false) >> 20,10}  {proc.WorkingSet64 >> 20,14}  {proc.PrivateMemorySize64 >> 20,10}  {Shown(_last)}" +
-                              (_moving > 0 || _held > 0 ? $"; camera: {_moving} moving, {_stalls} stalls, {_jumps} jumps, {_held} held" : ""));
+                              (_moving > 0 || _held > 0 ? $"; camera: {_moving} moving, {_stalls} stalls, {_jumps} jumps, {_held} held" : "") +
+                              (_scaled > 0 ? $"; actors' scale changed {_scaled} times" : ""));
             if (Environment.GetCommandLineArgs().Contains("--collect"))
             {
                 // What's really held: everything collectable collected and finalized (slows the run at each line).

@@ -396,4 +396,18 @@ public class RoomSceneTests
         Assert.Equal((108f, 52f), RoomSceneBuilder.Slid(At(100, 50, 108, 52), 1)); // without it: where the engine has it
         Assert.Equal((300f, 50f), RoomSceneBuilder.Slid(At(100, 50, 300, 50), 0.5)); // a put-actor across the room
     }
+
+    [Fact]
+    public void Sliding_actors_grow_and_shrink_smoothly_from_the_last_frame_s_scale()
+    {
+        static Runtime.Scripts.ActorPicture At(int fromX, int x, int fromScale, int scale) =>
+            new(1, new Runtime.Scripts.Costume(2, null, null), new AkosFrame(), false, scale, x, 50, 0, false, fromX, 50, FromScale: fromScale);
+
+        // Walking away: drawn from 200/180 of the picture (rendered at 180) down to 1, as it moves.
+        Assert.Equal(200f / 180, RoomSceneBuilder.SlidScale(At(100, 104, 200, 180), 0), 4);
+        Assert.Equal(190f / 180, RoomSceneBuilder.SlidScale(At(100, 104, 200, 180), 0.5), 4);
+        Assert.Equal(1f, RoomSceneBuilder.SlidScale(At(100, 104, 200, 180), 1));
+        Assert.Equal(1f, RoomSceneBuilder.SlidScale(At(100, 104, 0, 180), 0.5)); // no last frame: as rendered
+        Assert.Equal(1f, RoomSceneBuilder.SlidScale(At(100, 300, 200, 180), 0.5)); // a jump: where it lands, at its size
+    }
 }
