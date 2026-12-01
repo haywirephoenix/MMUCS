@@ -1,9 +1,11 @@
+using System;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Platform;
 using Avalonia.Rendering.SceneGraph;
 using Avalonia.Skia;
+using Avalonia.Threading;
 using MMUCS.Player;
 using MMUCS.Runtime;
 using SkiaSharp;
@@ -22,6 +24,18 @@ public sealed class GameCanvas : Control
 
     /// <summary>The frame to show (the player captures a new one whenever the game changes).</summary>
     public GameFrame Frame { get => GetValue(FrameProperty); set => SetValue(FrameProperty, value); }
+
+    /// <summary>
+    /// Pictures went up to the GPU after a frame (<see cref="GpuUploads"/>), on the UI thread: the game view may now
+    /// show a scene it held back for them, so capture again. The canvas draws again by itself while more wait.
+    /// </summary>
+    public event Action Uploaded;
+
+    private void OnUploaded()
+    {
+        InvalidateVisual();
+        Uploaded?.Invoke();
+    }
 
     static GameCanvas()
     {
@@ -57,7 +71,7 @@ public sealed class GameCanvas : Control
 
     public override void Render(DrawingContext context)
     {
-        if (Frame is { } frame) context.Custom(new FrameDrawOperation(new Rect(Bounds.Size), frame));
+        if (Frame is { } frame) context.Custom(new FrameDrawOperation(this, new Rect(Bounds.Size), frame));
         else context.FillRectangle(Brushes.Black, new Rect(Bounds.Size));
     }
 
@@ -70,11 +84,13 @@ public sealed class GameCanvas : Control
     {
         private static int _toldRenderer;
 
+        private readonly GameCanvas owner;
         private readonly GameFrame frame;
         private int _disposed;
 
-        public FrameDrawOperation(Rect bounds, GameFrame frame)
+        public FrameDrawOperation(GameCanvas owner, Rect bounds, GameFrame frame)
         {
+            this.owner = owner;
             Bounds = bounds;
             this.frame = frame;
             frame.Cutscene?.Retain();
@@ -111,6 +127,9 @@ public sealed class GameCanvas : Control
                 flushed = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
             }
             FrameStats.Drawn(drawn, flushed, frame.Camera);
+            // Pictures the game view wants on the GPU go up now, a few ms' worth a frame, before they're first drawn.
+            int up = GpuUploads.Run(lease.GrContext, 4);
+            if (up > 0 || GpuUploads.Pending) Dispatcher.UIThread.Post(owner.OnUploaded, DispatcherPriority.Render);
         }
     }
 }

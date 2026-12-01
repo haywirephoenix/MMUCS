@@ -403,6 +403,13 @@ public sealed partial class GameViewModel : ObservableObject, IDisposable
         else Refresh();
     }
 
+    /// <summary>Captures the game again (pictures it was waiting for went up to the GPU).</summary>
+    public void Recapture()
+    {
+        if (_advancing) _changed = true;
+        else Refresh();
+    }
+
     private void Refresh()
     {
         IsPlaying = RunScripts ? Scripted.IsPlaying : Game.IsPlaying;
