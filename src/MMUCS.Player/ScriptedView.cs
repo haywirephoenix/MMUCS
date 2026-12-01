@@ -260,9 +260,11 @@ public sealed class ScriptedView(ScriptedGame game)
         if (RoomModelOf(room) is not { } model) return;
 
         _pendingKey = key;
+        // Each object's state worked out here, on the game's thread, so the build can run wholly on a worker.
         var scripts = Game.Scripts;
-        int StateOf(RoomObject o) => drawn.GetValueOrDefault(scripts.ObjectId(o.Name));
-        Building = Build(model, StateOf, key, room);
+        var states = new Dictionary<RoomObject, int>();
+        foreach (var o in model.Objects) states[o] = drawn.GetValueOrDefault(scripts.ObjectId(o.Name));
+        Building = Build(model, o => states.GetValueOrDefault(o), key, room);
     }
 
     private async Task Build(RoomModel model, Func<RoomObject, int> stateOf, string key, int room)
@@ -271,8 +273,12 @@ public sealed class ScriptedView(ScriptedGame game)
         {
             _objectMods ??= ObjectImageMods.Load(ModsOf);
             _hiResMods ??= HiResMods.Load(ModsOf);
+            // On a worker throughout: run here, its steps between awaits (the z-plane masks, palette mods' images) would
+            // come back to the window's thread and hold up its frames, a hitch in a moving camera.
+            var (objectMods, hiResMods) = (_objectMods, _hiResMods);
             // A mod image's shadow is darkened by the game's shadow tables as they are now, as the costumes' are.
-            var scene = await RoomSceneBuilder.BuildIndexedAsync(model, stateOf, mods: _objectMods, shadowTables: [.. Game.Vm.Palette.ShadowFactors], hiRes: _hiResMods);
+            byte[] shadowTables = [.. Game.Vm.Palette.ShadowFactors];
+            var scene = await Task.Run(() => RoomSceneBuilder.BuildIndexedAsync(model, stateOf, mods: objectMods, shadowTables: shadowTables, hiRes: hiResMods));
             foreach (var problems in new[] { _objectMods.Problems, _hiResMods.Problems })
                 lock (problems)
                 {
