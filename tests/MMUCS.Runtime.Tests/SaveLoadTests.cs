@@ -164,6 +164,25 @@ public class SaveLoadTests
         if (game.MusicOutput is { } output) Assert.Equal(musicPlace?.Cue, output.Current);
         Assert.Equal(0, game.Faults);
 
+        // The save page clears its texts as it leaves (kernel-set 24, clearTextQueue): the table of contents
+        // comes back without the slot names over it.
+        game.PressKey(FrameLoop.F1Key);
+        Seconds(2);
+        Click(472, 172); // Save Game
+        Seconds(1.5);
+        Assert.Contains(game.Vm.ScreenTexts, t => t.Text.StartsWith("Choose a slot"));
+        game.PressKey(27);
+        for (int i = 0; i < 60; i++)
+        {
+            game.Tick();
+            if (game.Vm.ScreenTexts.Any(t => t.Text == "TABLE of CONTENTS"))
+                Assert.DoesNotContain(game.Vm.ScreenTexts, t => t.Text.StartsWith("Choose a slot"));
+        }
+        Assert.Contains(game.Vm.ScreenTexts, t => t.Text == "TABLE of CONTENTS");
+        Click(472, 252); // Return to Game
+        Seconds(0.2);
+        Assert.Equal(9, game.CurrentRoom);
+
         int quits = 0;
         game.Quit += () => quits++;
         game.PressKey(FrameLoop.F1Key);
