@@ -21,4 +21,15 @@
   <ItemGroup>
     <ProjectReference Include="..\MMUCS.Desktop\MMUCS.Desktop.csproj" />
   </ItemGroup>
+
+  <!--
+    The editor is an executable, so the SDK hands its runtime config and deps file to projects that reference it. The
+    player has its own, so they're left out of what's published: otherwise the single-file bundler leaves them out
+    itself and warns, and the runtime config lands loose beside the player.
+  -->
+  <Target Name="LeaveOutEditorRuntimeFiles" AfterTargets="ComputeResolvedFilesToPublishList">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(ResolvedFileToPublish.RelativePath)' == 'MMUCS.runtimeconfig.json' or '%(ResolvedFileToPublish.RelativePath)' == 'MMUCS.deps.json'" />
+    </ItemGroup>
+  </Target>
 </Project>
