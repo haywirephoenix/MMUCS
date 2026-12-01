@@ -219,6 +219,41 @@ public class ScriptedViewTests
     }
 
     [Fact]
+    public async Task The_debug_views_draw_actors_from_full_size_at_the_engine_s_size_and_hold_their_frames()
+    {
+        if (Game == null) return;
+        var root = ScummProject.Load(ScummProject.FindRelatedFiles(Game), null);
+        using var game = new ScriptedGame { BootParam = 9 };
+        game.Load(root, Game);
+        var view = new ScriptedView(game);
+        game.Play();
+        for (int i = 0; i < 60 * 3; i++) game.Tick();
+        view.Capture();
+        await view.Building;
+        var engine = Assert.Single(Assert.IsType<RoomScene>(view.Capture().Room).Actors, a => a.Actor == 1);
+
+        // Rendered at 100% and drawn at his scale: the same size and place as the engine's scaled picture, to a pixel or two.
+        view.FullSizeActors = true;
+        var full = Assert.Single(Assert.IsType<RoomScene>(view.Capture().Room).Actors, a => a.Actor == 1);
+        int scale = Assert.Single(game.Vm.Actors.Pictures, p => p.Actor == 1).Scale;
+        if (scale < 255) Assert.True(full.Image.Width > engine.Image.Width);
+        Assert.Equal(engine.Image.Width * engine.Scale, full.Image.Width * full.Scale, 2.5);
+        Assert.Equal(engine.Image.Height * engine.Scale, full.Image.Height * full.Scale, 2.5);
+        Assert.Equal(engine.Y + engine.Image.Height * engine.Scale, full.Y + full.Image.Height * full.Scale, 2.5);
+        view.FullSizeActors = false;
+
+        // Held: his picture stays the frame he had while the game runs on.
+        view.HoldActorFrames = true;
+        var held = Assert.Single(Assert.IsType<RoomScene>(view.Capture().Room).Actors, a => a.Actor == 1).Image;
+        for (int i = 0; i < 60 * 2; i++)
+        {
+            game.Tick();
+            Assert.Same(held, Assert.Single(Assert.IsType<RoomScene>(view.Capture().Room).Actors, a => a.Actor == 1).Image);
+        }
+        Assert.Equal(0, game.Faults);
+    }
+
+    [Fact]
     public async Task A_talk_line_shows_on_the_page_in_the_game_font()
     {
         if (Game == null) return;
