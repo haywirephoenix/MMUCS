@@ -41,12 +41,13 @@ public sealed class ScriptedView(ScriptedGame game)
     private RoomScene _scene;
     private IndexedRoom _sceneOf;
     private int _sceneRoom = -1;
-    private RoomScene _shownRoom, _shownUpper; // the last frame's room and actors over it, held while the next scene builds
+    private GameFrame _held; // the last whole frame shown, held while the next one's scene or blasted images load
+    private int _heldRoom = -1;
     private ObjectImageMods _objectMods;
     private HiResMods _hiResMods;
     private readonly Dictionary<(int Object, int Image), HiResImage> _objectHiRes = [];
-    private long _pendingSince; // when the scene being built was first wanted (Stopwatch ticks)
-    private const double HoldSeconds = 0.15; // the longest the last frame is held for a scene of the same room
+    private long _settlingSince; // when the frame first had a scene or blasted image loading (Stopwatch ticks), or 0
+    private const double HoldSeconds = 0.5; // the longest the last frame is held for a scene or images of the same room
     private byte[] _screen;
     private int _screenVersion = -1;
     private CutsceneFrame _cutscene;
@@ -110,26 +111,29 @@ public sealed class ScriptedView(ScriptedGame game)
         UpdateCutscene(null);
         UpdateScene();
         UpdateColours();
-        // Black (not the window's empty stage) in room 0 and while a new room's scene is still being built, as the engine shows it.
-        bool inRoom = _sceneRoom == game.CurrentRoom && game.CurrentRoom != 0;
+        // Every layer of a frame is shown together: the room's scene and the page's blasted objects, stamps and texts
+        // are held as they were while a new scene or blasted image loads, so the F1 menu's controls don't show over
+        // black before its picture, nor the inventory's icons before its background (the cursor stays live).
+        int current = game.CurrentRoom;
+        bool inRoom = _sceneRoom == current && current != 0;
+        bool pending = _pendingKey != null;
+        bool settling = pending || BlastsLoading();
+        if (!settling) _settlingSince = 0;
+        else if (_settlingSince == 0) _settlingSince = System.Diagnostics.Stopwatch.GetTimestamp();
+        if (pending && !inRoom) return Black(); // a new room: black until its scene is built, as the engine shows it
+        if (settling && System.Diagnostics.Stopwatch.GetElapsedTime(_settlingSince).TotalSeconds < HoldSeconds)
+            return _held != null && _heldRoom == current ? Held() : Black();
+
+        // Black (not the window's empty stage) in room 0 or when the room's scene couldn't be built.
         RoomScene room = RoomScene.Blank, upper = null;
-        if (inRoom && _pendingKey != null && _shownRoom != null &&
-            System.Diagnostics.Stopwatch.GetElapsedTime(_pendingSince).TotalSeconds < HoldSeconds)
-        {
-            // An object of this room changed and its scene is building: the last frame stays up until it's ready,
-            // so actors that changed with the object (Haggis putting his caber down) don't show a frame without it.
-            room = _shownRoom;
-            upper = _shownUpper;
-        }
-        else if (inRoom)
+        if (inRoom)
         {
             room = _scene.WithActors(SceneActors(_scene, game.Vm.Actors.Pictures));
             upper = game.Vm.Actors.UpperPictures.Count > 0
                 ? new RoomScene { Width = _scene.Width, Height = _scene.Height, ZMasks = _scene.ZMasks, Palette = _scene.Palette, Actors = SceneActors(_scene, game.Vm.Actors.UpperPictures) }
                 : null;
         }
-        (_shownRoom, _shownUpper) = inRoom ? (room, upper) : (null, null);
-        return new GameFrame
+        var frame = new GameFrame
         {
             IsRunning = game.IsPlaying,
             Room = room,
@@ -142,6 +146,50 @@ public sealed class ScriptedView(ScriptedGame game)
             RoomTexts = ScreenTexts(overActor: true),
             Cursor = CursorFrame(),
         };
+        (_held, _heldRoom) = (frame, current);
+        return frame;
+    }
+
+    /// <summary>The last whole frame again, with the cursor where it is now.</summary>
+    private GameFrame Held() => new()
+    {
+        IsRunning = Game.IsPlaying,
+        Room = _held.Room,
+        UpperActors = _held.UpperActors,
+        Blasts = _held.Blasts,
+        Camera = _held.Camera,
+        PageOnly = _held.PageOnly,
+        TextShift = _held.TextShift,
+        Texts = _held.Texts,
+        RoomTexts = _held.RoomTexts,
+        Cursor = CursorFrame(),
+    };
+
+    /// <summary>A black page with only the cursor on it.</summary>
+    private GameFrame Black() => new()
+    {
+        IsRunning = Game.IsPlaying,
+        Room = RoomScene.Blank,
+        Camera = Game.Camera,
+        PageOnly = Game.IsPageOnly,
+        Cursor = CursorFrame(),
+    };
+
+    /// <summary>Whether a blasted object's image is still loading (starting its load if it hasn't started).</summary>
+    private bool BlastsLoading()
+    {
+        var vm = Game.Vm;
+        bool loading = false;
+        foreach (var b in vm.BlastObjects)
+        {
+            bool have;
+            lock (_cursors) have = _cursors.ContainsKey((b.Object, b.Image));
+            if (have) continue;
+            int room = vm.State.Objects.IsObject(b.Object) ? vm.State.Objects.Room(b.Object) : 0;
+            ObjectImage(b.Object, room, b.Image);
+            loading = true;
+        }
+        return loading;
     }
 
     /// <summary>The video frames being decoded (tests wait on it).</summary>
@@ -211,7 +259,6 @@ public sealed class ScriptedView(ScriptedGame game)
         if (key == _sceneKey || key == _pendingKey) return;
         if (RoomModelOf(room) is not { } model) return;
 
-        if (_pendingKey == null) _pendingSince = System.Diagnostics.Stopwatch.GetTimestamp();
         _pendingKey = key;
         var scripts = Game.Scripts;
         int StateOf(RoomObject o) => drawn.GetValueOrDefault(scripts.ObjectId(o.Name));
