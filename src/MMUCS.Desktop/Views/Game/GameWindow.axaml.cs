@@ -185,7 +185,8 @@ public partial class GameWindow : Window
     /// Ctrl+Alt lets the mouse go (pressed together, in either order). Esc skips a playing video, otherwise it
     /// goes to the scripts like any other key, where it skips the cutscene on (the THX screen, the intro). Ctrl+T
     /// goes through the voice modes; the game's pause key (space) pauses it, keeping no hold on the mouse, and space
-    /// carries on, taking the mouse back if the pause let it go.
+    /// carries on, taking the mouse back if the pause let it go. Debug keys: Ctrl+F shows the frame overlay and logs frame
+    /// stats, Ctrl+H holds the actors' animation frames, Ctrl+U scales actors from full size instead of the engine's table.
     /// </summary>
     private void OnKeyDown(object sender, KeyEventArgs e)
     {
@@ -198,6 +199,16 @@ public partial class GameWindow : Window
         else if (e.Key == Key.T && e.KeyModifiers == KeyModifiers.Control && _vm is { IsStarted: true })
         {
             _vm.CycleSubtitles();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.H && e.KeyModifiers == KeyModifiers.Control && _vm is { RunScripts: true })
+        {
+            _vm.ToggleHoldActorFrames(); // debug: actors keep their animation frame
+            e.Handled = true;
+        }
+        else if (e.Key == Key.U && e.KeyModifiers == KeyModifiers.Control && _vm is { RunScripts: true })
+        {
+            _vm.ToggleFullSizeActors(); // debug: actors scaled from full size, not by the engine's table
             e.Handled = true;
         }
         else if (e.Key == Key.F && e.KeyModifiers == KeyModifiers.Control)

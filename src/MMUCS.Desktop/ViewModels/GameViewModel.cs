@@ -403,6 +403,24 @@ public sealed partial class GameViewModel : ObservableObject, IDisposable
         else Refresh();
     }
 
+    /// <summary>Debug: actors keep their animation frame while they move and scale (Ctrl+H in the game window).</summary>
+    public void ToggleHoldActorFrames()
+    {
+        ScriptedView.HoldActorFrames = !ScriptedView.HoldActorFrames;
+        ShowToast(ScriptedView.HoldActorFrames ? "Actor frames held" : "Actor frames animate");
+        Log.Info($"Game: actor frames {(ScriptedView.HoldActorFrames ? "held" : "animate")} (Ctrl+H)");
+        Recapture();
+    }
+
+    /// <summary>Debug: actors rendered at full size and scaled as they're drawn, not by the engine's scale table (Ctrl+U).</summary>
+    public void ToggleFullSizeActors()
+    {
+        ScriptedView.FullSizeActors = !ScriptedView.FullSizeActors;
+        ShowToast(ScriptedView.FullSizeActors ? "Actors scaled from full size" : "Actors scaled as the engine does");
+        Log.Info($"Game: actors {(ScriptedView.FullSizeActors ? "scaled from full size" : "scaled by the engine's table")} (Ctrl+U)");
+        Recapture();
+    }
+
     /// <summary>Captures the game again (pictures it was waiting for went up to the GPU).</summary>
     public void Recapture()
     {
