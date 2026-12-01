@@ -17,7 +17,7 @@ namespace MMUCS.Benchmarks;
 /// (memory still held then is kept by something; memory freed only then was garbage waiting on the GC).
 /// <para>Options after the game: <c>--file F</c> (default: the latest recording), <c>--presents N</c> per jiffy
 /// (default 2, a 120 Hz display), <c>--no-smooth</c>, <c>--every S</c> seconds for a memory line within a room
-/// (default 10), <c>--collect</c> (a full collection at each line, to show what's held), <c>--seconds S</c> (run on past the recording's end, the game left idle), <c>--draw</c>, <c>--gpu</c> (drawn on the GPU, a surfaceless GL context, each frame waited for: slow first draws of new pictures show as they happen), <c>--fast</c> (as fast as it goes, not in real time: scenes built in the
+/// (default 10), <c>--collect</c> (a full collection at each line, to show what's held), <c>--seconds S</c> (run on past the recording's end, the game left idle), <c>--draw</c>, <c>--gpu</c> (drawn on the GPU, a surfaceless GL context, each frame waited for: slow first draws of new pictures show as they happen; pictures go up ahead as the window sends them, unless <c>--no-uploads</c>), <c>--fast</c> (as fast as it goes, not in real time: scenes built in the
 /// background may not arrive). Hi-res mods are on when the game's mods folder enables them, as in the window. No sound.</para>
 /// </summary>
 public static class GameReplay
@@ -35,7 +35,7 @@ public static class GameReplay
         int presents = int.TryParse(Opt("--presents"), out var p) ? Math.Max(1, p) : 2;
         double every = double.TryParse(Opt("--every"), System.Globalization.CultureInfo.InvariantCulture, out var e) ? e : 10;
         bool smooth = !args.Contains("--no-smooth");
-        bool gpu = args.Contains("--gpu"), drawing = gpu || args.Contains("--draw"), fast = args.Contains("--fast");
+        bool gpu = args.Contains("--gpu"), noUploads = args.Contains("--no-uploads"), drawing = gpu || args.Contains("--draw"), fast = args.Contains("--fast");
 
         var (boot, events) = InputRecording.Read(file);
         long endJiffy = events.Find(x => x.Kind == "end") is { Kind: not null } end ? end.Jiffy : events.Count > 0 ? events[^1].Jiffy + 60 : 600;
@@ -97,6 +97,14 @@ public static class GameReplay
                     else surface.Canvas.Flush();
                 }
                 double draw = watch.Elapsed.TotalMilliseconds;
+                // As the window does after each frame: pictures wanted on the GPU go up (timed apart from the frame).
+                if (gpuSurface != null && !noUploads)
+                {
+                    watch.Restart();
+                    int up = GpuUploads.Run(gpuSurface.Context, 4);
+                    gpuSurface.Finish();
+                    if (watch.Elapsed.TotalMilliseconds > 8) Console.WriteLine($"         jiffy {j}: uploaded {up} pictures in {watch.Elapsed.TotalMilliseconds:0.0} ms");
+                }
                 // A slow frame on the GPU, as it happens: new pictures uploaded (and their mipmaps made) the first time they're drawn.
                 if (gpu && draw > 8) Console.WriteLine($"         jiffy {j}: drew in {draw:0.0} ms (capture {capture:0.0} ms)");
                 if (!ReferenceEquals(last, frame)) last?.Release();
