@@ -1,7 +1,8 @@
 # Manual release: Actions > Release > Run workflow (pick the branch to release from).
 #
 # Version comes from <Version> in Directory.Build.props — bump it first. The workflow
-#   1. builds self-contained Windows, Linux and macOS (arm64 + x64) packages,
+#   1. builds self-contained Windows, Linux and macOS (arm64 + x64) packages of the editor (MMUCS) and, each in
+#      its own package, of MMUCS Player (MMUCSPlayer, src/MMUCS.PlayerApp: the editor's game window for players),
 #   2. writes release notes with .github/scripts/release-notes.sh: the summary in
 #      docs/release-notes/<version>.md if there is one, then every commit since the previous release
 #      tag (the highest version below this one), grouped by category and folded,
@@ -26,6 +27,7 @@ permissions:
 env:
   DOTNET_VERSION: 10.0.x
   PROJECT: src/MMUCS.Desktop/MMUCS.Desktop.csproj
+  PLAYER_PROJECT: src/MMUCS.PlayerApp/MMUCS.PlayerApp.csproj
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
 
@@ -67,15 +69,19 @@ jobs:
           - rid: win-x64
             os: windows-latest
             asset: MMUCS_Win_x86_64.zip
+            player_asset: MMUCS_Player_Win_x86_64.zip
           - rid: linux-x64
             os: ubuntu-latest
             asset: MMUCS_Linux_x86_64.tar.gz
+            player_asset: MMUCS_Player_Linux_x86_64.tar.gz
           - rid: osx-arm64
             os: macos-latest
             asset: MMUCS_MacOS_arm64.zip
+            player_asset: MMUCS_Player_MacOS_arm64.zip
           - rid: osx-x64
             os: macos-latest
             asset: MMUCS_MacOS_x64.zip
+            player_asset: MMUCS_Player_MacOS_x64.zip
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -89,34 +95,38 @@ jobs:
         run: |
           # ReadyToRun: compiled ahead of time, so startup and first-opened windows don't wait on the JIT
           # (about twice as fast to start, for ~20 MB more download).
-          dotnet publish "$PROJECT" -c Release -r ${{ matrix.rid }} --self-contained true \
-            -p:PublishSingleFile=true \
-            -p:PublishReadyToRun=true \
-            -p:IncludeNativeLibrariesForSelfExtract=true \
-            -p:DebugType=none \
-            -o publish
-          # Native packages ship their own .pdb files (~100 MB); they're not needed at runtime.
-          find publish -name '*.pdb' -delete
+          for target in "$PROJECT publish" "$PLAYER_PROJECT publish-player"; do
+            set -- $target
+            dotnet publish "$1" -c Release -r ${{ matrix.rid }} --self-contained true \
+              -p:PublishSingleFile=true \
+              -p:PublishReadyToRun=true \
+              -p:IncludeNativeLibrariesForSelfExtract=true \
+              -p:DebugType=none \
+              -o "$2"
+            # Native packages ship their own .pdb files (~100 MB); they're not needed at runtime.
+            find "$2" -name '*.pdb' -delete
+          done
+          # The editor's runtime settings come along with it as a reference; the player's single file has its own.
+          rm -f publish-player/MMUCS.runtimeconfig.json
 
       - name: Package (Windows)
         if: startsWith(matrix.rid, 'win')
         shell: pwsh
-        run: Compress-Archive -Path publish/* -DestinationPath "${{ matrix.asset }}"
+        run: |
+          Compress-Archive -Path publish/* -DestinationPath "${{ matrix.asset }}"
+          Compress-Archive -Path publish-player/* -DestinationPath "${{ matrix.player_asset }}"
 
       - name: Package (Linux)
         if: startsWith(matrix.rid, 'linux')
         run: |
-          chmod +x publish/MMUCS
+          chmod +x publish/MMUCS publish-player/MMUCSPlayer
           tar -czf "${{ matrix.asset }}" -C publish .
+          tar -czf "${{ matrix.player_asset }}" -C publish-player .
 
       - name: Package (macOS .app)
         if: startsWith(matrix.rid, 'osx')
         run: |
           version='${{ needs.prepare.outputs.version }}'
-          app=MMUCS.app
-          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-          cp -R publish/. "$app/Contents/MacOS/"
-          chmod +x "$app/Contents/MacOS/MMUCS"
 
           # App icon: 1024 master -> iconset -> .icns (sips/iconutil ship with macOS).
           src=assets/generated/icon-macos-1024.png
@@ -125,16 +135,24 @@ jobs:
             sips -z $s $s "$src" --out "AppIcon.iconset/icon_${s}x${s}.png" >/dev/null
             sips -z $((s*2)) $((s*2)) "$src" --out "AppIcon.iconset/icon_${s}x${s}@2x.png" >/dev/null
           done
-          iconutil -c icns AppIcon.iconset -o "$app/Contents/Resources/AppIcon.icns"
-          cat > "$app/Contents/Info.plist" <<EOF
+          iconutil -c icns AppIcon.iconset -o AppIcon.icns
+
+          # package <published folder> <app name> <executable> <bundle id> <zip>
+          package() {
+            local app="$2.app"
+            mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+            cp -R "$1/." "$app/Contents/MacOS/"
+            chmod +x "$app/Contents/MacOS/$3"
+            cp AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
+            cat > "$app/Contents/Info.plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
           <dict>
-            <key>CFBundleName</key><string>MMUCS</string>
-            <key>CFBundleDisplayName</key><string>MMUCS</string>
-            <key>CFBundleIdentifier</key><string>io.github.haywirephoenix.mmucs</string>
-            <key>CFBundleExecutable</key><string>MMUCS</string>
+            <key>CFBundleName</key><string>$2</string>
+            <key>CFBundleDisplayName</key><string>$2</string>
+            <key>CFBundleIdentifier</key><string>$4</string>
+            <key>CFBundleExecutable</key><string>$3</string>
             <key>CFBundleIconFile</key><string>AppIcon</string>
             <key>CFBundlePackageType</key><string>APPL</string>
             <key>CFBundleVersion</key><string>${version}</string>
@@ -144,14 +162,19 @@ jobs:
           </dict>
           </plist>
           EOF
-          # Ad-hoc signature: required for arm64 binaries to launch at all.
-          codesign --force --deep --sign - "$app"
-          ditto -c -k --keepParent "$app" "${{ matrix.asset }}"
+            # Ad-hoc signature: required for arm64 binaries to launch at all.
+            codesign --force --deep --sign - "$app"
+            ditto -c -k --keepParent "$app" "$5"
+          }
+          package publish MMUCS MMUCS io.github.haywirephoenix.mmucs "${{ matrix.asset }}"
+          package publish-player "MMUCS Player" MMUCSPlayer io.github.haywirephoenix.mmucs.player "${{ matrix.player_asset }}"
 
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.rid }}
-          path: ${{ matrix.asset }}
+          path: |
+            ${{ matrix.asset }}
+            ${{ matrix.player_asset }}
           if-no-files-found: error
 
   release:
