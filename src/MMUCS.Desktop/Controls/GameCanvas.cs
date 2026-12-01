@@ -99,7 +99,18 @@ public sealed class GameCanvas : Control
                 var gpu = lease.SkCanvas.Context;
                 MMUCS.Core.Diagnostics.Log.Info(gpu != null ? $"Game window: drawing on the GPU ({gpu.Backend})" : "Game window: drawing in software (no GPU context): rooms are coloured on the CPU");
             }
+            long start = System.Diagnostics.Stopwatch.GetTimestamp();
             frame.Render(lease.SkCanvas, new SKRect(0, 0, (float)Bounds.Width, (float)Bounds.Height));
+            double drawn = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            double flushed = 0;
+            if (FrameStats.Enabled && lease.GrContext is { } gr)
+            {
+                // What the GPU work queued so far costs (new pictures uploaded, their mipmaps made), which Avalonia would do after.
+                start = System.Diagnostics.Stopwatch.GetTimestamp();
+                gr.Flush();
+                flushed = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            }
+            FrameStats.Drawn(drawn, flushed, frame.Camera);
         }
     }
 }

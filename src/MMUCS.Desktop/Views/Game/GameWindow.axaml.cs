@@ -148,7 +148,9 @@ public partial class GameWindow : Window
     {
         if (_closed) return;
         _lastAnimationFrame = _clock.Elapsed.TotalSeconds;
+        long start = System.Diagnostics.Stopwatch.GetTimestamp();
         Advance();
+        Controls.FrameStats.Ticked(frameTime, System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds, _vm?.Scripted.Loop?.Jiffies ?? 0);
         RequestAnimationFrame(OnAnimationFrame);
     }
 
@@ -202,7 +204,8 @@ public partial class GameWindow : Window
             // Avalonia's frame rate and render time graph over the window, to see what drawing a room costs.
             const Avalonia.Rendering.RendererDebugOverlays frames = Avalonia.Rendering.RendererDebugOverlays.Fps | Avalonia.Rendering.RendererDebugOverlays.RenderTimeGraph;
             RendererDiagnostics.DebugOverlays ^= frames;
-            Log.Info($"Game window: frame overlay {((RendererDiagnostics.DebugOverlays & frames) != 0 ? "on" : "off")} (Ctrl+F)");
+            Controls.FrameStats.Enabled = (RendererDiagnostics.DebugOverlays & frames) != 0;
+            Log.Info($"Game window: frame overlay and frame stats {(Controls.FrameStats.Enabled ? "on" : "off")} (Ctrl+F)");
             e.Handled = true;
         }
         else if (e.Key == Key.Space && e.KeyModifiers == KeyModifiers.None && _vm != null && _vm.IsPauseKey(' '))

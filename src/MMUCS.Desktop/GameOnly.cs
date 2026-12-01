@@ -16,7 +16,7 @@ using MMUCS.Desktop.Views.Game;
 namespace MMUCS.Desktop;
 
 /// <summary>
-/// <c>MMUCS --game [FILE] [--boot N] [--load SAVE] [--record [OUT]] [--replay [REC]] [--verbose]</c>: just the game window, for quick testing until there's a standalone
+/// <c>MMUCS --game [FILE] [--boot N] [--load SAVE] [--record [OUT]] [--replay [REC]] [--verbose] [--frame-stats]</c>: just the game window, for quick testing until there's a standalone
 /// player. It loads FILE (or the game opened last), without the main window, the hierarchy's costume pass or
 /// the single-instance hand-off, opens the game window and presses Play once it's ready. Closing it quits.
 /// <c>--boot N</c> gives the boot script parameter N (ScummVM's <c>-b</c>), which COMI uses to start in a room.
@@ -27,7 +27,8 @@ namespace MMUCS.Desktop;
 /// headless. <c>--replay [REC]</c> (by default the latest recording in that folder) plays a recording back in the window instead: its inputs drive the game at the
 /// jiffies they were recorded at (the host's are ignored meanwhile), from the recording's boot parameter unless
 /// <c>--boot</c> gives one; when it ends the game is the user's. <c>--verbose</c> logs more as it happens: rooms, videos, sounds, temporary saves and the inputs, each
-/// with the game's time as mprobe boot shows it.
+/// with the game's time as mprobe boot shows it. <c>--frame-stats</c> logs the window's frame timing every two seconds
+/// (as Ctrl+F does in the window): how evenly frames come and are drawn, and how evenly the camera moves.
 /// </summary>
 internal static class GameOnly
 {
@@ -37,6 +38,7 @@ internal static class GameOnly
     public const string RecordFlag = "--record";
     public const string VerboseFlag = "--verbose";
     public const string ReplayFlag = "--replay";
+    public const string FrameStatsFlag = "--frame-stats";
 
     /// <summary>Where <c>--record</c> writes when given no path, and where <c>--replay</c> takes the latest from.</summary>
     private static string RecordingsFolder => InputRecording.DefaultFolder;
@@ -86,6 +88,7 @@ internal static class GameOnly
             record = Path.GetFullPath(recordAt + 1 < args.Length && !args[recordAt + 1].StartsWith("--") ? args[recordAt + 1]
                 : Path.Combine(RecordingsFolder, $"{DateTime.Now:yyyyMMdd-HHmmss}{InputRecording.Extension}"));
         bool verbose = args.Contains(VerboseFlag);
+        Controls.FrameStats.Enabled = args.Contains(FrameStatsFlag);
         (int Boot, System.Collections.Generic.List<InputRecording.Event> Events)? replay = null;
         int replayAt = Array.IndexOf(args, ReplayFlag);
         if (replayAt >= 0)

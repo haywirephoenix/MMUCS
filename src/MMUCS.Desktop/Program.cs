@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 using Avalonia;
 using MMUCS.Core;
@@ -41,12 +42,24 @@ internal static class Program
     public static AppBuilder BuildAvaloniaApp() =>
         AppBuilder.Configure<App>()
             .UsePlatformDetect()
-            .With(new X11PlatformOptions { WmClass = LinuxDesktopEntry.WmClass })
+            .With(new X11PlatformOptions { WmClass = LinuxDesktopEntry.WmClass, RenderingMode = X11Rendering() ?? new X11PlatformOptions().RenderingMode })
             // Avalonia's default keeps ~28 MB of textures: a hi-res room's background (up to 61 MB, room 15) didn't
             // fit, so it was uploaded again every frame, and room and actor images were pushed out as fast.
             .With(new SkiaOptions { MaxGpuResourceSizeBytes = 512L * 1024 * 1024 })
             .WithInterFont()
             .LogToTrace();
+
+    /// <summary>
+    /// MMUCS_X11_RENDERING (glx, egl, vulkan or software; several comma-separated, tried in order) picks how Avalonia draws
+    /// on X11, to compare how evenly each presents frames; unset, Avalonia's own order.
+    /// </summary>
+    private static X11RenderingMode[] X11Rendering()
+    {
+        var modes = Environment.GetEnvironmentVariable("MMUCS_X11_RENDERING")?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(m => Enum.TryParse<X11RenderingMode>(m, ignoreCase: true, out var mode) ? mode : (X11RenderingMode?)null)
+            .OfType<X11RenderingMode>().ToArray();
+        return modes is { Length: > 0 } ? modes : null;
+    }
 
     /// <summary>Appends crash details to %LocalAppData%/MMUCS/crash.log.</summary>
     private static void WriteCrash(Exception ex)
