@@ -152,7 +152,8 @@ public sealed class GameFrame
             canvas.DrawRect(rect, line);
         }
 
-        foreach (var blast in Blasts) canvas.DrawImage(blast.Image, Rect(blast.Bounds), blast.Smooth ? HiResImage.Sampling : sampling);
+        foreach (var blast in Blasts)
+            canvas.DrawImage(blast.Image, Rect(blast.Bounds), blast.Smooth ? HiResImage.SamplingOn(canvas, (float)blast.Bounds.Width / blast.Image.Width) : sampling);
         if (Coin is { } coin) canvas.DrawImage(coin.Image, Rect(coin.Bounds), sampling);
         if (UpperActors != null && Room != null && Cutscene == null)
         {

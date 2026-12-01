@@ -11,24 +11,43 @@ namespace MMUCS.Player.Rooms;
 /// <summary>
 /// A hi-res mod image (<see cref="HiResMods"/>) as it's drawn: its picture over <see cref="Width"/>×<see cref="Height"/>
 /// game pixels from (<see cref="X"/>,<see cref="Y"/>) in the room, and, when the screen's colours aren't the ones the
-/// game's image under it was made in, <see cref="Tinted"/>: the picture through <see cref="HiResTint"/>.
+/// game's image under it was made in, <see cref="Tinted"/>: the picture through <see cref="HiResTint"/> (and
+/// <see cref="TintedMipmapped"/>, the same from its mipmaps, for when it's drawn at under half its size).
 /// </summary>
-public sealed record HiResImage(SKImage Image, float X, float Y, float Width, float Height, SKShader Tinted = null)
+public sealed record HiResImage(SKImage Image, float X, float Y, float Width, float Height, SKShader Tinted = null, SKShader TintedMipmapped = null)
 {
-    /// <summary>How a hi-res picture is sampled: smoothly, from its mipmaps when it's drawn smaller.</summary>
-    public static readonly SKSamplingOptions Sampling = new(SKFilterMode.Linear, SKMipmapMode.Linear);
+    /// <summary>How a hi-res picture is sampled at half its size or more: smoothly, without mipmaps.</summary>
+    public static readonly SKSamplingOptions Sampling = new(SKFilterMode.Linear, SKMipmapMode.None);
 
-    private static readonly SKPaint Plain = new() { IsAntialias = false };
+    /// <summary>How a hi-res picture is sampled when it's drawn at under half its size: smoothly, from its mipmaps.</summary>
+    public static readonly SKSamplingOptions Mipmapped = new(SKFilterMode.Linear, SKMipmapMode.Linear);
+
+    /// <summary>
+    /// Whether a picture drawn on <paramref name="canvas"/> at <paramref name="scale"/> (its pixels to the canvas's units)
+    /// lands at under half its size on the device. Only then are its mipmaps worth having: Skia makes them on the CPU
+    /// when it first draws the picture, on the render thread (about 80 ms of a wide hi-res room's first frame), and
+    /// above half size plain smooth sampling looks the same.
+    /// </summary>
+    public static bool NeedsMipmaps(SKCanvas canvas, float scale)
+    {
+        var m = canvas.TotalMatrix;
+        return MathF.Sqrt(m.ScaleX * m.ScaleX + m.SkewY * m.SkewY) * scale < 0.5f;
+    }
+
+    /// <summary>How to sample a picture drawn on <paramref name="canvas"/> at <paramref name="scale"/> (its pixels to the canvas's units).</summary>
+    public static SKSamplingOptions SamplingOn(SKCanvas canvas, float scale) => NeedsMipmaps(canvas, scale) ? Mipmapped : Sampling;
 
     public void Draw(SKCanvas canvas)
     {
         var bounds = SKRect.Create(X, Y, Width, Height);
-        if (Tinted == null)
+        bool mipmaps = NeedsMipmaps(canvas, Width / Image.Width);
+        var tinted = mipmaps ? TintedMipmapped ?? Tinted : Tinted;
+        if (tinted == null)
         {
-            canvas.DrawImage(Image, bounds, Sampling);
+            canvas.DrawImage(Image, bounds, mipmaps ? Mipmapped : Sampling);
             return;
         }
-        using var paint = new SKPaint { Shader = Tinted, IsAntialias = false };
+        using var paint = new SKPaint { Shader = tinted, IsAntialias = false };
         canvas.DrawRect(bounds, paint);
     }
 }
@@ -142,13 +161,14 @@ half4 main(float2 p) {
     /// <paramref name="image"/> over <paramref name="width"/>×<paramref name="height"/> game pixels at
     /// (<paramref name="x"/>,<paramref name="y"/>), tinted by the game's <paramref name="indices"/> under it (an
     /// alpha image of that size) from <paramref name="basePalette"/> to <paramref name="screenPalette"/> (256×1
-    /// strips); null when the shader isn't available.
+    /// strips), sampled from its mipmaps when <paramref name="mipmapped"/>; null when the shader isn't available.
     /// </summary>
-    public static SKShader Create(SKImage image, float x, float y, float width, float height, SKImage indices, SKImage basePalette, SKImage screenPalette)
+    public static SKShader Create(SKImage image, float x, float y, float width, float height, SKImage indices, SKImage basePalette, SKImage screenPalette,
+        bool mipmapped = false)
     {
         if (Effect.Value is not { } effect || image == null || indices == null) return null;
         var builder = new SKRuntimeShaderBuilder(effect);
-        builder.Children["image"] = image.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, HiResImage.Sampling,
+        builder.Children["image"] = image.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, mipmapped ? HiResImage.Mipmapped : HiResImage.Sampling,
             SKMatrix.CreateScale(width / image.Width, height / image.Height));
         builder.Children["indices"] = indices.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, Nearest,
             SKMatrix.CreateScale(width / indices.Width, height / indices.Height));

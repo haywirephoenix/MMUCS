@@ -42,6 +42,20 @@ public sealed class IndexedRoom
     private (SKImage Indices, bool[] Used)? _backgroundTint;
     private SKImage _backgroundIndices;
 
+    /// <summary>
+    /// Makes the index images <see cref="Paletted"/> draws through (and a hi-res picture's tint indices) now, so the
+    /// first colouring, on the game's thread, only has a palette strip to make: call it where the room is built.
+    /// </summary>
+    public IndexedRoom Prepare()
+    {
+        if (HiResBackground != null && Background is { } under && Palette != null) _backgroundTint ??= (HiResTint.Indices(under), HiResTint.Used(under));
+        else if (Background is { } plain) _backgroundIndices ??= PaletteImages.Indices(plain);
+        foreach (var o in Objects)
+            if (o.HiRes != null && o.Palette != null) _ = o.Tint.Value;
+            else _ = o.Indices.Value;
+        return this;
+    }
+
     /// <summary>The room in <paramref name="palette"/>'s colours (256 RGB triples); the z-planes are shared.</summary>
     public RoomScene Colour(byte[] palette) => Scene(palette, indexed: false);
 
@@ -92,12 +106,14 @@ public sealed class IndexedRoom
     private static HiResImage HiRes(SKImage image, float x, float y, float width, float height, (SKImage Indices, bool[] Used) tint,
         byte[] basePalette, byte[] screenPalette, ref SKImage screen)
     {
-        SKShader tinted = null;
+        SKShader tinted = null, mipmapped = null;
         if (HiResTint.Differs(tint.Used, basePalette, screenPalette))
         {
             screen ??= HiResTint.Strip(screenPalette);
-            tinted = HiResTint.Create(image, x, y, width, height, tint.Indices, HiResTint.Strip(basePalette), screen);
+            var basis = HiResTint.Strip(basePalette);
+            tinted = HiResTint.Create(image, x, y, width, height, tint.Indices, basis, screen);
+            mipmapped = HiResTint.Create(image, x, y, width, height, tint.Indices, basis, screen, mipmapped: true);
         }
-        return new HiResImage(image, x, y, width, height, tinted);
+        return new HiResImage(image, x, y, width, height, tinted, mipmapped);
     }
 }

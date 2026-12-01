@@ -278,7 +278,8 @@ public sealed class ScriptedView(ScriptedGame game)
             var (objectMods, hiResMods) = (_objectMods, _hiResMods);
             // A mod image's shadow is darkened by the game's shadow tables as they are now, as the costumes' are.
             byte[] shadowTables = [.. Game.Vm.Palette.ShadowFactors];
-            var scene = await Task.Run(() => RoomSceneBuilder.BuildIndexedAsync(model, stateOf, mods: objectMods, shadowTables: shadowTables, hiRes: hiResMods));
+            var scene = await Task.Run(async () =>
+                (await RoomSceneBuilder.BuildIndexedAsync(model, stateOf, mods: objectMods, shadowTables: shadowTables, hiRes: hiResMods)).Prepare());
             foreach (var problems in new[] { _objectMods.Problems, _hiResMods.Problems })
                 lock (problems)
                 {

@@ -21,11 +21,14 @@ public abstract class CelArt
     /// <summary>Draws it through <paramref name="matrix"/> (its units to the canvas's) with <paramref name="paint"/>.</summary>
     public abstract void Draw(SKCanvas canvas, SKMatrix matrix, SKPaint paint = null);
 
-    /// <summary>It as a shader in the canvas's units, drawn through <paramref name="matrix"/>: see-through outside it.</summary>
-    public abstract SKShader Shader(SKMatrix matrix);
+    /// <summary>
+    /// It as a shader in the canvas's units, drawn through <paramref name="matrix"/>: see-through outside it. <paramref name="canvas"/>
+    /// is what it's drawn on, for how finely to sample it.
+    /// </summary>
+    public abstract SKShader Shader(SKCanvas canvas, SKMatrix matrix);
 }
 
-/// <summary>A cel's art that's an image (a hi-res PNG), sampled smoothly from its mipmaps when it's drawn smaller.</summary>
+/// <summary>A cel's art that's an image (a hi-res PNG), sampled smoothly, from its mipmaps when it's drawn at under half its size.</summary>
 public sealed class ImageCelArt(SKImage image) : CelArt
 {
     public SKImage Image { get; } = image;
@@ -36,12 +39,18 @@ public sealed class ImageCelArt(SKImage image) : CelArt
     {
         canvas.Save();
         canvas.Concat(in matrix);
-        canvas.DrawImage(Image, 0, 0, HiResImage.Sampling, paint);
+        canvas.DrawImage(Image, 0, 0, HiResImage.SamplingOn(canvas, 1), paint);
         canvas.Restore();
     }
 
-    public override SKShader Shader(SKMatrix matrix) =>
-        Image.ToShader(SKShaderTileMode.Decal, SKShaderTileMode.Decal, HiResImage.Sampling, matrix);
+    public override SKShader Shader(SKCanvas canvas, SKMatrix matrix)
+    {
+        canvas.Save();
+        canvas.Concat(in matrix);
+        var sampling = HiResImage.SamplingOn(canvas, 1);
+        canvas.Restore();
+        return Image.ToShader(SKShaderTileMode.Decal, SKShaderTileMode.Decal, sampling, matrix);
+    }
 }
 
 /// <summary>
@@ -123,7 +132,7 @@ half4 main(float2 p) {
                 canvas.DrawImage(step.Punch, Picture, Nearest, PunchOut);
                 continue;
             }
-            if (palette == null || Tinted(step.Art.Shader(step.Matrix), palette) is not { } tinted)
+            if (palette == null || Tinted(step.Art.Shader(canvas, step.Matrix), palette) is not { } tinted)
             {
                 step.Art.Draw(canvas, step.Matrix);
                 continue;
