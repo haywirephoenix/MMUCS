@@ -29,6 +29,8 @@ public sealed class AppSettings
     public string ModTesterKey { get; set; } = "";
     /// <summary>Walking actors glide between frames, with the smooth camera (on by default; the window's Smooth walk button).</summary>
     public bool SmoothWalk { get; set; } = true;
+    /// <summary>Scaled actors are drawn from their full-size frame, not shrunk by the engine's scale table (on by default; the window's Smooth scaling button).</summary>
+    public bool SmoothScaling { get; set; } = true;
     public bool ShowRoomNames { get; set; } = true;
     public bool ShowObjectNames { get; set; } = true;
     public bool ColorizeTags { get; set; } = true;

@@ -70,6 +70,13 @@
                                 MinWidth="160"
                                 ToolTip.Tip="On: walking actors glide between frames all the time. Off: they step as SCUMM's do, so their feet stay planted, and glide only while the camera moves. Needs Smooth camera. The scripts see the same positions either way." />
 
+                  <ToggleButton Content="Smooth scaling"
+                                IsChecked="{Binding SmoothScaling}"
+                                HorizontalAlignment="Center"
+                                HorizontalContentAlignment="Center"
+                                MinWidth="160"
+                                ToolTip.Tip="On: actors further away are drawn from their full-size frame, scaled smoothly as they walk. Off: they're shrunk as SCUMM shrinks them, dropping rows and columns, which change at every step (Ctrl+U)." />
+
                 
                   <c:FontPicker Chooser="{Binding Fonts}"
                                 ToolTip.Tip="{Binding FontInfo}" />

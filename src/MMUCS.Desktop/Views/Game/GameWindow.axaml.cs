@@ -186,7 +186,7 @@ public partial class GameWindow : Window
     /// goes to the scripts like any other key, where it skips the cutscene on (the THX screen, the intro). Ctrl+T
     /// goes through the voice modes; the game's pause key (space) pauses it, keeping no hold on the mouse, and space
     /// carries on, taking the mouse back if the pause let it go. Debug keys: Ctrl+F shows the frame overlay and logs frame
-    /// stats, Ctrl+H holds the actors' animation frames, Ctrl+U scales actors from full size instead of the engine's table.
+    /// stats, Ctrl+H holds the actors' animation frames; Ctrl+U switches Smooth scaling.
     /// </summary>
     private void OnKeyDown(object sender, KeyEventArgs e)
     {
@@ -208,7 +208,7 @@ public partial class GameWindow : Window
         }
         else if (e.Key == Key.U && e.KeyModifiers == KeyModifiers.Control && _vm is { RunScripts: true })
         {
-            _vm.ToggleFullSizeActors(); // debug: actors scaled from full size, not by the engine's table
+            _vm.ToggleSmoothScaling(); // the options' Smooth scaling
             e.Handled = true;
         }
         else if (e.Key == Key.F && e.KeyModifiers == KeyModifiers.Control)

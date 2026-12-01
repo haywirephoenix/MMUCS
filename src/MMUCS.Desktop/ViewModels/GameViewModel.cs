@@ -42,6 +42,7 @@ public sealed partial class GameViewModel : ObservableObject, IDisposable
         _settings = settings;
         Scripted.SmoothCamera = SmoothCamera = settings?.SmoothCamera ?? true;
         Scripted.SmoothWalk = SmoothWalk = settings?.SmoothWalk ?? true;
+        ScriptedView.FullSizeActors = SmoothScaling = settings?.SmoothScaling ?? true;
         Mods = new ModsViewModel(gameFile, settings, this);
         ShowInfo = settings?.ShowInfo ?? true;
         Fonts.Changed += () => { ApplyFont(); Refresh(); };
@@ -127,6 +128,24 @@ public sealed partial class GameViewModel : ObservableObject, IDisposable
     /// <summary>Walking actors glide between frames instead of stepping as SCUMM's do, with the smooth camera (kept in the settings).</summary>
     [ObservableProperty]
     public partial bool SmoothWalk { get; set; }
+
+    /// <summary>
+    /// Scaled actors drawn from their full-size frame, scaled as they're drawn, instead of shrunk by the engine's scale
+    /// table, whose skipped rows change at every step (kept in the settings).
+    /// </summary>
+    [ObservableProperty]
+    public partial bool SmoothScaling { get; set; }
+
+    partial void OnSmoothScalingChanged(bool value)
+    {
+        ScriptedView.FullSizeActors = value;
+        if (_settings != null && _settings.SmoothScaling != value)
+        {
+            _settings.SmoothScaling = value;
+            _settings.Save();
+        }
+        Refresh();
+    }
 
     partial void OnSmoothCameraChanged(bool value)
     {
@@ -412,13 +431,12 @@ public sealed partial class GameViewModel : ObservableObject, IDisposable
         Recapture();
     }
 
-    /// <summary>Debug: actors rendered at full size and scaled as they're drawn, not by the engine's scale table (Ctrl+U).</summary>
-    public void ToggleFullSizeActors()
+    /// <summary>Switches <see cref="SmoothScaling"/> (Ctrl+U in the game window), saying which it is now.</summary>
+    public void ToggleSmoothScaling()
     {
-        ScriptedView.FullSizeActors = !ScriptedView.FullSizeActors;
-        ShowToast(ScriptedView.FullSizeActors ? "Actors scaled from full size" : "Actors scaled as the engine does");
-        Log.Info($"Game: actors {(ScriptedView.FullSizeActors ? "scaled from full size" : "scaled by the engine's table")} (Ctrl+U)");
-        Recapture();
+        SmoothScaling = !SmoothScaling;
+        ShowToast(SmoothScaling ? "Smooth scaling on" : "Smooth scaling off: actors scaled as the engine does");
+        Log.Info($"Game: smooth scaling {(SmoothScaling ? "on" : "off")} (Ctrl+U)");
     }
 
     /// <summary>Captures the game again (pictures it was waiting for went up to the GPU).</summary>
