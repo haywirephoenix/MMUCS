@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    MMUCS Player: MMUCS's game window (the editor's game-only mode) as an executable of its own, for players. It's the same
+    window and flags as the editor's; this only starts it.
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>MMUCSPlayer</AssemblyName>
+    <RootNamespace>MMUCS.PlayerApp</RootNamespace>
+    <ApplicationManifest>..\MMUCS.Desktop\app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\MMUCS.Desktop\Assets\mmucs.ico</ApplicationIcon>
+    <BuiltInComInteropSupport>false</BuiltInComInteropSupport>
+    <!-- The editor is an executable too; this one is published self-contained on its own. -->
+    <ValidateExecutableReferencesMatchSelfContained>false</ValidateExecutableReferencesMatchSelfContained>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\MMUCS.Desktop\MMUCS.Desktop.csproj" />
+  </ItemGroup>
+</Project>
