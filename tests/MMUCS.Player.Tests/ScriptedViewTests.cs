@@ -219,20 +219,20 @@ public class ScriptedViewTests
     }
 
     [Fact]
-    public async Task The_debug_views_draw_actors_from_full_size_at_the_engine_s_size_and_hold_their_frames()
+    public async Task Smooth_scaling_draws_actors_from_full_size_at_the_engine_s_size_and_held_frames_stay()
     {
         if (Game == null) return;
         var root = ScummProject.Load(ScummProject.FindRelatedFiles(Game), null);
         using var game = new ScriptedGame { BootParam = 9 };
         game.Load(root, Game);
-        var view = new ScriptedView(game);
+        var view = new ScriptedView(game) { FullSizeActors = false };
         game.Play();
         for (int i = 0; i < 60 * 3; i++) game.Tick();
         view.Capture();
         await view.Building;
         var engine = Assert.Single(Assert.IsType<RoomScene>(view.Capture().Room).Actors, a => a.Actor == 1);
 
-        // Rendered at 100% and drawn at his scale: the same size and place as the engine's scaled picture, to a pixel or two.
+        // Smooth scaling (the default): rendered at 100% and drawn at his scale, the same size and place as the engine's scaled picture, to a pixel or two.
         view.FullSizeActors = true;
         var full = Assert.Single(Assert.IsType<RoomScene>(view.Capture().Room).Actors, a => a.Actor == 1);
         int scale = Assert.Single(game.Vm.Actors.Pictures, p => p.Actor == 1).Scale;
