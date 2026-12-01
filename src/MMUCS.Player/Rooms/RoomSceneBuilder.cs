@@ -236,7 +236,10 @@ public static class RoomSceneBuilder
             if (image == null) continue;
             int plane = p.FromBox ? Math.Min(p.ZPlane, planes) : p.ZPlane;
             var (x, y) = Slid(p, slide);
-            list.Add(new SceneActor(image.Image, x - image.OriginX, y - image.OriginY, 1, plane, i, p.Actor, image.Shadow, image.Light, image.HiRes));
+            // The picture is rendered at this frame's scale; sliding, it's drawn larger or smaller about the actor's
+            // origin (its feet) by how far its scale has to go from the last frame's, so it grows as smoothly as it moves.
+            float s = SlidScale(p, slide);
+            list.Add(new SceneActor(image.Image, x - image.OriginX * s, y - image.OriginY * s, s, plane, i, p.Actor, image.Shadow, image.Light, image.HiRes));
         }
         return list;
     }
@@ -260,6 +263,18 @@ public static class RoomSceneBuilder
         if (slide >= 1 || Math.Abs(dx) > MaxSlide || Math.Abs(dy) > MaxSlide) return (p.X, p.Y);
         double t = Math.Max(0, slide);
         return ((float)(p.FromX + dx * t), (float)(p.FromY + dy * t));
+    }
+
+    /// <summary>
+    /// How much bigger than its picture (rendered at this frame's scale) to draw an actor <paramref name="slide"/> of the
+    /// way from the last frame's scale: 1 when it hasn't changed, isn't sliding, or jumped (as <see cref="Slid"/>).
+    /// </summary>
+    public static float SlidScale(ActorPicture p, double slide)
+    {
+        if (slide >= 1 || p.FromScale <= 0 || p.FromScale == p.Scale || p.Scale <= 0) return 1;
+        if (Math.Abs(p.X - p.FromX) > MaxSlide || Math.Abs(p.Y - p.FromY) > MaxSlide) return 1;
+        double t = Math.Max(0, slide);
+        return (float)((p.FromScale + (p.Scale - p.FromScale) * t) / p.Scale);
     }
 
     /// <summary>The room's actors as its scripts place them (<see cref="RoomActors.Analyze"/>), drawn as the engine draws them.</summary>
