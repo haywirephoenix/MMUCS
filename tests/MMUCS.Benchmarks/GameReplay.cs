@@ -89,7 +89,7 @@ public static class GameReplay
                 double draw = watch.Elapsed.TotalMilliseconds;
                 if (!ReferenceEquals(last, frame)) last?.Release();
                 last = frame;
-                seg.Add(capture, draw, frame);
+                seg.Add(capture, draw, frame, game.Camera);
             }
             if (game.Loop != null && game.Loop.Jiffies >= nextSample)
             {
@@ -125,10 +125,33 @@ public static class GameReplay
         private int _count;
         private double _capture, _captureMax, _draw, _drawMax;
         private GameFrame _last;
+        // The camera drawn, present to present: steps out of line with the steps either side are hitches the eye sees.
+        private GamePoint? _camera;
+        private double _step1 = -1, _step2 = -1; // the last two steps (room pixels), newest first
+        private int _moving, _stalls, _jumps, _held;
 
-        public void Add(double capture, double draw, GameFrame frame)
+        public void Add(double capture, double draw, GameFrame frame, GamePoint shown)
         {
             _last = frame;
+            if (frame.Room != null && frame.Camera != shown) _held++; // a held frame: its camera isn't the game's
+            var at = frame.Camera;
+            if (_camera is { } before)
+            {
+                double step = Math.Sqrt((at.X - before.X) * (at.X - before.X) + (at.Y - before.Y) * (at.Y - before.Y));
+                if (_step2 >= 0)
+                {
+                    // The middle step against its neighbours, while the camera moves.
+                    double around = (_step2 + step) / 2;
+                    if (around > 0.5)
+                    {
+                        _moving++;
+                        if (_step1 < around * 0.4) _stalls++;
+                        else if (_step1 > around * 2.5) _jumps++;
+                    }
+                }
+                (_step2, _step1) = (_step1, step);
+            }
+            _camera = at;
             _count++;
             _capture += capture;
             _draw += draw;
@@ -144,7 +167,8 @@ public static class GameReplay
             int palette = (_game.Vm?.Palette.Version ?? 0) - _palette;
             Console.WriteLine($"{mark,1} {Room,5}  {seconds,7:0.0}  {_count,8}  {_capture / _count,9:0.00} / {_captureMax,7:0.0}  {_draw / _count,8:0.00} / {_drawMax,6:0.0}  " +
                               $"{palette,15}  {(GC.GetTotalAllocatedBytes() - _allocated) / Math.Max(seconds, 0.001) / (1 << 20),8:0.0}  {GC.CollectionCount(0) - _gcs[0],3}/{GC.CollectionCount(1) - _gcs[1],2}/{GC.CollectionCount(2) - _gcs[2],2} {(GC.GetTotalPauseDuration() - _paused).TotalMilliseconds,6:0} ms  " +
-                              $"{GC.GetTotalMemory(false) >> 20,10}  {proc.WorkingSet64 >> 20,14}  {proc.PrivateMemorySize64 >> 20,10}  {Shown(_last)}");
+                              $"{GC.GetTotalMemory(false) >> 20,10}  {proc.WorkingSet64 >> 20,14}  {proc.PrivateMemorySize64 >> 20,10}  {Shown(_last)}" +
+                              (_moving > 0 || _held > 0 ? $"; camera: {_moving} moving, {_stalls} stalls, {_jumps} jumps, {_held} held" : ""));
             if (Environment.GetCommandLineArgs().Contains("--collect"))
             {
                 // What's really held: everything collectable collected and finalized (slows the run at each line).
