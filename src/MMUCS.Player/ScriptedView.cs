@@ -408,8 +408,12 @@ public sealed class ScriptedView(ScriptedGame game)
         }
     }
 
-    /// <summary>A debug view: actors rendered at full size and scaled as they're drawn, not through the engine's scale table.</summary>
-    public bool FullSizeActors { get; set; }
+    /// <summary>
+    /// Actors rendered at full size and scaled as they're drawn (on by default), not through the engine's scale table,
+    /// whose skipped rows and columns change at every scale step, so a figure walking towards or away from the camera
+    /// flickers in shape; drawn from full size it scales evenly and keeps its detail.
+    /// </summary>
+    public bool FullSizeActors { get; set; } = true;
 
     private bool _holdActorFrames;
     private readonly Dictionary<(int Actor, int Costume), AkosFrame> _heldFrames = [];
