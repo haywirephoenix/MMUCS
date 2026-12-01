@@ -394,11 +394,42 @@ public sealed class ScriptedView(ScriptedGame game)
         return list;
     }
 
+    /// <summary>
+    /// A debug view: each actor keeps the animation frame it had when this was switched on (per costume), while it
+    /// still moves, turns and scales, to tell a walk's cel steps from its movement and scaling.
+    /// </summary>
+    public bool HoldActorFrames
+    {
+        get => _holdActorFrames;
+        set
+        {
+            _holdActorFrames = value;
+            _heldFrames.Clear();
+        }
+    }
+
+    /// <summary>A debug view: actors rendered at full size and scaled as they're drawn, not through the engine's scale table.</summary>
+    public bool FullSizeActors { get; set; }
+
+    private bool _holdActorFrames;
+    private readonly Dictionary<(int Actor, int Costume), AkosFrame> _heldFrames = [];
+
     /// <summary>The actors as the engine drew them in the last frame, each frame rendered once (in indices, for any colours) and kept while it's shown.</summary>
     private List<SceneActor> SceneActors(RoomScene scene, IReadOnlyList<ActorPicture> pictures)
     {
         if (_actorImages.Count > 512) _actorImages.Clear();
-        return RoomSceneBuilder.SceneActors(pictures, scene.ZMasks.Count, _actorImages, Game.ActorSlide, _screen, Game.Vm.Palette.ShadowFactors, indexed: true, shadowGains: Game.Vm.Palette.ShadowGains);
+        if (_holdActorFrames) pictures = [.. pictures.Select(Held)];
+        return RoomSceneBuilder.SceneActors(pictures, scene.ZMasks.Count, _actorImages, Game.ActorSlide, _screen, Game.Vm.Palette.ShadowFactors, indexed: true,
+            shadowGains: Game.Vm.Palette.ShadowGains, fullSize: FullSizeActors);
+    }
+
+    /// <summary>The picture with the frame its actor had first in this costume while frames are held.</summary>
+    private ActorPicture Held(ActorPicture p)
+    {
+        var id = (p.Actor, p.Costume.Number);
+        if (!_heldFrames.TryGetValue(id, out var frame)) _heldFrames[id] = frame = p.Frame;
+        return ReferenceEquals(frame, p.Frame) ? p
+            : new ActorPicture(p.Actor, p.Costume, frame, p.Mirrored, p.Scale, p.X, p.Y, p.ZPlane, p.FromBox, p.FromX, p.FromY, p.Remap, p.ShadowMode, p.FromScale);
     }
 
     private readonly Dictionary<(int Slot, int Brightness), (object Source, SKImage Image)> _thumbnails = [];

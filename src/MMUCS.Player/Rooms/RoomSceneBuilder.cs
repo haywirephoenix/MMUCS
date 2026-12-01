@@ -205,7 +205,8 @@ public static class RoomSceneBuilder
     /// palette as it's drawn); without, the cels as they are in game pixels.
     /// </summary>
     public static List<SceneActor> SceneActors(IReadOnlyList<ActorPicture> pictures, int planes,
-        Dictionary<string, ActorImage> cache = null, double slide = 1, byte[] screen = null, byte[] shadowFactors = null, bool indexed = false, byte[] shadowGains = null)
+        Dictionary<string, ActorImage> cache = null, double slide = 1, byte[] screen = null, byte[] shadowFactors = null, bool indexed = false, byte[] shadowGains = null,
+        bool fullSize = false)
     {
         if (indexed) screen = PaletteImages.IndexScreen;
         var list = new List<SceneActor>(pictures.Count);
@@ -215,6 +216,9 @@ public static class RoomSceneBuilder
             var shadow = shadowFactors != null ? new AkosShadow(p.ShadowMode, shadowFactors, shadowGains) : null;
             string key = p.ShadowMode == 3 && shadowFactors != null
                 ? p.Key + ":" + Convert.ToHexString(shadowFactors) + (shadowGains == null ? "" : ":" + Convert.ToHexString(shadowGains)) : p.Key;
+            // fullSize (a debug view): rendered at 100% and scaled as it's drawn, without the engine's scale table's skipped rows.
+            int renderScale = fullSize ? 255 : p.Scale;
+            if (fullSize) key += ":full";
             ActorImage image = null;
             if (cache == null || !cache.TryGetValue(key, out image))
             {
@@ -222,10 +226,10 @@ public static class RoomSceneBuilder
                 {
                     var data = p.Costume.Data;
                     bool hiRes = indexed && data.ModCels != null;
-                    image = CostumeFrame(data, p.Costume.Block, p.Frame, p.Scale, p.Mirrored, screen, screen == null ? null : p.Remap, shadow, hiRes, default) is var (rgba, ox, oy)
+                    image = CostumeFrame(data, p.Costume.Block, p.Frame, renderScale, p.Mirrored, screen, screen == null ? null : p.Remap, shadow, hiRes, default) is var (rgba, ox, oy)
                         ? new ActorImage(SkiaImages.Of(rgba), shadow?.Image is { } layer ? SkiaImages.Of(layer) : null, ox, oy,
                             shadow?.Light is { } light ? SkiaImages.Of(light) : null,
-                            hiRes ? HiResFrame(data, p.Frame, p.Scale, p.Mirrored, p.Remap, shadow?.Mode == 3, rgba.Width, rgba.Height, ox, oy) : null) : null;
+                            hiRes ? HiResFrame(data, p.Frame, renderScale, p.Mirrored, p.Remap, shadow?.Mode == 3, rgba.Width, rgba.Height, ox, oy) : null) : null;
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
@@ -238,7 +242,7 @@ public static class RoomSceneBuilder
             var (x, y) = Slid(p, slide);
             // The picture is rendered at this frame's scale; sliding, it's drawn larger or smaller about the actor's
             // origin (its feet) by how far its scale has to go from the last frame's, so it grows as smoothly as it moves.
-            float s = SlidScale(p, slide);
+            float s = SlidScale(p, slide) * p.Scale / renderScale;
             list.Add(new SceneActor(image.Image, x - image.OriginX * s, y - image.OriginY * s, s, plane, i, p.Actor, image.Shadow, image.Light, image.HiRes));
         }
         return list;
