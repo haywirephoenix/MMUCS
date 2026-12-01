@@ -52,7 +52,7 @@ public static class FrameStats
         if (!Enabled) return;
         lock (Gate)
         {
-            if (flushMs > 20) Log.Info($"Frame stats: a GPU flush took {flushMs:0} ms (drawing {ms:0} ms)");
+            if (flushMs + ms > 20) Log.Info($"Frame stats: a frame took {ms:0} ms to draw and {flushMs:0} ms to flush to the GPU");
             Draws.Add(Clock.Elapsed.TotalMilliseconds, ms);
             if (_camera is { } before)
             {
