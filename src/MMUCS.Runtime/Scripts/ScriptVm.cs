@@ -1030,6 +1030,9 @@ public sealed partial class ScriptVm
                 return;
             case 33: // paletteSetIntensity: ScummVM only logs it
                 return;
+            case 24: // clearTextQueue: the texts blasted so far this frame go (the F1 menu's save page clearing its own as it leaves)
+                _blastTexts.Clear();
+                return;
             case 25 when args.Length >= 3: // saveGameReadName: slot, string
                 SaveGameReadName(args[1], args[2]);
                 return;
