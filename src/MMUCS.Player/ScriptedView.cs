@@ -117,7 +117,8 @@ public sealed class ScriptedView(ScriptedGame game)
         int current = game.CurrentRoom;
         bool inRoom = _sceneRoom == current && current != 0;
         bool pending = _pendingKey != null;
-        bool settling = pending || BlastsLoading();
+        bool settling = pending || BlastsLoading() || NotUploaded(current);
+        WarmCostumes();
         if (!settling) _settlingSince = 0;
         else if (_settlingSince == 0) _settlingSince = System.Diagnostics.Stopwatch.GetTimestamp();
         if (pending && !inRoom) return Black(); // a new room: black until its scene is built, as the engine shows it
@@ -190,6 +191,46 @@ public sealed class ScriptedView(ScriptedGame game)
             loading = true;
         }
         return loading;
+    }
+
+    /// <summary>
+    /// Whether a hi-res picture of the room's new scene, or of an object blasted on the page, isn't on the GPU yet
+    /// (<see cref="GpuUploads"/>): the frame is held while it goes up, so its first draw doesn't stall a frame.
+    /// </summary>
+    private bool NotUploaded(int room)
+    {
+        if (!GpuUploads.Active) return false;
+        bool waiting = false;
+        if (_built is { } built && built.Room == room)
+            foreach (var picture in built.Scene.Pictures()) waiting |= !GpuUploads.IsUp(picture);
+        foreach (var b in Game.Vm.BlastObjects)
+        {
+            HiResImage hiRes;
+            lock (_cursors) hiRes = _objectHiRes.GetValueOrDefault((b.Object, b.Image));
+            if (hiRes != null) waiting |= !GpuUploads.IsUp(hiRes.Image);
+        }
+        return waiting;
+    }
+
+    private readonly HashSet<int> _warmed = []; // costumes whose hi-res cels have been sent to the GPU
+
+    /// <summary>
+    /// Sends every hi-res cel of the costumes on show to the GPU, decoded on a worker, the first time each costume
+    /// shows: a walk's or a talk's next cels are then up before they're drawn, rather than each stalling its first frame.
+    /// </summary>
+    private void WarmCostumes()
+    {
+        if (!GpuUploads.Active) return;
+        foreach (var pictures in new[] { Game.Vm.Actors.Pictures, Game.Vm.Actors.UpperPictures })
+            foreach (var p in pictures)
+            {
+                if (p.Costume?.Data?.ModCels is not { } cels || !_warmed.Add(p.Costume.Number)) continue;
+                _ = Task.Run(() =>
+                {
+                    foreach (var cel in cels.Values)
+                        if (cel.HiRes != null) GpuUploads.Want(HiResImages.Cel(cel.HiRes));
+                });
+            }
     }
 
     /// <summary>The video frames being decoded (tests wait on it).</summary>

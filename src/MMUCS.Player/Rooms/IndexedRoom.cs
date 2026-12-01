@@ -56,6 +56,24 @@ public sealed class IndexedRoom
         return this;
     }
 
+    /// <summary>
+    /// The pictures <see cref="Paletted"/> draws (after <see cref="Prepare"/>): the background's, the objects', their tint
+    /// indices and the z-plane masks, to send to the GPU before the room is first drawn (<see cref="GpuUploads"/>).
+    /// </summary>
+    public IEnumerable<SKImage> Pictures()
+    {
+        if (HiResBackground != null) yield return HiResBackground;
+        if (_backgroundTint is { } tint) yield return tint.Indices;
+        if (_backgroundIndices != null) yield return _backgroundIndices;
+        foreach (var o in Objects)
+        {
+            if (o.HiRes != null) yield return o.HiRes;
+            if (o.Tint.IsValueCreated) yield return o.Tint.Value.Indices;
+            if (o.Indices.IsValueCreated) yield return o.Indices.Value;
+        }
+        foreach (var mask in ZMasks) yield return mask;
+    }
+
     /// <summary>The room in <paramref name="palette"/>'s colours (256 RGB triples); the z-planes are shared.</summary>
     public RoomScene Colour(byte[] palette) => Scene(palette, indexed: false);
 
