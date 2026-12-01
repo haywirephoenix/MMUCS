@@ -6,7 +6,7 @@ using MMUCS.Benchmarks;
 //
 // The game comes from the second argument or the MMUCS_GAME environment variable. Run in Release:
 // Debug builds time very differently. "all" runs every benchmark except audio (it plays sound)
-// and replay (it plays a whole recording; options after the game: --file F, --presents N, --no-smooth, --every S, --seconds S, --collect, --draw, --fast).
+// and replay (it plays a whole recording; options after the game: --file F, --presents N, --no-smooth, --every S, --seconds S, --collect, --draw, --gpu, --fast).
 
 var benchmarks = new (string Name, string About, Action Run)[]
 {
