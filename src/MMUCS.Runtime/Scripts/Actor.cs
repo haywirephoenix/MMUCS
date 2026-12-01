@@ -129,6 +129,9 @@ public sealed class Actor
     /// <summary>Where its picture was placed when last drawn (room pixels, lifted by the elevation) and in which costume, or null.</summary>
     public (int X, int Y, int Costume)? LastPicturePlace { get; set; }
 
+    /// <summary>The scale its picture was drawn at then (0–255), with <see cref="LastPicturePlace"/>; 0 when it wasn't.</summary>
+    public int LastPictureScale { get; set; }
+
     public bool IsMoving => Moving != 0;
 
     /// <summary>ScummVM <c>CostumeData::reset</c>: every limb idle with nothing decoded.</summary>

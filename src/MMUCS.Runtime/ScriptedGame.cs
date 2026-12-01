@@ -334,9 +334,9 @@ public sealed class ScriptedGame : IDisposable
     private bool ActorsSliding()
     {
         foreach (var p in Vm.Actors.Pictures)
-            if (p.X != p.FromX || p.Y != p.FromY) return true;
+            if (p.X != p.FromX || p.Y != p.FromY || (p.FromScale != 0 && p.FromScale != p.Scale)) return true;
         foreach (var p in Vm.Actors.UpperPictures)
-            if (p.X != p.FromX || p.Y != p.FromY) return true;
+            if (p.X != p.FromX || p.Y != p.FromY || (p.FromScale != 0 && p.FromScale != p.Scale)) return true;
         return false;
     }
 

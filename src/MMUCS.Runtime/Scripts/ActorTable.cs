@@ -10,14 +10,15 @@ namespace MMUCS.Runtime.Scripts;
 /// animates): its costume's frame, which way round and how big, where (room pixels; <see cref="Y"/> already
 /// lifted by the elevation), and the z-plane it's cut by (<see cref="FromBox"/>: the walk box's, which the
 /// engine keeps within the room's planes). <see cref="FromX"/>, <see cref="FromY"/>: where the frame before
-/// drew it (its own place when it wasn't drawn or wore another costume), for a view that slides actors between frames.
+/// drew it (its own place when it wasn't drawn or wore another costume), and <see cref="FromScale"/> how big (0: as now),
+/// for a view that slides actors between frames.
 /// <see cref="Remap"/> is the actor's own colours for the costume's (<c>actor N palette</c>, <c>remap-costume</c>):
 /// a screen colour for each costume colour, 0xFF for the costume's own (AKPL); null when there are none.
 /// The colours are the screen's (<see cref="ScreenPalette"/>) when it's drawn.
 /// <see cref="ShadowMode"/> is how its shadow colours draw (<see cref="AkosShadow"/>).
 /// </summary>
 public sealed record ActorPicture(int Actor, Costume Costume, AkosFrame Frame, bool Mirrored, int Scale, int X, int Y, int ZPlane, bool FromBox, int FromX, int FromY,
-    int[] Remap = null, int ShadowMode = 0)
+    int[] Remap = null, int ShadowMode = 0, int FromScale = 0)
 {
     /// <summary>What decides the picture's pixels in palette indices (not where it is, nor the palette), for caching them.</summary>
     public string Key { get; } = $"{Costume.Number}:{(Mirrored ? 1 : 0)}:{Scale}:" + string.Join(";", Frame.Cels.Select(c => $"{c.Cel},{c.X},{c.Y}"))
@@ -126,7 +127,7 @@ public sealed partial class ActorTable
     internal void HideAll()
     {
         for (int i = 1; i < Count; i++) Hide(_actors[i]);
-        foreach (var a in _actors) (a.Drawn, a.LastPicturePlace) = (null, null);
+        foreach (var a in _actors) (a.Drawn, a.LastPicturePlace, a.LastPictureScale) = (null, null, 0);
         Pictures = [];
         UpperPictures = [];
     }
@@ -305,7 +306,7 @@ public sealed partial class ActorTable
         }
         a.Visible = false;
         a.NeedRedraw = false;
-        (a.Drawn, a.LastPicturePlace) = (null, null);
+        (a.Drawn, a.LastPicturePlace, a.LastPictureScale) = (null, null, 0);
     }
 
     public void StopMoving(Actor a)
@@ -580,10 +581,12 @@ public sealed partial class ActorTable
         // A view slides the actor from the last frame's place, but not into another costume: that's a new
         // picture, placed where the scripts put it (room 30's alligator, costume 171, is put 7 px below
         // Guybrush's feet, its own Guybrush drawn to line up with his).
-        var (X, Y) = a.LastPicturePlace is var (lx, ly, lc) && lc == a.Costume ? (lx, ly) : (a.X, y);
-        a.LastPicturePlace = (a.X, y, a.Costume);
+        bool same = a.LastPicturePlace is var (_, _, lc) && lc == a.Costume;
+        var (X, Y) = same ? (a.LastPicturePlace.Value.X, a.LastPicturePlace.Value.Y) : (a.X, y);
+        int fromScale = same && a.LastPictureScale > 0 ? a.LastPictureScale : scale;
+        (a.LastPicturePlace, a.LastPictureScale) = ((a.X, y, a.Costume), scale);
         return new ActorPicture(a.Number, costume, frame, mirrored, scale, a.X, y, fromBox ? BoxMask(a.Walkbox) : a.ForceClip, fromBox, X, Y,
-            ActorPicture.RemapOf(a.Palette, costume.Data.Palette.Length), a.ShadowMode);
+            ActorPicture.RemapOf(a.Palette, costume.Data.Palette.Length), a.ShadowMode, fromScale);
     }
 
     /// <summary>
