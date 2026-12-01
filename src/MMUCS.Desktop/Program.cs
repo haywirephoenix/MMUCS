@@ -8,8 +8,18 @@ using MMUCS.Desktop.Services;
 
 namespace MMUCS.Desktop;
 
-internal static class Program
+public static class Program
 {
+    /// <summary>
+    /// The game window on its own (<c>--game</c>), whatever the arguments say: the MMUCS Player executable's (MMUCSPlayer) entry, so
+    /// players get just the game, with its own flags (<c>--boot</c>, <c>--load</c>, <c>--record</c>, <c>--replay</c>…).
+    /// </summary>
+    public static void RunGame(string[] args)
+    {
+        var all = args ?? [];
+        Main(all.Contains(GameOnly.Flag) ? all : [GameOnly.Flag, .. all]);
+    }
+
     [STAThread]
     public static void Main(string[] args)
     {

@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using MMUCS.Core;
 using MMUCS.Core.Diagnostics;
@@ -16,9 +17,11 @@ using MMUCS.Desktop.Views.Game;
 namespace MMUCS.Desktop;
 
 /// <summary>
-/// <c>MMUCS --game [FILE] [--boot N] [--load SAVE] [--record [OUT]] [--replay [REC]] [--verbose] [--frame-stats]</c>: just the game window, for quick testing until there's a standalone
-/// player. It loads FILE (or the game opened last), without the main window, the hierarchy's costume pass or
-/// the single-instance hand-off, opens the game window and presses Play once it's ready. Closing it quits.
+/// <c>MMUCS --game [FILE] [--boot N] [--load SAVE] [--record [OUT]] [--replay [REC]] [--verbose] [--frame-stats]</c>: just the game window,
+/// for quick testing, and the whole of MMUCS Player (the MMUCSPlayer executable, src/MMUCS.PlayerApp, the game for players, which takes the
+/// same flags without <c>--game</c>). It loads FILE (or the game opened last, here or in MMUCS, else one the player
+/// picks), without the main window, the hierarchy's costume pass or the single-instance hand-off, opens the game
+/// window and presses Play once it's ready. Closing it quits.
 /// <c>--boot N</c> gives the boot script parameter N (ScummVM's <c>-b</c>), which COMI uses to start in a room.
 /// <c>--load SAVE</c> loads a save once the game has booted: a slot's number (the F1 menu's), <c>quick</c> (or 0)
 /// for the quick save (F6's), or a save file's path.
@@ -53,13 +56,15 @@ internal static class GameOnly
         var args = desktop.Args ?? [];
         int at = Array.IndexOf(args, Flag);
         var settings = AppSettings.Load();
-        string file = at + 1 < args.Length && !args[at + 1].StartsWith("--") ? args[at + 1] : settings.LastFile;
-        if (file == null || !File.Exists(file))
+        string given = at + 1 < args.Length && !args[at + 1].StartsWith("--") ? args[at + 1] : null;
+        if (given != null && !File.Exists(given))
         {
-            Log.Error($"{Flag}: no game to open ({(file == null ? "give a file, or open one in MMUCS first" : $"{file} not found")})");
+            Log.Error($"{Flag}: {given} not found");
             desktop.Shutdown(1);
             return;
         }
+        // No file given: the last one opened (here or in MMUCS), else the player picks one.
+        string file = given ?? (settings.LastFile is { } last && File.Exists(last) ? last : null);
         int boot = 0;
         int bootAt = Array.IndexOf(args, BootFlag);
         if (bootAt >= 0 && (bootAt + 1 >= args.Length || !int.TryParse(args[bootAt + 1], out boot)))
@@ -111,14 +116,26 @@ internal static class GameOnly
             if (bootAt < 0) boot = replay.Value.Boot;
             Log.Info($"Game: replaying {Path.GetFullPath(rec)} ({replay.Value.Events.Count} inputs, boot param {boot})");
         }
-        _ = OpenAsync(desktop, Path.GetFullPath(file), settings, boot, load, record, verbose, replay?.Events);
+        _ = OpenAsync(desktop, file == null ? null : Path.GetFullPath(file), settings, boot, load, record, verbose, replay?.Events);
     }
 
     private static async Task OpenAsync(IClassicDesktopStyleApplicationLifetime desktop, string file, AppSettings settings, int bootParam, string load, string record, bool verbose,
         System.Collections.Generic.List<InputRecording.Event> replay)
     {
+        Window picking = null;
         try
         {
+            if (file == null)
+            {
+                (file, picking) = await PickGameAsync(desktop);
+                if (file == null)
+                {
+                    desktop.Shutdown(0);
+                    return;
+                }
+                settings.AddRecent(file);
+                settings.Save();
+            }
             var files = ScummProject.FindRelatedFiles(file);
             var root = await Task.Run(() => ScummProject.Load(files, null));
             var vm = new GameViewModel(root, files.Count > 0 ? Path.GetFullPath(files[0]) : file, settings);
@@ -128,6 +145,11 @@ internal static class GameOnly
             var window = new GameWindow { DataContext = vm };
             desktop.MainWindow = window;
             window.Show();
+            if (picking != null)
+            {
+                picking.Close();
+                desktop.ShutdownMode = ShutdownMode.OnLastWindowClose;
+            }
             await vm.Loading;
             if (replay != null) vm.Scripted.StartReplay(replay);
             if (vm.PlayCommand.CanExecute(null)) vm.PlayCommand.Execute(null);
@@ -144,6 +166,36 @@ internal static class GameOnly
             Log.Error($"{Flag}: {ex}");
             Dispatcher.UIThread.Post(() => desktop.Shutdown(1));
         }
+    }
+
+    /// <summary>
+    /// Asks for the game's file (COMI.LA0 or another of its resource files) from a small window, kept open (and the app
+    /// with it) until the game window shows. Null when the player cancels.
+    /// </summary>
+    private static async Task<(string File, Window Picking)> PickGameAsync(IClassicDesktopStyleApplicationLifetime desktop)
+    {
+        desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        var window = new Window
+        {
+            Title = "MMUCS Player: choose the game",
+            Width = 420, Height = 120,
+            WindowStartupLocation = WindowStartupLocation.CenterScreen,
+            Content = new TextBlock { Text = "Choose The Curse of Monkey Island's COMI.LA0…", Margin = new Avalonia.Thickness(20), VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center },
+        };
+        window.Show();
+        var picked = await window.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Open the game (COMI.LA0)",
+            AllowMultiple = false,
+            FileTypeFilter =
+            [
+                new FilePickerFileType("SCUMM resources") { Patterns = ["*.la0", "*.la1", "*.la2", "*.LA0", "*.LA1", "*.LA2"] },
+                FilePickerFileTypes.All,
+            ],
+        });
+        string file = picked.Count > 0 ? picked[0].TryGetLocalPath() : null;
+        if (file == null) window.Close();
+        return (file, file == null ? null : window);
     }
 
     /// <summary>Records the inputs from boot on, and prints the mprobe command that replays them when the app quits.</summary>
