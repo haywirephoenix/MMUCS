@@ -283,9 +283,11 @@ public class ScriptedViewTests
         for (int i = 0; i < 6; i++) game.Tick();
         game.Release(MouseButton.Right);
         for (int i = 0; i < 30; i++) game.Tick();
+        // While they load, the last frame is held: never the icons without the background, or some of them.
         var frame = view.Capture();
         for (int i = 0; i < 100 && frame.Blasts.Count < game.Vm.BlastObjects.Count; i++)
         {
+            Assert.Empty(frame.Blasts);
             await view.CursorLoading;
             await view.Building;
             await Task.Delay(20);
