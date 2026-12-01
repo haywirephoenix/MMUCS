@@ -106,8 +106,6 @@ jobs:
             # Native packages ship their own .pdb files (~100 MB); they're not needed at runtime.
             find "$2" -name '*.pdb' -delete
           done
-          # The editor's runtime settings come along with it as a reference; the player's single file has its own.
-          rm -f publish-player/MMUCS.runtimeconfig.json
 
       - name: Package (Windows)
         if: startsWith(matrix.rid, 'win')
