@@ -28,12 +28,14 @@ public enum CelSource
     Waifu2x,
     /// <summary><see cref="CoverageUpscaler"/>: no model; the cel's anti-aliasing read as where its edges fall between pixels.</summary>
     Coverage,
+    /// <summary><see cref="Depixelizer"/>: Kopf and Lischinski's depixelizing, each pixel reshaped by which neighbours it belongs with, then smoothed.</summary>
+    Depixelize,
 }
 
 /// <summary>
 /// What a cel is enlarged with before a neural upscaler sees it (<see cref="CostumeTracing.UpscaleWith"/>): one of MMUCS's
 /// own upscalers (<see cref="CelSource.Nearest"/>, <see cref="CelSource.Xbrz"/>, <see cref="CelSource.PixelTracer"/> or
-/// <see cref="CelSource.Coverage"/>) at <paramref name="Scale"/>. A model trained on photos takes a lone game pixel (a
+/// <see cref="CelSource.Coverage"/> or <see cref="CelSource.Depixelize"/>) at <paramref name="Scale"/>. A model trained on photos takes a lone game pixel (a
 /// pupil, a highlight) for noise and smooths it away; a few pixels wide, it's a feature, kept. The model's picture,
 /// <paramref name="Scale"/> times bigger again, is averaged back down by <paramref name="Scale"/>, so it comes out at the
 /// model's own scale, supersampled.
@@ -41,22 +43,23 @@ public enum CelSource
 public sealed record Prepass(CelSource Source, int Scale)
 {
     /// <summary>The sources a prepass can be.</summary>
-    public static readonly IReadOnlyList<CelSource> Sources = [CelSource.Nearest, CelSource.Xbrz, CelSource.PixelTracer, CelSource.Coverage];
+    public static readonly IReadOnlyList<CelSource> Sources = [CelSource.Nearest, CelSource.Xbrz, CelSource.PixelTracer, CelSource.Coverage, CelSource.Depixelize];
 
     /// <summary>Whether it enlarges at all (a scale of 1 is none).</summary>
     public bool Enlarges => Scale > 1;
 
     public override string ToString() => $"{Source} ×{Scale}";
 
-    /// <summary>"xbrz:2", "nearest:3", "trace", "coverage" (case ignored; a missing scale is 2), as <c>mprobe trace --prepass</c> takes it; null for "none" or empty.</summary>
+    /// <summary>"xbrz:2", "nearest:3", "trace", "coverage", "depixel" (case ignored; a missing scale is 2), as <c>mprobe trace --prepass</c> takes it; null for "none" or empty.</summary>
     public static Prepass Parse(string text)
     {
         if (string.IsNullOrWhiteSpace(text) || text.Trim().Equals("none", StringComparison.OrdinalIgnoreCase)) return null;
         var parts = text.Split(':', 2);
         string name = parts[0].Trim();
         if (name.Equals("trace", StringComparison.OrdinalIgnoreCase)) name = nameof(CelSource.PixelTracer);
+        if (name.Equals("depixel", StringComparison.OrdinalIgnoreCase)) name = nameof(CelSource.Depixelize);
         var source = Sources.FirstOrDefault(s => s.ToString().Equals(name, StringComparison.OrdinalIgnoreCase), CelSource.Game);
-        if (source == CelSource.Game) throw new ArgumentException($"\"{parts[0]}\" isn't a prepass: nearest, xbrz, trace or coverage.");
+        if (source == CelSource.Game) throw new ArgumentException($"\"{parts[0]}\" isn't a prepass: nearest, xbrz, trace, coverage or depixel.");
         int scale = 2;
         if (parts.Length > 1 && (!int.TryParse(parts[1], out scale) || scale is < 1 or > 6))
             throw new ArgumentException($"\"{parts[1]}\" isn't a prepass scale (1–6).");
@@ -322,8 +325,8 @@ public sealed class CostumeTracing
 
     /// <summary>
     /// <paramref name="argb"/> (<paramref name="width"/>×<paramref name="height"/>) upscaled by <paramref name="scale"/> with
-    /// one of MMUCS's own upscalers: <see cref="CelSource.Nearest"/>, <see cref="CelSource.Xbrz"/> or
-    /// <see cref="CelSource.PixelTracer"/>.
+    /// one of MMUCS's own upscalers: <see cref="CelSource.Nearest"/>, <see cref="CelSource.Xbrz"/>,
+    /// <see cref="CelSource.PixelTracer"/>, <see cref="CelSource.Coverage"/> or <see cref="CelSource.Depixelize"/>.
     /// </summary>
     public static uint[] Upscale(uint[] argb, int width, int height, CelSource source, int scale, CelTracer.Options options = null) => source switch
     {
@@ -331,6 +334,7 @@ public sealed class CostumeTracing
         CelSource.Xbrz => XbrzScaler.Scale(argb, width, height, scale),
         CelSource.PixelTracer => PixelTracer.Scale(argb, width, height, scale),
         CelSource.Coverage => CoverageUpscaler.Upscale(argb, width, height, scale, options?.Blend ?? 10, options?.RampWidth ?? 5),
+        CelSource.Depixelize => Depixelizer.Scale(argb, width, height, scale),
         _ => throw new ArgumentOutOfRangeException(nameof(source), source, "not one of MMUCS's own upscalers"),
     };
 
