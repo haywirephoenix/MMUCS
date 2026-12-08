@@ -239,8 +239,9 @@ public abstract class NeuralUpscaler
     {
         using var h = new WorkCache.Hasher();
         long length = File.Exists(program) ? new FileInfo(program).Length : 0;
-        // "2": how a picture goes in and comes back (Bleed, AlphaAsGrey, Combine); change it when they change.
-        return h.Add("2").Add(Title).Add(Path.GetFileName(program)).Add(length).Add(model).Add(scale)
+        // "2": how a picture goes in and comes back (Bleed, AlphaAsGrey, Combine); change it when they change. waifu2x's
+        // pictures from before its input left out alpha were scrambled, so they're keyed apart ("rgb").
+        return h.Add("2").Add(this is Waifu2xUpscaler ? "rgb" : "").Add(Title).Add(Path.GetFileName(program)).Add(length).Add(model).Add(scale)
                 .Add(picture.Width).Add(picture.Height).Add(picture.Argb).Finish();
     }
 
@@ -256,8 +257,9 @@ public abstract class NeuralUpscaler
             for (int i = 0; i < pictures.Count; i++)
             {
                 var (argb, w, h) = pictures[i];
-                WritePng(Path.Combine(colourIn, $"{i:D5}.png"), Bleed(argb, w, h), w, h);
-                WritePng(Path.Combine(alphaIn, $"{i:D5}.png"), AlphaAsGrey(argb), w, h);
+                // Colour only: the alpha goes in as its own grey picture (and waifu2x scrambles a big picture with alpha).
+                WriteRgbPng(Path.Combine(colourIn, $"{i:D5}.png"), Bleed(argb, w, h), w, h);
+                WriteRgbPng(Path.Combine(alphaIn, $"{i:D5}.png"), AlphaAsGrey(argb), w, h);
             }
             Run(program, colourIn, colourOut, model, scale, cancel);
             Run(program, alphaIn, alphaOut, model, scale, cancel);
@@ -368,22 +370,24 @@ public abstract class NeuralUpscaler
         return argb;
     }
 
-    private static void WritePng(string file, uint[] argb, int w, int h)
+    private static void WriteRgbPng(string file, uint[] argb, int w, int h)
     {
         using var stream = File.Create(file);
-        WritePng(stream, argb, w, h);
+        PngWriter.WriteRgb(stream, w, h, Rgba(argb));
     }
 
-    private static void WritePng(Stream stream, uint[] argb, int w, int h)
+    private static byte[] Rgba(uint[] argb)
     {
-        var rgba = new byte[w * h * 4];
+        var rgba = new byte[argb.Length * 4];
         for (int i = 0; i < argb.Length; i++)
         {
             uint c = argb[i];
             (rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2], rgba[i * 4 + 3]) = ((byte)(c >> 16), (byte)(c >> 8), (byte)c, (byte)(c >> 24));
         }
-        PngWriter.Write(stream, w, h, rgba);
+        return rgba;
     }
+
+    private static void WritePng(Stream stream, uint[] argb, int w, int h) => PngWriter.Write(stream, w, h, Rgba(argb));
 
     private uint[] ReadPng(string file, int w, int h)
     {
@@ -395,13 +399,13 @@ public abstract class NeuralUpscaler
     }
 }
 
-/// <summary>A model an upscaler can run, and the scales it runs at.</summary>
 /// <summary>A model <see cref="NeuralUpscaler.InstallModelAsync"/> fetches: its name (its files' names), what it's for, and where its files are (without .param or .bin).</summary>
 public sealed record ExtraModel(string Name, string About, string Size, string Url)
 {
     public override string ToString() => $"{Name}: {About} ({Size})";
 }
 
+/// <summary>A model an upscaler can run, and the scales it runs at.</summary>
 public sealed record UpscaleModel(string Name, IReadOnlyList<int> Scales)
 {
     public override string ToString() => $"{Name} (×{string.Join(", ×", Scales)})";

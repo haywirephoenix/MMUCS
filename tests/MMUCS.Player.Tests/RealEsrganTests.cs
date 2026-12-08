@@ -123,4 +123,16 @@ public class RealEsrganTests
         }
         finally { Directory.Delete(dir, true); }
     }
+
+    [Fact]
+    public void A_picture_written_as_RGB_reads_back_as_its_colours_opaque()
+    {
+        const int W = 117, H = 5;
+        var rgba = new byte[W * H * 4];
+        for (int i = 0; i < W * H; i++) (rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2], rgba[i * 4 + 3]) = ((byte)i, (byte)(i * 3), (byte)(i * 7), (byte)(i % 2 * 255));
+        using var stream = new MemoryStream();
+        MMUCS.Core.Imaging.PngWriter.WriteRgb(stream, W, H, rgba);
+        var back = MMUCS.Core.Imaging.PngReader.Read(stream.ToArray()).ToArgb();
+        for (int i = 0; i < W * H; i++) Assert.Equal(0xFF000000u | (uint)(rgba[i * 4] << 16 | rgba[i * 4 + 1] << 8 | rgba[i * 4 + 2]), back[i]);
+    }
 }
