@@ -151,7 +151,7 @@ internal static class ModsCommand
 
     /// <summary>Audio a music mod plays: left out of a shared mod, as its players bring their own copies.</summary>
     private static readonly HashSet<string> AudioFiles = new(StringComparer.OrdinalIgnoreCase) { ".flac", ".wav", ".ogg", ".mp3", ".opus" };
-    private static readonly HashSet<string> PictureFiles = new(StringComparer.OrdinalIgnoreCase) { ".png", ".jpg", ".jpeg", ".webp", ".bmp" };
+    private static readonly HashSet<string> PictureFiles = new(StringComparer.OrdinalIgnoreCase) { ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".svg" };
 
     /// <summary>
     /// <c>--strip</c>: a copy of each enabled mod (or those <paramref name="named"/>) under <paramref name="outDir"/> to share,

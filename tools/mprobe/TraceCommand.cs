@@ -1,0 +1,260 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using MMUCS.Core;
+using MMUCS.Core.Imaging;
+using MMUCS.Core.Imaging.Upscaling;
+using MMUCS.Core.Imaging.Vector;
+using MMUCS.Core.Scumm;
+using MMUCS.Player.Rooms;
+using SkiaSharp;
+
+/// <summary>
+/// <c>mprobe trace COSTUME [ANIM…] [--cels N,N…] [--merge N] [--clip] [--from xbrz|trace|nearest|esrgan|MOD] [--model NAME] [--tolerance PX] [--out MOD] [--scale N] [--png] [--svg-only] [--bench]</c>:
+/// traces a costume's game cels
+/// into SVG cels (<see cref="CelTracer"/>, the subset <see cref="SvgCel"/> reads), their fills naming the costume's colours.
+/// With ANIM, only the cels those animations draw (every direction); with <c>--cels</c>, those; else every cel. Prints each
+/// cel's SVG size and how it comes back down to game pixels (the pixels that differ from the game's), and the totals beside
+/// the same cels traced to <c>--scale</c>× PNGs (<see cref="PixelTracer"/>, what an upscaled-cel mod would ship), raw and
+/// deflated. "Outline drift" is how far the curves sit from the pixels' edges on average (the area between them over the
+/// edges' length, at 8 samples a pixel): a steady figure across a walk's frames means the outlines are traced alike.
+/// <c>--out MOD</c> writes MOD/rooms/&lt;room&gt;/costumes/akos_&lt;offset&gt;/cel_NNN.svg (and mod.json's "scale"),
+/// <c>--png</c> the traced PNGs beside them as cel_NNN.png (which the game would draw instead), and <c>--bench</c> times
+/// drawing each SVG and its PNG with Skia on the CPU at a few sizes. <c>--merge N</c> and <c>--clip</c> are
+/// <see cref="CelTracer.Options"/> (patches of N pixels or fewer merged into their neighbours first; the silhouette traced
+/// alone and the colours clipped to it); <c>--svg-only</c> leaves out the PNGs (the slow part) and their sizes.
+/// <c>--from</c> traces an upscaled picture of each cel instead of its game pixels (<see cref="CelTracer.TraceUpscaled"/>):
+/// <c>xbrz</c> or <c>trace</c> make it with MMUCS's own upscalers (<c>nearest</c>, each pixel repeated, is the control), and a hi-res mod folder (ESRGAN's output dropped into
+/// the costume export's layout, say) gives its cel_NNN.png, at that mod's scale; <c>esrgan</c> runs Real-ESRGAN
+/// (<see cref="RealEsrgan"/>, installed from the Modding Tools or on the PATH) on every cel at once, with <c>--model</c>
+/// (realesrgan-x4plus-anime by default). The PNG column is then that picture. The costume's side is <see cref="CostumeTracing"/>.
+/// <c>--tolerance PX</c> is <see cref="CelTracer.Options.Tolerance"/>: how far a fitted side may stray, in the traced
+/// picture's pixels (0.5; with <c>--from</c> at 4×, 1–2 smooths over an upscaler's small steps).
+/// </summary>
+internal static class TraceCommand
+{
+    public static int Run(ScummBlock root, List<string> a, Func<List<string>, string, string> takeOption)
+    {
+        string celsText = takeOption(a, "--cels"), outDir = takeOption(a, "--out"), scaleText = takeOption(a, "--scale");
+        string mergeText = takeOption(a, "--merge"), fromText = takeOption(a, "--from"), toleranceText = takeOption(a, "--tolerance");
+        string modelText = takeOption(a, "--model");
+        bool writePng = a.Remove("--png"), bench = a.Remove("--bench"), clip = a.Remove("--clip"), svgOnly = a.Remove("--svg-only");
+        int merge = mergeText == null ? 0 : int.TryParse(mergeText, out int mg) && mg > 0 ? mg : throw new UsageException($"--merge {mergeText}: a number of pixels over 0");
+        double tolerance = toleranceText == null ? CelTracer.Tolerance
+            : double.TryParse(toleranceText, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double tl) && tl > 0 ? tl
+            : throw new UsageException($"--tolerance {toleranceText}: pixels over 0");
+        var options = new CelTracer.Options(merge, clip, tolerance);
+        var from = fromText?.ToLowerInvariant() switch
+        {
+            null => CelSource.Game,
+            "nearest" => CelSource.Nearest,
+            "xbrz" => CelSource.Xbrz,
+            "trace" => CelSource.PixelTracer,
+            "esrgan" => CelSource.Esrgan,
+            _ => Directory.Exists(fromText) ? CelSource.Mod : throw new UsageException($"--from {fromText}: xbrz, trace, nearest, esrgan, or a hi-res mod's folder"),
+        };
+        if (from == CelSource.Mod && scaleText == null) scaleText = (Upscaler.ModScale(fromText) ?? 0).ToString();
+        if (svgOnly && writePng) throw new UsageException("--png needs the PNGs --svg-only leaves out");
+        int scale = scaleText == null ? 4 : int.TryParse(scaleText, out int s) && s > 1 ? s : throw new UsageException($"--scale {scaleText}: a whole number over 1");
+        string esrgan = null;
+        if (from == CelSource.Esrgan)
+        {
+            esrgan = RealEsrgan.Find() ?? throw new UsageException($"--from esrgan: no {RealEsrgan.ProgramName} in {RealEsrgan.InstallFolder} or on the PATH (install it from the Modding Tools' SVG cels)");
+            modelText ??= "realesrgan-x4plus-anime";
+        }
+        var positional = a.Where(x => !x.StartsWith("--")).ToList();
+        if (positional.Count < 2 || !int.TryParse(positional[1], out int number)) throw new UsageException(Usage);
+        var costume = CostumeTracing.Open(root, number) ?? throw new UsageException($"no costume {number}");
+        string folder = costume.Folder ?? throw new UsageException($"costume {number} is in no room, so has no mod folder");
+
+        var cels = new SortedSet<int>();
+        if (celsText != null)
+            foreach (var part in celsText.Split(',', StringSplitOptions.RemoveEmptyEntries))
+                cels.Add(int.TryParse(part, out int n) ? n : throw new UsageException($"--cels {part}: a cel number"));
+        foreach (var anim in positional.Skip(2))
+            cels.UnionWith(costume.AnimCels(int.TryParse(anim, out int n) ? n : throw new UsageException($"{anim} isn't an animation number")));
+        if (cels.Count == 0) cels.UnionWith(Enumerable.Range(0, costume.CelCount));
+
+        // Real-ESRGAN upscales every cel in one go: it loads its model each run.
+        Dictionary<int, uint[]> upscaled = null;
+        if (esrgan != null)
+        {
+            var list = cels.Select(c => (Cel: c, Surface: costume.Cel(c))).Where(c => c.Surface != null).ToList();
+            Console.WriteLine($"upscaling {list.Count} cels with Real-ESRGAN ({modelText}, ×{scale})…");
+            var sw = Stopwatch.StartNew();
+            var pictures = RealEsrgan.Upscale(esrgan, [.. list.Select(c => (costume.Argb(c.Surface), c.Surface.Width, c.Surface.Height))], modelText, scale);
+            upscaled = list.Select((c, i) => (c.Cel, pictures[i])).ToDictionary(x => x.Cel, x => x.Item2);
+            Console.WriteLine($"upscaled in {sw.Elapsed.TotalSeconds:0.0} s");
+        }
+
+        string dir = outDir == null ? null : Path.Combine(outDir, folder);
+        if (dir != null)
+        {
+            Directory.CreateDirectory(dir);
+            if (!File.Exists(Path.Combine(outDir, "mod.json")))
+                File.WriteAllText(Path.Combine(outDir, "mod.json"),
+                    System.Text.Json.JsonSerializer.Serialize(new { enabled = true, name = Path.GetFileName(Path.GetFullPath(outDir).TrimEnd('/')), scale }, GameMods.JsonText) + "\n");
+            else GameMods.SetScale(outDir, scale);
+        }
+
+        string fromName = from switch { CelSource.Game => "", CelSource.Esrgan => $", from Real-ESRGAN {modelText} at {scale}×", _ => $", from {fromText} at {scale}×" };
+        Console.WriteLine($"costume {number} ({folder.Replace('\\', '/')}): {cels.Count} cels, traced to SVG ({options}{fromName}){(svgOnly ? "" : $" and to {scale}× PNG")}");
+        Console.WriteLine($"{"cel",-8}{"size",9}{"paths",6}{"svg B",8}{"png B",9}{"off px",8}{"drift",7}{"trace ms",9}");
+        long svgBytes = 0, pngBytes = 0, svgDeflated = 0, pngDeflated = 0, svgAll = 0, pngAll = 0;
+        int traced = 0, off = 0, opaque = 0;
+        var drifts = new List<double>();
+        var traceTime = new Stopwatch();
+        var benchCels = new List<(int Cel, SvgCel Svg, uint[] Png, int W, int H)>();
+        using var svgZip = new MemoryStream();
+        using var pngZip = new MemoryStream();
+        using (var svgDeflate = new DeflateStream(svgZip, CompressionLevel.SmallestSize, leaveOpen: true))
+        using (var pngDeflate = new DeflateStream(pngZip, CompressionLevel.SmallestSize, leaveOpen: true))
+            foreach (int cel in cels)
+            {
+                var surface = costume.Cel(cel);
+                if (surface == null) continue;
+                traceTime.Restart();
+                var argb = costume.Argb(surface);
+                int bw = surface.Width * scale, bh = surface.Height * scale;
+                uint[] source = null;
+                byte[] sourcePng = null;
+                switch (from)
+                {
+                    case CelSource.Nearest or CelSource.Xbrz or CelSource.PixelTracer:
+                        source = CostumeTracing.Upscale(argb, surface.Width, surface.Height, from, scale);
+                        break;
+                    case CelSource.Esrgan:
+                        source = upscaled[cel];
+                        break;
+                    case CelSource.Mod:
+                        string file = Path.Combine(fromText, folder, $"cel_{cel:D3}.png");
+                        if (!File.Exists(file)) { Console.WriteLine($"{cel,-8}no {file}"); continue; }
+                        var picture = PngReader.Load(file);
+                        if (picture.Width != bw || picture.Height != bh)
+                        {
+                            Console.WriteLine($"{cel,-8}{file} is {picture.Width}x{picture.Height}, not the cel's {surface.Width}x{surface.Height} at {scale}×");
+                            continue;
+                        }
+                        (source, sourcePng) = (picture.ToArgb(), File.ReadAllBytes(file));
+                        break;
+                }
+                var svg = costume.Trace(surface, source, scale, options);
+                string text = costume.Write(svg, scale);
+                double ms = traceTime.Elapsed.TotalMilliseconds;
+                var bytes = System.Text.Encoding.UTF8.GetBytes(text);
+
+                // The same cel as a PNG at the scale: the picture traced from, or traced by PixelTracer.
+                var big = svgOnly ? null : source ?? PixelTracer.Scale(argb, surface.Width, surface.Height, scale);
+                var png = svgOnly ? [] : sourcePng ?? Png(big, bw, bh);
+
+                // Back down to game pixels as the loader does, against the game's.
+                var (differ, count) = costume.Compare(svg, surface);
+                double drift = costume.Drift(svg, surface);
+                drifts.Add(drift);
+                svgBytes += bytes.Length;
+                pngBytes += png.Length;
+                svgDeflate.Write(bytes);
+                pngDeflate.Write(png);
+                svgAll += Deflated(bytes);
+                if (!svgOnly) pngAll += Deflated(png);
+                traced++;
+                off += differ;
+                opaque += count;
+                Console.WriteLine($"{cel,-8}{$"{surface.Width}x{surface.Height}",9}{svg.Fills.Count,6}{bytes.Length,8}{png.Length,9}{differ,8}{drift,7:0.000}{ms,9:0.0}");
+                if (dir != null)
+                {
+                    File.WriteAllText(Path.Combine(dir, $"cel_{cel:D3}.svg"), text);
+                    if (writePng) File.WriteAllBytes(Path.Combine(dir, $"cel_{cel:D3}.png"), png);
+                }
+                if (bench && !svgOnly) benchCels.Add((cel, svg, big, bw, bh));
+            }
+        if (traced == 0) { Console.WriteLine("no cels to trace"); return 1; }
+        svgDeflated = svgZip.Length;
+        pngDeflated = pngZip.Length;
+        Console.WriteLine();
+        if (svgOnly) Console.WriteLine($"{traced} cels: SVG {svgBytes:N0} B ({svgAll:N0} B deflated one by one, {svgDeflated:N0} B as one stream)");
+        else Console.WriteLine($"{traced} cels: SVG {svgBytes:N0} B ({svgAll:N0} B deflated one by one, {svgDeflated:N0} B as one stream); " +
+                          $"{scale}× PNG {pngBytes:N0} B ({pngAll:N0} B deflated one by one): the SVGs are {100.0 * svgBytes / pngBytes:0}% of the PNGs raw, " +
+                          $"{100.0 * svgAll / pngAll:0}% deflated");
+        Console.WriteLine($"back down to game pixels: {off} of {opaque} cel pixels differ ({100.0 * off / Math.Max(1, opaque):0.00}%)");
+        double mean = drifts.Average(), sd = Math.Sqrt(drifts.Average(x => (x - mean) * (x - mean)));
+        Console.WriteLine($"outline drift: mean {mean:0.000} px, sd {sd:0.000}, {drifts.Min():0.000}–{drifts.Max():0.000} px");
+        if (dir != null) Console.WriteLine($"wrote {traced} SVGs{(writePng ? " and PNGs" : "")} to {dir}");
+        if (bench && svgOnly) Console.WriteLine("--bench needs the PNGs --svg-only leaves out");
+        else if (bench) Bench(benchCels, scale);
+        return 0;
+    }
+
+    private const string Usage = "trace COSTUME [ANIM…] [--cels N,N…] [--merge N] [--clip] [--from xbrz|trace|nearest|esrgan|MOD] [--model NAME] [--tolerance PX] [--out MOD] [--scale N] [--png] [--svg-only] [--bench]";
+
+    private static byte[] Png(uint[] argb, int w, int h)
+    {
+        var rgba = new byte[w * h * 4];
+        for (int i = 0; i < argb.Length; i++)
+        {
+            uint c = argb[i];
+            (rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2], rgba[i * 4 + 3]) = ((byte)(c >> 16), (byte)(c >> 8), (byte)c, (byte)(c >> 24));
+        }
+        using var ms = new MemoryStream();
+        PngWriter.Write(ms, w, h, rgba);
+        return ms.ToArray();
+    }
+
+    private static long Deflated(byte[] bytes)
+    {
+        using var ms = new MemoryStream();
+        using (var z = new DeflateStream(ms, CompressionLevel.SmallestSize, leaveOpen: true)) z.Write(bytes);
+        return ms.Length;
+    }
+
+
+    /// <summary>Times drawing each cel's SVG (paths filled in its colours) and its PNG (an image, mipmapped small) at a few sizes.</summary>
+    private static void Bench(List<(int Cel, SvgCel Svg, uint[] Png, int W, int H)> cels, int scale)
+    {
+        var arts = cels.Select(c =>
+        {
+            var rgba = new byte[c.W * c.H * 4];
+            for (int i = 0; i < c.Png.Length; i++)
+            {
+                uint p = c.Png[i];
+                (rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2], rgba[i * 4 + 3]) = ((byte)(p >> 16), (byte)(p >> 8), (byte)p, (byte)(p >> 24));
+            }
+            var image = SKImage.FromPixelCopy(new SKImageInfo(c.W, c.H, SKColorType.Rgba8888, SKAlphaType.Unpremul), rgba, c.W * 4);
+            return (Svg: new SvgCelArt(c.Svg, scale), Png: new ImageCelArt(image));
+        }).ToList();
+        var colours = new SKColor[256];
+        for (int i = 0; i < 256; i++) colours[i] = new SKColor((byte)i, (byte)(255 - i), (byte)(i * 7));
+        Console.WriteLine();
+        Console.WriteLine($"drawing the {arts.Count} cels once each (CPU raster canvas), µs a cel:");
+        Console.WriteLine($"{"shown at",-22}{"SVG",8}{"PNG",8}");
+        // Shown at a quarter of game size (Guybrush on the map), game size, 2×, and 4× (a 4K screen's game view).
+        foreach (float shown in new[] { 0.25f, 1f, 2f, 4f })
+        {
+            int maxW = (int)Math.Ceiling(cels.Max(c => c.W) / (float)scale * shown) + 2, maxH = (int)Math.Ceiling(cels.Max(c => c.H) / (float)scale * shown) + 2;
+            using var bitmap = new SKBitmap(maxW, maxH);
+            using var canvas = new SKCanvas(bitmap);
+            var matrix = SKMatrix.CreateScale(shown / scale, shown / scale);
+            double Time(Action<CelArtPair> draw)
+            {
+                int rounds = 0;
+                var sw = Stopwatch.StartNew();
+                do
+                {
+                    foreach (var art in arts) draw(new CelArtPair(art.Svg, art.Png));
+                    rounds++;
+                } while (sw.ElapsedMilliseconds < 400);
+                canvas.Flush();
+                return sw.Elapsed.TotalMilliseconds * 1000 / (rounds * arts.Count);
+            }
+            foreach (var art in arts) { art.Svg.DrawFills(canvas, matrix, i => colours[i & 0xFF]); art.Png.Draw(canvas, matrix); } // warm up
+            double svg = Time(p => p.Svg.DrawFills(canvas, matrix, i => colours[i & 0xFF]));
+            double png = Time(p => p.Png.Draw(canvas, matrix));
+            Console.WriteLine($"{$"{shown}× game pixels",-22}{svg,8:0.0}{png,8:0.0}");
+        }
+    }
+
+    private readonly record struct CelArtPair(SvgCelArt Svg, ImageCelArt Png);
+}

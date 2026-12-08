@@ -37,6 +37,14 @@ usage: mprobe [--game FILE] COMMAND ...
   costume N [ANIM …] [--dir D]
                        A costume's chores (AKCH) per animation and direction with their limbs; with ANIM each
                        limb's AKSQ steps: the cels a step draws (place and size from the actor) or the op.
+  trace COSTUME [ANIM …] [--cels N,N…] [--merge N] [--clip] [--from xbrz|trace|nearest|esrgan|MOD] [--model NAME] [--tolerance PX] [--out MOD] [--scale N] [--png] [--svg-only] [--bench]
+                       Traces a costume's cels (those ANIM draws, --cels, or all) into SVG cels whose fills name
+                       the costume's colours; prints sizes against the same cels traced to N× PNG, how the SVGs
+                       come back down to game pixels and how far their outlines drift; --out writes a hi-res mod.
+                       --merge N merges patches of N pixels or fewer into their neighbours first; --clip traces
+                       the silhouette alone, smooth, and clips the colours to it. --from traces an upscaled
+                       picture instead (xbrz, trace, nearest, esrgan with --model, or a hi-res mod folder of cel PNGs);
+                       --tolerance PX how far fitted sides may stray, in the traced picture's pixels (0.5).
   mods [--check] [--place [CEL|FOLDER,…]] [--layout DIR] [--strip [MOD,…] [--out DIR]] [--pack DIR [--to REPO]]
                        The mods (_mods/<mod>/mod.json beside the game): the music tracks each replaces,
                        problems reading the maps, the game's tracks none replaces, each object image PNG
@@ -181,6 +189,7 @@ try
         "boot" => BootCommand.Run(root, argv, TakeOption, game),
         "fonts" => FontsCommand.Run(argv, TakeOption, game),
         "costume" => CostumeCommand.Run(root, argv, TakeOption),
+        "trace" => TraceCommand.Run(root, argv, TakeOption),
         "mods" => ModsCommand.Run(root, argv, game),
         "backgrounds" => BackgroundsCommand.Run(root, argv, TakeOption),
         "actors" => ActorsCommand.Run(root, argv, TakeOption),
