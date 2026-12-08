@@ -1,4 +1,5 @@
 using MMUCS.Core.Imaging;
+using MMUCS.Core.Imaging.Upscaling;
 using MMUCS.Core.Imaging.Vector;
 using MMUCS.Core.Scumm;
 using Xunit;
@@ -111,6 +112,86 @@ public class InkLinesTests
         Assert.True(ink > outline * 0.8, $"{ink} of {outline} outline pixels ink");
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Coverage_puts_an_edge_where_its_anti_aliasing_says_between_the_pixels(bool mixed)
+    {
+        // Rows of A A M B B B: M a quarter of the way from A to B (or plain A), so the edge sits a third of the way from
+        // M's middle to B's (x ≈ 2.83 game pixels) rather than at M's far side (x = 3).
+        const uint A = 0xFF000000, B = 0xFFFFFFFF, M = 0xFF404040;
+        const int W = 6, H = 6, S = 4;
+        var argb = new uint[W * H];
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++) argb[y * W + x] = x < 2 ? A : x == 2 ? (mixed ? M : A) : B;
+        var big = CoverageUpscaler.Upscale(argb, W, H, S);
+        uint At(double gx, int gy) => big[(gy * S + 1) * W * S + (int)(gx * S)];
+        Assert.DoesNotContain(M, big);
+        Assert.Equal(A, At(2.6, 3));
+        Assert.Equal(B, At(3.1, 3));
+        Assert.Equal(mixed ? B : A, At(2.9, 3));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Sub_pixel_edges_put_a_ramp_s_edge_part_way_across_it_and_leave_its_colour_out(bool contour)
+    {
+        // Columns 1 1 2 3 3 3 3 3 in a see-through border: 2 is a quarter of the way from 1 (black) to 3 (white), so its
+        // edge sits at x ≈ 2.83.
+        const int W = 10, H = 8;
+        var cel = new IndexedSurface { Width = W, Height = H, Pitch = W, Pixels = new byte[W * H] };
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++)
+                cel.Pixels[y * W + x] = (byte)(x == 0 || y == 0 || x == W - 1 || y == H - 1 ? 0 : x < 3 ? 1 : x == 3 ? 2 : 3);
+        uint Rgb(byte v) => v switch { 1 => 0x000000u, 2 => 0x404040u, _ => 0xFFFFFFu };
+        var svg = CelTracer.Trace(cel, 0, _ => false, Rgb, new CelTracer.Options(Contour: contour));
+        const int N = 20;
+        var back = svg.Rasterize(i => (byte)svg.Fills[i].Index, 0, N);
+        byte At(double x) => back[(4 * N + N / 2) * W * N + (int)(x * N)];
+        if (contour)
+        {
+            Assert.DoesNotContain(svg.Fills, f => f.Index == 2);
+            Assert.Equal(1, At(3.7));
+            Assert.Equal(3, At(3.95));
+        }
+        else
+        {
+            Assert.Equal(2, At(3.7));
+            Assert.Equal(2, At(3.95));
+        }
+    }
+
+    [Fact]
+    public void Smoothing_turns_a_staircase_edge_into_a_straight_one()
+    {
+        // 1 left of a staircase at a slope of a pixel across every three down, 3 right of it, in a see-through border.
+        const int W = 20, H = 32;
+        var cel = new IndexedSurface { Width = W, Height = H, Pitch = W, Pixels = new byte[W * H] };
+        for (int y = 1; y < H - 1; y++)
+            for (int x = 1; x < W - 1; x++) cel.Pixels[y * W + x] = (byte)(x < 4 + y / 3 ? 1 : 3);
+        uint Rgb(byte v) => v == 1 ? 0x000000u : 0xFFFFFFu;
+        // How far the edge strays from the straight line through it, rows 6–25, at 8 samples a pixel (scanned from x = 3, inside 1).
+        double Stray(double smooth)
+        {
+            var svg = CelTracer.Trace(cel, 0, _ => false, Rgb, new CelTracer.Options(Tolerance: 0.2, Smooth: smooth));
+            const int N = 8;
+            var back = svg.Rasterize(i => (byte)svg.Fills[i].Index, 0, N);
+            var xs = new List<(double Y, double X)>();
+            for (int sy = 6 * N; sy < 26 * N; sy++)
+            {
+                int sx = 3 * N;
+                while (sx < (W - 1) * N && back[sy * W * N + sx] == 1) sx++;
+                xs.Add(((sy + 0.5) / N, (double)sx / N));
+            }
+            double my = xs.Average(p => p.Y), mx = xs.Average(p => p.X);
+            double slope = xs.Sum(p => (p.Y - my) * (p.X - mx)) / xs.Sum(p => (p.Y - my) * (p.Y - my));
+            return xs.Max(p => Math.Abs(p.X - (mx + slope * (p.Y - my))));
+        }
+        double plain = Stray(0), smoothed = Stray(1.5);
+        Assert.True(smoothed < plain * 0.6, $"strays {smoothed:0.000} smoothed, {plain:0.000} plain");
+    }
+
     [Fact]
     public void A_traced_cel_is_kept_exactly_and_its_shared_clip_stays_shared()
     {
@@ -165,5 +246,48 @@ public class InkLinesTests
             string dir = Path.Combine(WorkCache.Root, kind);
             if (Directory.Exists(dir)) Directory.Delete(dir, true);
         }
+    }
+
+    [Fact]
+    public void Colours_either_side_of_a_line_meet_under_its_middle_as_drawn_not_the_ink_s()
+    {
+        // Colour 1 above, 2 below, an ink band 8 pixels thick (y 10–17) between; the stroke's middle line is drawn at y 12.
+        const int W = 40, H = 28;
+        var pixels = new byte[W * H];
+        var ink = new bool[W * H];
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++)
+            {
+                int i = y * W + x;
+                (pixels[i], ink[i]) = y < 10 ? ((byte)1, false) : y < 18 ? ((byte)9, true) : ((byte)2, false);
+            }
+        var stroke = new InkLines.Stroke([(0.0, 12.5), (40.0, 12.5)], [8.0, 8.0], false, 9);
+        var plain = InkLines.Bleed(pixels, W, H, ink);
+        var follow = InkLines.BleedTo(pixels, W, H, ink, [stroke]);
+        int Edge(byte[] p) => Enumerable.Range(0, H).First(y => p[y * W + 20] == 2);
+        Assert.Equal(14, Edge(plain));
+        Assert.InRange(Edge(follow), 12, 13);
+        Assert.DoesNotContain((byte)9, follow);
+    }
+
+    [Fact]
+    public void By_thickness_every_colour_s_thin_strands_are_ink_and_its_areas_are_fills()
+    {
+        // At 4×: a wide area of colour 3 with a 4-pixel strand of colour 5 (light) across it, and a wide area of 5.
+        const int W = 60, H = 60;
+        var pixels = new byte[W * H];
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++)
+                pixels[y * W + x] = y is >= 20 and < 24 ? (byte)5 : x >= 40 && y >= 30 ? (byte)5 : (byte)3;
+        var surface = new IndexedSurface { Width = W, Height = H, Pitch = W, Pixels = pixels, TransparentIndex = 0 };
+        var options = new CelTracer.Options(Ink: true, InkByWidth: true);
+        var reading = new CelTracer.Reading(surface, W, H, 4, options);
+        var ink = CelTracer.InkMask(reading, 0, _ => false, v => v == 5 ? 0xF0F0F0u : 0x202020u);
+        Assert.True(ink[22 * W + 10]);
+        Assert.False(ink[45 * W + 50]);
+        Assert.False(ink[10 * W + 10]);
+        // By darkness, the light strand isn't ink.
+        var dark = CelTracer.InkMask(reading with { Options = options with { InkByWidth = false } }, 0, _ => false, v => v == 5 ? 0xF0F0F0u : 0x202020u);
+        Assert.False(dark[22 * W + 10]);
     }
 }

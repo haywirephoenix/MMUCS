@@ -81,4 +81,46 @@ public class RealEsrganTests
         }
         finally { Directory.Delete(dir, true); }
     }
+
+    [Fact]
+    public void Waifu2x_s_models_are_a_folder_and_a_denoise_level_at_2_and_4()
+    {
+        var waifu = NeuralUpscaler.Waifu2x;
+        string dir = Path.Combine(Path.GetTempPath(), "mmucs-waifu2x-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string program = Path.Combine(dir, waifu.ProgramName);
+            File.WriteAllText(program, "");
+            Directory.CreateDirectory(Path.Combine(dir, "models-cunet"));
+            foreach (string name in new[] { "scale2.0x_model", "noise1_scale2.0x_model", "noise3_scale2.0x_model", "noise2_model" })
+                File.WriteAllText(Path.Combine(dir, "models-cunet", name + ".param"), "");
+            var models = waifu.Models(program);
+            Assert.Equal(["cunet no-denoise (×2, ×4)", "cunet denoise1x (×2, ×4)", "cunet denoise3x (×2, ×4)"], models.Select(m => m.ToString()));
+            Assert.Contains("nihui/waifu2x-ncnn-vulkan/releases/download/20250915/waifu2x-ncnn-vulkan-20250915-", waifu.DownloadUrl().ToString());
+            Assert.EndsWith(OperatingSystem.IsWindows() ? "-windows.zip" : OperatingSystem.IsLinux() ? "-linux.zip" : "-macos.zip", waifu.DownloadUrl().ToString());
+            Assert.Empty(waifu.ExtraModels);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
+    public void Real_ESRGAN_s_extra_models_are_ready_made_files_that_show_as_models_once_beside_it()
+    {
+        var esrgan = NeuralUpscaler.Esrgan;
+        string dir = Path.Combine(Path.GetTempPath(), "mmucs-esrgan-extra-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(dir, "models"));
+        try
+        {
+            string program = Path.Combine(dir, esrgan.ProgramName);
+            File.WriteAllText(program, "");
+            var hfa = esrgan.ExtraModels.Single(m => m.Name == "4xHFA2k");
+            Assert.StartsWith("https://raw.githubusercontent.com/upscayl/custom-models/main/models/", hfa.Url);
+            Assert.False(esrgan.HasModel(program, hfa));
+            foreach (string ext in new[] { ".param", ".bin" }) File.WriteAllText(Path.Combine(dir, "models", hfa.Name + ext), "");
+            Assert.True(esrgan.HasModel(program, hfa));
+            Assert.Equal(4, esrgan.Models(program).Single(m => m.Name == "4xHFA2k").PreferredScale);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
 }
