@@ -46,4 +46,39 @@ public class RealEsrganTests
         }
         finally { Directory.Delete(dir, true); }
     }
+
+    [Fact]
+    public void Real_CUGAN_s_models_are_a_set_and_a_denoise_level_at_the_scales_the_set_has_it()
+    {
+        var cugan = NeuralUpscaler.Cugan;
+        string dir = Path.Combine(Path.GetTempPath(), "mmucs-cugan-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string program = Path.Combine(dir, cugan.ProgramName);
+            File.WriteAllText(program, "");
+            var files = new Dictionary<string, string[]>
+            {
+                ["models-se"] = ["up2x-conservative", "up2x-denoise1x", "up3x-conservative", "up4x-conservative", "up4x-no-denoise"],
+                ["models-pro"] = ["up2x-conservative", "up3x-conservative"],
+                ["models-nose"] = ["up2x-no-denoise", "up2x-something-else"],
+            };
+            foreach (var (set, names) in files)
+            {
+                Directory.CreateDirectory(Path.Combine(dir, set));
+                foreach (string name in names)
+                    foreach (string ext in new[] { ".param", ".bin" }) File.WriteAllText(Path.Combine(dir, set, name + ext), "");
+            }
+            var models = cugan.Models(program);
+            Assert.Equal(["nose no-denoise (×2)", "pro conservative (×2, ×3)", "se conservative (×2, ×3, ×4)", "se denoise1x (×2)", "se no-denoise (×4)"],
+                         models.Select(m => m.ToString()));
+            Assert.Equal(4, models.Single(m => m.Name == "se conservative").PreferredScale);
+            Assert.Equal(3, models.Single(m => m.Name == "pro conservative").PreferredScale);
+            Assert.Equal(program, cugan.Find(program));
+            Assert.Equal("Real-CUGAN", cugan.Title);
+            Assert.Contains("nihui/realcugan-ncnn-vulkan/releases/download/20220728/realcugan-ncnn-vulkan-20220728-", cugan.DownloadUrl().ToString());
+            Assert.NotEqual(NeuralUpscaler.Esrgan.InstallFolder, cugan.InstallFolder);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
 }

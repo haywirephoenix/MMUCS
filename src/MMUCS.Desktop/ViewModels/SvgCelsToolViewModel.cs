@@ -123,7 +123,7 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
     partial void OnClipChanged(bool value) => SchedulePreview();
     partial void OnToleranceChanged(double value) => SchedulePreview();
     partial void OnZoomChanged(double value) => SchedulePreview();
-    partial void OnEsrganModelChanged(RealEsrgan.Model value) => SchedulePreview();
+    partial void OnEsrganModelChanged(UpscaleModel value) => SchedulePreview();
 
     partial void OnSourceChanged(CelSourceItem value)
     {
@@ -293,11 +293,11 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(HasEsrgan), nameof(EsrganStatus), nameof(CanWrite))]
     public partial string EsrganProgram { get; set; }
 
-    [ObservableProperty] public partial IReadOnlyList<RealEsrgan.Model> EsrganModels { get; set; } = [];
+    [ObservableProperty] public partial IReadOnlyList<UpscaleModel> EsrganModels { get; set; } = [];
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanWrite))]
-    public partial RealEsrgan.Model EsrganModel { get; set; }
+    public partial UpscaleModel EsrganModel { get; set; }
 
     public bool HasEsrgan => EsrganProgram != null;
 
@@ -326,7 +326,7 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
         SchedulePreview();
     }
 
-    partial void OnEsrganModelChanging(RealEsrgan.Model value) => Save(s => s.ModdingEsrganModel = value?.Name);
+    partial void OnEsrganModelChanging(UpscaleModel value) => Save(s => s.ModdingEsrganModel = value?.Name);
 
     [RelayCommand]
     public async Task InstallAsync()
@@ -348,7 +348,7 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
         {
             using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
             http.DefaultRequestHeaders.UserAgent.ParseAdd("MMUCS");
-            await RealEsrgan.InstallAsync(http, progress, cts.Token);
+            await NeuralUpscaler.Esrgan.InstallAsync(http, progress, cts.Token);
             Save(s => s.ModdingEsrganProgram = null);
             RefreshEsrgan();
             InstallSummary = EsrganProgram == null ? "Installed, but its program wasn't found." : $"Installed, with {EsrganModels.Count} model{(EsrganModels.Count == 1 ? "" : "s")}.";
