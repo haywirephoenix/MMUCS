@@ -13,7 +13,7 @@ using MMUCS.Player.Rooms;
 using SkiaSharp;
 
 /// <summary>
-/// <c>mprobe trace COSTUME [ANIM…] [--cels N,N…] [--merge N] [--clip] [--no-thin-shadow] [--supersample] [--ink] [--ink-dark 0-1] [--ink-join PX] [--ink-smooth PX] [--ink-by-width] [--ink-widest PX] [--clean-up PX] [--corner-angle DEG] [--absorb] [--absorb-area PX²] [--absorb-mix LEVELS] [--detail-size PX] [--detail-keep 0-1] [--outline] [--outline-width PX] [--from xbrz|trace|coverage|nearest|esrgan|cugan|waifu2x|MOD] [--model NAME] [--tolerance PX] [--contour] [--smooth PX] [--blend LEVELS] [--ramp-width N] [--cached] [--out MOD] [--scale N] [--png] [--svg-only] [--bench]</c>:
+/// <c>mprobe trace COSTUME [ANIM…] [--cels N,N…] [--merge N] [--clip] [--no-thin-shadow] [--supersample] [--ink] [--ink-dark 0-1] [--ink-join PX] [--ink-smooth PX] [--ink-by-width] [--ink-widest PX] [--clean-up PX] [--corner-angle DEG] [--absorb] [--absorb-area PX²] [--absorb-mix LEVELS] [--detail-size PX] [--detail-keep 0-1] [--outline] [--outline-width PX] [--from xbrz|trace|coverage|nearest|esrgan|cugan|waifu2x|MOD] [--model NAME] [--prepass nearest|xbrz|trace|coverage[:N]] [--pin] [--pin-size PX] [--tolerance PX] [--contour] [--smooth PX] [--blend LEVELS] [--ramp-width N] [--cached] [--out MOD] [--scale N] [--png] [--svg-only] [--bench]</c>:
 /// traces a costume's game cels
 /// into SVG cels (<see cref="CelTracer"/>, the subset <see cref="SvgCel"/> reads), their fills naming the costume's colours.
 /// With ANIM, only the cels those animations draw (every direction); with <c>--cels</c>, those; else every cel. Prints each
@@ -49,7 +49,8 @@ internal static class TraceCommand
     {
         string celsText = takeOption(a, "--cels"), outDir = takeOption(a, "--out"), scaleText = takeOption(a, "--scale");
         string mergeText = takeOption(a, "--merge"), fromText = takeOption(a, "--from"), toleranceText = takeOption(a, "--tolerance");
-        string modelText = takeOption(a, "--model");
+        string modelText = takeOption(a, "--model"), prepassText = takeOption(a, "--prepass"), pinText = takeOption(a, "--pin-size");
+        bool pin = a.Remove("--pin") | pinText != null;
         string smoothText = takeOption(a, "--smooth"), blendText = takeOption(a, "--blend"), rampText = takeOption(a, "--ramp-width");
         string inkDarkText = takeOption(a, "--ink-dark"), inkJoinText = takeOption(a, "--ink-join"), inkSmoothText = takeOption(a, "--ink-smooth");
         string inkWidestText = takeOption(a, "--ink-widest");
@@ -78,7 +79,8 @@ internal static class TraceCommand
             Number(cleanText, "--clean-up", 0), Number(cornerText, "--corner-angle", defaults.CornerAngle),
             absorb, Number(absorbAreaText, "--absorb-area", defaults.AbsorbArea), Number(absorbMixText, "--absorb-mix", defaults.AbsorbMix),
             Number(detailSizeText, "--detail-size", defaults.DetailSize), Number(detailKeepText, "--detail-keep", defaults.DetailKeep),
-            outline, Number(outlineWidthText, "--outline-width", 0));
+            outline, Number(outlineWidthText, "--outline-width", 0),
+            pin, pinText == null ? 1 : int.TryParse(pinText, out int ps) && ps >= 1 ? ps : throw new UsageException($"--pin-size {pinText}: a number of game pixels, 1 or over"));
         var from = fromText?.ToLowerInvariant() switch
         {
             null => CelSource.Game,
@@ -103,6 +105,10 @@ internal static class TraceCommand
             if (!neural.Models(esrgan).Any(m => m.Name == modelText))
                 throw new UsageException($"--model {modelText}: {neural.Title} has {string.Join(", ", neural.Models(esrgan))}");
         }
+        Prepass prepass;
+        try { prepass = Prepass.Parse(prepassText); }
+        catch (ArgumentException ex) { throw new UsageException($"--prepass {prepassText}: {ex.Message}"); }
+        if (prepass != null && neural == null) throw new UsageException("--prepass enlarges a cel before a neural upscaler: use it with --from esrgan, cugan or waifu2x");
         var positional = a.Where(x => !x.StartsWith("--")).ToList();
         if (positional.Count < 2 || !int.TryParse(positional[1], out int number)) throw new UsageException(Usage);
         var costume = CostumeTracing.Open(root, number) ?? throw new UsageException($"no costume {number}");
@@ -121,9 +127,9 @@ internal static class TraceCommand
         if (esrgan != null)
         {
             var list = cels.Select(c => (Cel: c, Surface: costume.Cel(c, options))).Where(c => c.Surface != null).ToList();
-            Console.WriteLine($"upscaling {list.Count} cels with {neural.Title} ({modelText}, ×{scale})…");
+            Console.WriteLine($"upscaling {list.Count} cels with {neural.Title} ({modelText}, ×{scale}{(prepass != null ? $", after {prepass}" : "")})…");
             var sw = Stopwatch.StartNew();
-            var pictures = costume.UpscaleWith(neural, esrgan, [.. list.Select(c => c.Surface)], modelText, scale);
+            var pictures = costume.UpscaleWith(neural, esrgan, [.. list.Select(c => c.Surface)], modelText, scale, default, prepass);
             upscaled = list.Select((c, i) => (c.Cel, pictures[i])).ToDictionary(x => x.Cel, x => x.Item2);
             Console.WriteLine($"upscaled in {sw.Elapsed.TotalSeconds:0.0} s");
         }
@@ -226,7 +232,7 @@ internal static class TraceCommand
         return 0;
     }
 
-    private const string Usage = "trace COSTUME [ANIM…] [--cels N,N…] [--merge N] [--clip] [--no-thin-shadow] [--supersample] [--ink] [--ink-dark 0-1] [--ink-join PX] [--ink-smooth PX] [--ink-by-width] [--ink-widest PX] [--clean-up PX] [--corner-angle DEG] [--absorb] [--absorb-area PX²] [--absorb-mix LEVELS] [--detail-size PX] [--detail-keep 0-1] [--outline] [--outline-width PX] [--from xbrz|trace|coverage|nearest|esrgan|cugan|waifu2x|MOD] [--model NAME] [--tolerance PX] [--contour] [--smooth PX] [--blend LEVELS] [--ramp-width N] [--cached] [--out MOD] [--scale N] [--png] [--svg-only] [--bench]";
+    private const string Usage = "trace COSTUME [ANIM…] [--cels N,N…] [--merge N] [--clip] [--no-thin-shadow] [--supersample] [--ink] [--ink-dark 0-1] [--ink-join PX] [--ink-smooth PX] [--ink-by-width] [--ink-widest PX] [--clean-up PX] [--corner-angle DEG] [--absorb] [--absorb-area PX²] [--absorb-mix LEVELS] [--detail-size PX] [--detail-keep 0-1] [--outline] [--outline-width PX] [--from xbrz|trace|coverage|nearest|esrgan|cugan|waifu2x|MOD] [--model NAME] [--prepass nearest|xbrz|trace|coverage[:N]] [--pin] [--pin-size PX] [--tolerance PX] [--contour] [--smooth PX] [--blend LEVELS] [--ramp-width N] [--cached] [--out MOD] [--scale N] [--png] [--svg-only] [--bench]";
 
     private static byte[] Png(uint[] argb, int w, int h)
     {
