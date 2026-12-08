@@ -149,9 +149,10 @@ public sealed record AkosModCel(IndexedSurface Surface, int OffsetX, int OffsetY
 /// A hi-res mod cel's PNG (<see cref="CostumeCelMods"/>): its file, its scale (its pixels to a game pixel), its size in game
 /// pixels (the PNG's divided by the scale, rounded up), which of those game pixels it covers (opaque in it: the game view
 /// draws the PNG there instead of the cel), and which are its shadow (left to the game's shadow, so the game view leaves
-/// the PNG's own see-through pixels out there).
+/// the PNG's own see-through pixels out there). An SVG cel (<paramref name="Vector"/>, its fills' costume colours found)
+/// covers its shadow too, which it draws itself.
 /// </summary>
-public sealed record AkosHiResCel(string File, int Scale, int Width, int Height, bool[] Covers, bool[] Shadow);
+public sealed record AkosHiResCel(string File, int Scale, int Width, int Height, bool[] Covers, bool[] Shadow, Imaging.Vector.SvgCel Vector = null);
 
 /// <summary>
 /// A mod cel drawn over the game's: its PNG in the costume's indices, the game's cel, the PNG's offset, the costume's

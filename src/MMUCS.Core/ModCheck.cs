@@ -200,7 +200,7 @@ public sealed class ModCheck
         foreach (string name in cels.Mods)
         {
             if (of(name) is not { } mod) continue;
-            int count = 0, folders = 0;
+            int count = 0, folders = 0, svgs = 0;
             foreach (var dir in Directory.EnumerateDirectories(Path.Combine(mod.Folder, "rooms"), "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
             {
                 cancel.ThrowIfCancellationRequested();
@@ -211,16 +211,30 @@ public sealed class ModCheck
                 var d = AkosParser.Parse(akos);
                 cels.Apply(d, akos);
                 var found = cels.Find(akos).Values.Where(c => c.Mod == name).ToList();
-                foreach (var file in Directory.EnumerateFiles(dir, "*.png").Order(StringComparer.Ordinal))
+                int modScale = scales.GetValueOrDefault(name, 1);
+                var files = Directory.EnumerateFiles(dir, "*.png").Concat(Directory.EnumerateFiles(dir, "*.svg")).Order(StringComparer.Ordinal);
+                foreach (var file in files)
                 {
                     var cel = found.FirstOrDefault(c => c.File == file);
                     string fileRel = $"{rel}/{Path.GetFileName(file)}";
+                    bool isSvg = CostumeCelMods.IsSvg(file);
+                    string stem = Path.GetFileNameWithoutExtension(file);
                     if (cel == null)
-                        mod.Add(Level.Warning, cels.Find(akos).Values.Any(c => Path.GetFileName(c.File) == Path.GetFileName(file))
-                            ? $"{fileRel}: another mod's cel is drawn instead (it comes first)."
-                            : $"{fileRel}: not used: a cel is called cel_NNN.png.");
+                    {
+                        if (isSvg && modScale <= 1) mod.Add(Level.Warning, $"{fileRel}: not used: SVG cels are read only in a hi-res mod (\"scale\" over 1).");
+                        else if (isSvg && found.Any(c => Path.GetFileNameWithoutExtension(c.File) == stem && !CostumeCelMods.IsSvg(c.File)))
+                            mod.Add(Level.Note, $"{fileRel}: the PNG beside it is drawn instead.");
+                        else
+                            mod.Add(Level.Warning, cels.Find(akos).Values.Any(c => Path.GetFileNameWithoutExtension(c.File) == stem)
+                                ? $"{fileRel}: another mod's cel is drawn instead (it comes first)."
+                                : $"{fileRel}: not used: a cel is called cel_NNN.{(isSvg ? "svg" : "png")}.");
+                    }
                     else if (cel.Number >= d.CelOffsets.Length) mod.Add(Level.Warning, $"{fileRel}: not used: the costume has {d.CelOffsets.Length} cels.");
-                    else if (d.ModCels?.ContainsKey(cel.Number) == true) count++;
+                    else if (d.ModCels?.ContainsKey(cel.Number) == true)
+                    {
+                        count++;
+                        if (isSvg) svgs++;
+                    }
                 }
                 folders++;
             }
@@ -228,7 +242,8 @@ public sealed class ModCheck
             int scale = scales.GetValueOrDefault(name, 1);
             if (scale > 1 && folders == 0) continue;
             mod.Add(count > 0 ? Level.Ok : Level.Note, scale > 1
-                ? $"Replaces {count} costume cel{(count == 1 ? "" : "s")} in {folders} costume{(folders == 1 ? "" : "s")} at ×{scale} (drawn over any palette mod's)."
+                ? $"Replaces {count} costume cel{(count == 1 ? "" : "s")} in {folders} costume{(folders == 1 ? "" : "s")} at ×{scale}" +
+                  (svgs == 0 ? "" : svgs == count ? ", as SVGs" : $", {svgs} as SVGs") + " (drawn over any palette mod's)."
                 : $"Replaces {count} costume cel{(count == 1 ? "" : "s")} in {folders} costume{(folders == 1 ? "" : "s")}.");
         }
         problems(cels.Problems, Level.Problem);

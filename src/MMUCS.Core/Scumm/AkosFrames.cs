@@ -696,8 +696,11 @@ public static class AkosFrames
     /// <see cref="Indices"/> and <see cref="Base"/> say, for each picture pixel a PNG covers, the screen colour it's drawn in
     /// and the colour its PNG was made in (the costume's room's, as the export draws it), so the layer can be tinted as the
     /// colours on the screen change (a fade, a light, the actor's own colours): elsewhere <see cref="Base"/> is see-through.
+    /// For an SVG cel, whose fills name costume colours, <see cref="Screen"/> gives each costume colour's screen index (the
+    /// actor's own colours applied) and <see cref="Own"/> its colour in the costume's room (0xAARRGGBB).
     /// </summary>
-    public sealed record HiResFrame(int Width, int Height, int OriginX, int OriginY, int Scale, IReadOnlyList<HiResStep> Steps, byte[] Indices, byte[] Base);
+    public sealed record HiResFrame(int Width, int Height, int OriginX, int OriginY, int Scale, IReadOnlyList<HiResStep> Steps, byte[] Indices, byte[] Base,
+        byte[] Screen = null, uint[] Own = null);
 
     /// <summary>
     /// A step of a <see cref="HiResFrame"/>: <see cref="Cel"/>'s PNG drawn over its area of
@@ -776,7 +779,17 @@ public static class AkosFrames
             layerScale = Math.Max(layerScale, hi.Scale);
         }
         if (punch != null) steps.Add(new HiResStep(null, 0, 0, w, h, false, punch));
-        return steps.Any(s => s.Cel != null) ? new HiResFrame(w, h, -l, -t, layerScale, steps, indices, baseRgba) : null;
+        if (!steps.Any(s => s.Cel != null)) return null;
+        var screen = new byte[256];
+        var ownColours = new uint[256];
+        for (int i = 0; i < 256; i++)
+        {
+            screen[i] = (byte)Global((byte)i, akpl, passthrough, remap);
+            int g = Global((byte)i, akpl, passthrough);
+            var col = g < colors.Length ? colors[g] : new ScummColor(1, 0, 1, 1);
+            ownColours[i] = 0xFF000000u | (uint)(col.R * 255) << 16 | (uint)(col.G * 255) << 8 | (uint)(col.B * 255);
+        }
+        return new HiResFrame(w, h, -l, -t, layerScale, steps, indices, baseRgba, screen, ownColours);
     }
 
     /// <summary>

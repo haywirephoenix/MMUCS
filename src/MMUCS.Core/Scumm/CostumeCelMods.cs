@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using MMUCS.Core.Imaging;
+using MMUCS.Core.Imaging.Vector;
 
 namespace MMUCS.Core.Scumm;
 
@@ -30,6 +31,13 @@ namespace MMUCS.Core.Scumm;
 /// draws that; the game view draws the PNG itself (<see cref="AkosModCel.HiRes"/>). As with backgrounds and object images,
 /// a hi-res mod's cel comes before any palette mod's (the hi-res mods first, by name, then the palette mods, by name), and
 /// a cel no hi-res mod has is the palette mods' as before.
+/// </para>
+/// <para>
+/// A hi-res mod's cel can also be an SVG, <c>cel_NNN.svg</c> in the same place (<see cref="SvgCel"/> says what of SVG is
+/// read): drawn as vectors at whatever size the actor is shown, its fills in the costume's colours by index. Its viewBox is
+/// in game pixels (<c>0 0 W H</c>, the game cel's size, needs no offset); its brought-down copy is the drawing sampled once
+/// at each game pixel's centre. Where a folder has both <c>cel_NNN.png</c> and <c>cel_NNN.svg</c> the PNG is drawn: a
+/// traced set can have painted PNGs dropped in beside it for the cels that need them. A palette mod's SVGs aren't read.
 /// </para>
 /// </summary>
 public sealed class CostumeCelMods
@@ -89,7 +97,10 @@ public sealed class CostumeCelMods
             string dir = Path.Combine(mod.Folder, relative);
             if (!Directory.Exists(dir)) continue;
             var offsets = ReadOffsets(mod, dir);
-            foreach (var file in Directory.EnumerateFiles(dir, "cel_*.png").Order(StringComparer.Ordinal))
+            // A cel's PNG before its SVG (the PNG wins where there are both); SVGs only in a hi-res mod.
+            IEnumerable<string> files = Directory.EnumerateFiles(dir, "cel_*.png").Order(StringComparer.Ordinal);
+            if (mod.Scale > 1) files = files.Concat(Directory.EnumerateFiles(dir, "cel_*.svg").Order(StringComparer.Ordinal));
+            foreach (var file in files)
             {
                 string stem = Path.GetFileNameWithoutExtension(file);
                 if (!int.TryParse(stem.AsSpan(4), out int number) || cels.ContainsKey(number)) continue;
@@ -180,6 +191,7 @@ public sealed class CostumeCelMods
     /// </summary>
     public static AkosModCel Read(AkosData d, Cel cel)
     {
+        if (IsSvg(cel.File)) return ReadSvg(d, cel);
         var png = PngReader.Load(cel.File);
         var game = AkosDecoders.DecodeCel(d, cel.Number, default);
         var argb = png.ToArgb();
@@ -196,6 +208,57 @@ public sealed class CostumeCelMods
         var placed = new AkosModCel(surface, cel.X ?? 0, cel.Y ?? 0, cel.File, HiRes: hiRes);
         return cel.OverGame && game != null
             ? (placed with { Overlay = new AkosModOverlay(surface, game, cel.X ?? 0, cel.Y ?? 0, d.TransparentIndex, erased) }).MovedTo(cel.X ?? 0, cel.Y ?? 0)
+            : placed;
+    }
+
+    /// <summary>Whether a cel file is an SVG (<see cref="SvgCel"/>) rather than a PNG.</summary>
+    public static bool IsSvg(string file) => file.EndsWith(".svg", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// <paramref name="cel"/>'s SVG as the costume draws it: each fill's costume colour found (its class's, the shadow colour,
+    /// or the nearest to its fill), and the drawing brought down to game pixels by its pixel centres. It throws when the SVG
+    /// won't read or names a colour the costume hasn't.
+    /// </summary>
+    private static AkosModCel ReadSvg(AkosData d, Cel cel)
+    {
+        var svg = SvgCel.Load(cel.File);
+        var game = AkosDecoders.DecodeCel(d, cel.Number, default);
+        var (choices, shadow) = ColourChoices(d, game);
+        var akpl = d.Palette.Span;
+        bool passthrough = d.IsPassthroughPalette;
+        int count = passthrough ? 256 : Math.Min(256, akpl.Length);
+        var fills = new List<SvgCel.Fill>(svg.Fills.Count);
+        foreach (var f in svg.Fills)
+        {
+            int index = f.Index;
+            if (index >= 0)
+            {
+                if (index >= count || index == d.TransparentIndex)
+                    throw new InvalidDataException($"class p{index}: the costume has no colour {index}" + (index == d.TransparentIndex ? " (it's see-through)" : ""));
+            }
+            else if (f.Shadow)
+                index = shadow >= 0 ? shadow : throw new InvalidDataException("class shadow: the costume has no shadow colour");
+            else
+                index = Nearest(choices, (int)(f.Rgb >> 16) & 0xFF, (int)(f.Rgb >> 8) & 0xFF, (int)f.Rgb & 0xFF);
+            fills.Add(f with { Index = index });
+        }
+        svg = svg with { Fills = fills };
+        byte transparent = d.TransparentIndex;
+        int w = svg.PixelWidth, h = svg.PixelHeight;
+        var pixels = svg.Rasterize(i => (byte)fills[i].Index, transparent);
+        var covers = new bool[w * h];
+        var shade = new bool[w * h];
+        for (int i = 0; i < pixels.Length; i++)
+        {
+            if (pixels[i] == transparent) continue;
+            covers[i] = true;
+            shade[i] = AkosFrames.Global(pixels[i], akpl, passthrough) is > 0 and < 8;
+        }
+        var surface = new IndexedSurface { Width = w, Height = h, Pitch = w, Pixels = pixels, TransparentIndex = transparent };
+        var hiRes = new AkosHiResCel(cel.File, Math.Max(1, cel.Scale), w, h, covers, shade, svg);
+        var placed = new AkosModCel(surface, cel.X ?? 0, cel.Y ?? 0, cel.File, HiRes: hiRes);
+        return cel.OverGame && game != null
+            ? (placed with { Overlay = new AkosModOverlay(surface, game, cel.X ?? 0, cel.Y ?? 0, transparent) }).MovedTo(cel.X ?? 0, cel.Y ?? 0)
             : placed;
     }
 
@@ -324,6 +387,49 @@ public sealed class CostumeCelMods
     /// </summary>
     internal static IndexedSurface Quantize(AkosData d, uint[] argb, int width, int height, IndexedSurface game)
     {
+        byte transparent = d.TransparentIndex;
+        var (choices, shadow) = ColourChoices(d, game);
+        var pixels = new byte[width * height];
+        if (transparent != 0) Array.Fill(pixels, transparent);
+        var nearest = new Dictionary<uint, byte>();
+        for (int i = 0; i < pixels.Length; i++)
+        {
+            uint c = argb[i];
+            uint alpha = c >> 24;
+            if (alpha == 0) continue;
+            int r = (int)(c >> 16) & 0xFF, g = (int)(c >> 8) & 0xFF, b = (int)c & 0xFF;
+            if (alpha < 255)
+            {
+                bool dark = r < 48 && g < 48 && b < 48;
+                if (dark && alpha >= 51 && shadow >= 0) { pixels[i] = (byte)shadow; continue; }
+                if (dark || alpha < 128) continue;
+            }
+            uint rgb = c & 0xFFFFFF;
+            if (!nearest.TryGetValue(rgb, out byte local)) nearest[rgb] = local = Nearest(choices, r, g, b);
+            pixels[i] = local;
+        }
+        return new IndexedSurface { Width = width, Height = height, Pitch = width, Pixels = pixels, TransparentIndex = transparent };
+    }
+
+    /// <summary>The costume colour of <paramref name="choices"/> nearest an RGB colour.</summary>
+    private static byte Nearest(List<(byte Local, int R, int G, int B)> choices, int r, int g, int b)
+    {
+        byte local = 0;
+        int best = int.MaxValue;
+        foreach (var (Local, R, G, B) in choices)
+        {
+            int dr = R - r, dg = G - g, db = B - b, dist = dr * dr + dg * dg + db * db;
+            if (dist < best) { best = dist; local = Local; if (dist == 0) break; }
+        }
+        return local;
+    }
+
+    /// <summary>
+    /// The costume's colours a picture's are taken into (not see-through, not shadow; in its room palette's colours), and its
+    /// shadow colour: the one <paramref name="game"/> (the game's cel, or null) draws most, else the costume's first, else -1.
+    /// </summary>
+    private static (List<(byte Local, int R, int G, int B)> Choices, int Shadow) ColourChoices(AkosData d, IndexedSurface game)
+    {
         var akpl = d.Palette.Span;
         bool passthrough = d.IsPassthroughPalette;
         byte transparent = d.TransparentIndex;
@@ -350,36 +456,7 @@ public sealed class CostumeCelMods
                     if (shadows.Contains(v)) used[v] = used.GetValueOrDefault(v) + 1;
             shadow = used.Count > 0 ? used.MaxBy(kv => kv.Value).Key : shadows[0];
         }
-
-        var pixels = new byte[width * height];
-        if (transparent != 0) Array.Fill(pixels, transparent);
-        var nearest = new Dictionary<uint, byte>();
-        for (int i = 0; i < pixels.Length; i++)
-        {
-            uint c = argb[i];
-            uint alpha = c >> 24;
-            if (alpha == 0) continue;
-            int r = (int)(c >> 16) & 0xFF, g = (int)(c >> 8) & 0xFF, b = (int)c & 0xFF;
-            if (alpha < 255)
-            {
-                bool dark = r < 48 && g < 48 && b < 48;
-                if (dark && alpha >= 51 && shadow >= 0) { pixels[i] = (byte)shadow; continue; }
-                if (dark || alpha < 128) continue;
-            }
-            uint rgb = c & 0xFFFFFF;
-            if (!nearest.TryGetValue(rgb, out byte local))
-            {
-                int best = int.MaxValue;
-                foreach (var (Local, R, G, B) in choices)
-                {
-                    int dr = R - r, dg = G - g, db = B - b, dist = dr * dr + dg * dg + db * db;
-                    if (dist < best) { best = dist; local = Local; if (dist == 0) break; }
-                }
-                nearest[rgb] = local;
-            }
-            pixels[i] = local;
-        }
-        return new IndexedSurface { Width = width, Height = height, Pitch = width, Pixels = pixels, TransparentIndex = transparent };
+        return (choices, shadow);
     }
 
     /// <summary>

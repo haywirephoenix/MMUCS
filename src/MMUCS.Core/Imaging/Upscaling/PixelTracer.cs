@@ -55,6 +55,35 @@ public static class PixelTracer
         return picture.Draw(chains, scale);
     }
 
+    /// <summary>
+    /// One boundary between two colours, as the tracer finds it before smoothing: its control points (in the picture's
+    /// pixels, 0,0 its top-left corner), which of them stay put (<see cref="Fixed"/>: the junctions at an open boundary's
+    /// ends, the sharp corners), whether it closes on itself, and the colours on either side (<see cref="Left"/> on the
+    /// left-hand normal (−dy, dx) of its direction; 0 for transparent). Smoothing it endlessly (Chaikin's limit) gives
+    /// the quadratic B-spline of its points with each fixed point doubled, which is what <see cref="Scale"/> draws
+    /// three passes of.
+    /// </summary>
+    public sealed record Boundary(IReadOnlyList<(double X, double Y)> Points, IReadOnlyList<bool> Fixed, bool Closed, uint Left, uint Right);
+
+    /// <summary>
+    /// The boundaries between the colours of <paramref name="argb"/> (<paramref name="width"/> × <paramref name="height"/>),
+    /// unsmoothed (<see cref="Boundary"/>), for drawing them as curves elsewhere (an SVG). As in <see cref="Scale"/>, a
+    /// shape that runs off the picture is cut off square a pixel beyond its edge.
+    /// </summary>
+    public static List<Boundary> Boundaries(uint[] argb, int width, int height)
+    {
+        if (argb.Length != width * height) throw new ArgumentException("the pixels don't fill the size");
+        var picture = new Picture(argb, width, height);
+        var list = new List<Boundary>();
+        foreach (var chain in picture.Chains())
+        {
+            var points = new List<(double, double)>(chain.Points.Count);
+            foreach (var p in chain.Points) points.Add((p.X - Picture.Pad, p.Y - Picture.Pad));
+            list.Add(new Boundary(points, chain.Fixed, chain.Closed, picture.Colours[chain.Left], picture.Colours[chain.Right]));
+        }
+        return list;
+    }
+
     /// <summary>The picture padded by <see cref="Pad"/>: a ring of its own edge pixels repeated (so a shape that runs
     /// off the picture is cut off square there, not rounded), then a transparent ring (so every shape is closed). Its
     /// colours are regions (0 is transparent, whatever its colour channels), and the corners where diagonals join.</summary>
@@ -397,6 +426,9 @@ public static class PixelTracer
         public readonly bool Closed = closed;
         public readonly int Left = left, Right = right;
         private List<bool> fixedAt = fixedAt;
+
+        /// <summary>Which of <see cref="Points"/> stay put when it's smoothed.</summary>
+        public IReadOnlyList<bool> Fixed => fixedAt;
 
         /// <summary>Chaikin's corner cutting, <see cref="SmoothingPasses"/> times: each segment's points at ¼ and ¾
         /// replace its ends, except at fixed points.</summary>
