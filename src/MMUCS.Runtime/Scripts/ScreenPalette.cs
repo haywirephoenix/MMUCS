@@ -193,6 +193,18 @@ public sealed class ScreenPalette
             table[i] = (byte)Nearest(Current[i * 3] * redScale >> 8, Current[i * 3 + 1] * greenScale >> 8, Current[i * 3 + 2] * blueScale >> 8);
     }
 
+    /// <summary>
+    /// Every shadow table maps every colour to black (ScummVM v7+ <c>startScene</c>'s memset): a room's tables don't
+    /// outlive it. Room 58's firefly glow (tables 2–4) would otherwise brighten the verb coin's dark pixels, which use
+    /// the same tables, in every room after it.
+    /// </summary>
+    public void ClearShadows()
+    {
+        Array.Clear(Shadows);
+        Array.Clear(ShadowFactors);
+        Array.Clear(ShadowGains);
+    }
+
     /// <summary>A scale's colour-dodge amount (<see cref="ShadowGains"/>): 0 up to 256, as it doesn't brighten.</summary>
     private static byte Gain(int scale) => scale <= 256 ? (byte)0 : (byte)Math.Clamp(255 - 255 * 256 / scale, 0, 255);
 

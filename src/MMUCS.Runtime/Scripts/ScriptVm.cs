@@ -371,6 +371,7 @@ public sealed partial class ScriptVm
 
         State.Objects.ForgetUnownedNames();
         Actors.HideAll();
+        Palette.ClearShadows();
         CurrentRoom = room;
         State[EngineVars.Room] = room;
         var oldSlots = _roomObjects;
