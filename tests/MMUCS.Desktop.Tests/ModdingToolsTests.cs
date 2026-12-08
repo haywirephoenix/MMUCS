@@ -1,6 +1,7 @@
 using MMUCS.Core;
 using MMUCS.Core.Imaging;
 using MMUCS.Core.Imaging.Upscaling;
+using MMUCS.Core.Imaging.Vector;
 using MMUCS.Core.Scumm;
 using MMUCS.Desktop.ViewModels;
 using Xunit;
@@ -318,6 +319,76 @@ public class ModdingToolsTests
             Assert.Contains(check.Lines, l => l.Text == "Hi-res ×4: 0 room backgrounds and 2 object images.");
             Assert.Contains(check.Lines, l => l.Level == ModCheck.Level.Warning && l.Text.StartsWith($"rooms/{copy}: not used (1 picture): it's the export's folder for room 3's copy on the other disc, and the game draws rooms/{first} for both."));
             Assert.DoesNotContain(check.Lines, l => l.Text.Contains("not drawn"));
+        }
+        finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
+    }
+
+    [Fact]
+    public async Task Svg_cels_previews_a_cel_traced_from_each_picture_and_writes_the_chosen_cels_into_a_mod()
+    {
+        if (Game == null) return;
+        var root = ScummProject.Load(ScummProject.FindRelatedFiles(Game), null);
+        string dir = Path.Combine(Path.GetTempPath(), "mmucs-svgcels-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var vm = new ModdingToolsViewModel(root, Path.Combine(dir, "COMI.LA0"), null, ModdingTool.SvgCels);
+            var tool = vm.Svg;
+            Assert.True(vm.IsSvgCels);
+            Assert.Equal(2, tool.Costume);
+            Assert.Equal(687, tool.Cel);
+            Assert.Equal(Path.Combine(dir, "_mods", "SvgCels"), tool.Destination);
+
+            // Each of MMUCS's own pictures, at 2× zoom: the three images are the cel's size times the zoom.
+            tool.Zoom = 2;
+            foreach (var source in new[] { CelSource.Game, CelSource.Nearest, CelSource.Xbrz })
+            {
+                tool.Source = tool.Sources.Single(x => x.Source == source);
+                tool.Tolerance = 0.5;
+                await tool.RefreshAsync();
+                var preview = tool.Preview;
+                Assert.NotNull(preview);
+                Assert.Null(tool.PreviewStatus);
+                Assert.Equal((150, 542), (preview.Game.Width, preview.Game.Height));
+                Assert.Equal((150, 542), (preview.Svg.Width, preview.Svg.Height));
+                Assert.Equal(source == CelSource.Game, preview.Picture == null);
+                Assert.StartsWith("Cel 687, 75×271: ", preview.Stats);
+                // Pixels repeated and traced at the default tolerance come back exactly.
+                if (source == CelSource.Nearest) Assert.Contains("Back at the game's size 0 of ", preview.Stats);
+            }
+
+            // A cel the costume hasn't says so.
+            tool.Cel = 5000;
+            await tool.RefreshAsync();
+            Assert.StartsWith("Costume 2 has no cel 5000", tool.PreviewStatus);
+            tool.Cel = 687;
+
+            // A mod's cels: one missing says so.
+            string upscaled = Path.Combine(dir, "Upscaled");
+            Directory.CreateDirectory(upscaled);
+            File.WriteAllText(Path.Combine(upscaled, "mod.json"), "{ \"scale\": 4 }");
+            tool.Source = tool.Sources.Single(x => x.Source == CelSource.Mod);
+            tool.ModFolder = upscaled;
+            await tool.RefreshAsync();
+            Assert.StartsWith("The mod has no ", tool.PreviewStatus);
+
+            // Two cels by xBRZ at merge 16 and clipped, into the mod folder; they read back as SVG cels.
+            tool.Source = tool.Sources.Single(x => x.Source == CelSource.Xbrz);
+            tool.Merge = 16;
+            tool.Clip = true;
+            tool.Animations = "";
+            tool.Cels = "682, 683";
+            Assert.True(tool.CanWrite);
+            await tool.WriteAsync();
+            Assert.True(tool.HasWritten);
+            Assert.StartsWith("Wrote 2 SVG cels of costume 2 (merge 16 + clip, from xBRZ) in ", tool.WriteSummary);
+            string folder = Directory.GetDirectories(Path.Combine(tool.Destination, "rooms"), "akos_*", SearchOption.AllDirectories).Single();
+            var written = Directory.GetFiles(folder).Select(Path.GetFileName).Order().ToArray();
+            Assert.Equal(["cel_682.svg", "cel_683.svg"], written);
+            Assert.Equal(4, Upscaler.ModScale(tool.Destination));
+            var svg = MMUCS.Core.Imaging.Vector.SvgCel.Load(Path.Combine(folder, "cel_682.svg"));
+            Assert.Equal(69, svg.PixelWidth);
+            Assert.Contains(svg.Fills, f => f.Clip != null);
         }
         finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
     }
