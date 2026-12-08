@@ -13,7 +13,7 @@ using MMUCS.Player.Rooms;
 using SkiaSharp;
 
 /// <summary>
-/// <c>mprobe trace COSTUME [ANIM…] [--cels N,N…] [--merge N] [--clip] [--no-thin-shadow] [--supersample] [--ink] [--ink-dark 0-1] [--ink-join PX] [--ink-smooth PX] [--ink-by-width] [--ink-widest PX] [--clean-up PX] [--corner-angle DEG] [--absorb] [--absorb-area PX²] [--absorb-mix LEVELS] [--detail-size PX] [--detail-keep 0-1] [--outline] [--outline-width PX] [--from xbrz|trace|coverage|depixel|nearest|esrgan|cugan|waifu2x|MOD] [--model NAME] [--prepass nearest|xbrz|trace|coverage|depixel[:N]] [--pin] [--pin-size PX] [--tolerance PX] [--contour] [--smooth PX] [--blend LEVELS] [--ramp-width N] [--cached] [--out MOD] [--scale N] [--png] [--svg-only] [--bench]</c>:
+/// <c>mprobe trace COSTUME [ANIM…] [--cels N,N…] [--merge N] [--clip] [--no-thin-shadow] [--supersample] [--ink] [--ink-dark 0-1] [--ink-join PX] [--ink-smooth PX] [--ink-by-width] [--ink-widest PX] [--clean-up PX] [--corner-angle DEG] [--absorb] [--absorb-area PX²] [--absorb-mix LEVELS] [--detail-size PX] [--detail-keep 0-1] [--outline] [--outline-width PX] [--line-art] [--line-width PX] [--widths] [--render DIR] [--from xbrz|trace|coverage|depixel|nearest|esrgan|cugan|waifu2x|MOD] [--model NAME] [--prepass nearest|xbrz|trace|coverage|depixel[:N]] [--pin] [--pin-size PX] [--tolerance PX] [--contour] [--smooth PX] [--blend LEVELS] [--ramp-width N] [--cached] [--out MOD] [--scale N] [--png] [--svg-only] [--bench]</c>:
 /// traces a costume's game cels
 /// into SVG cels (<see cref="CelTracer"/>, the subset <see cref="SvgCel"/> reads), their fills naming the costume's colours.
 /// With ANIM, only the cels those animations draw (every direction); with <c>--cels</c>, those; else every cel. Prints each
@@ -40,6 +40,10 @@ using SkiaSharp;
 /// <c>--blend LEVELS</c> and <c>--ramp-width N</c> are the coverage settings for game pixels (10 and 5).
 /// <c>--contour</c> traces sub-pixel edges (<see cref="CelTracer.Options.Contour"/>: boundaries moved to where the anti-aliasing puts them).
 /// <c>--cached</c> traces as the SVG cels tool does, through <see cref="TraceCache"/> (a trace or its fills done before are reused).
+/// <c>--line-art</c> traces the dark lines from the game's pixels as centrelines at one width (<see cref="LineArt"/>,
+/// <c>--line-width PX</c> or as measured), the colours meeting under them; <c>--widths</c> measures the lines' widths as drawn
+/// (<see cref="CostumeTracing.LineWidths(SvgCel, MMUCS.Core.Scumm.IndexedSurface, CelTracer.Options)"/>) and frame to frame; <c>--render DIR</c>
+/// writes each cel's pixels beside its SVG drawn by Skia. <c>sil px</c> is the pixels that come back in or out of the silhouette.
 /// <c>--tolerance PX</c> is <see cref="CelTracer.Options.Tolerance"/>: how far a fitted side may stray, in the traced
 /// picture's pixels (0.5; with <c>--from</c> at 4×, 1–2 smooths over an upscaler's small steps).
 /// </summary>
@@ -60,6 +64,8 @@ internal static class TraceCommand
         string detailSizeText = takeOption(a, "--detail-size"), detailKeepText = takeOption(a, "--detail-keep");
         string outlineWidthText = takeOption(a, "--outline-width");
         bool outline = a.Remove("--outline") | outlineWidthText != null;
+        string lineWidthText = takeOption(a, "--line-width"), renderDir = takeOption(a, "--render");
+        bool lineArt = a.Remove("--line-art") | lineWidthText != null, widths = a.Remove("--widths") | lineArt;
         bool inkByWidth = a.Remove("--ink-by-width");
         bool ink = a.Remove("--ink") | inkDarkText != null | inkJoinText != null | inkSmoothText != null | inkWidestText != null | inkByWidth;
         double Number(string text, string name, double fallback) => text == null ? fallback
@@ -80,7 +86,8 @@ internal static class TraceCommand
             absorb, Number(absorbAreaText, "--absorb-area", defaults.AbsorbArea), Number(absorbMixText, "--absorb-mix", defaults.AbsorbMix),
             Number(detailSizeText, "--detail-size", defaults.DetailSize), Number(detailKeepText, "--detail-keep", defaults.DetailKeep),
             outline, Number(outlineWidthText, "--outline-width", 0),
-            pin, pinText == null ? 1 : int.TryParse(pinText, out int ps) && ps >= 1 ? ps : throw new UsageException($"--pin-size {pinText}: a number of game pixels, 1 or over"));
+            pin, pinText == null ? 1 : int.TryParse(pinText, out int ps) && ps >= 1 ? ps : throw new UsageException($"--pin-size {pinText}: a number of game pixels, 1 or over"),
+            lineArt, Number(lineWidthText, "--line-width", 0));
         var from = fromText?.ToLowerInvariant() switch
         {
             null => CelSource.Game,
@@ -147,9 +154,12 @@ internal static class TraceCommand
 
         string fromName = from switch { CelSource.Game => "", CelSource.Esrgan or CelSource.Cugan or CelSource.Waifu2x => $", from {neural.Title} {modelText} at {scale}×", _ => $", from {fromText} at {scale}×" };
         Console.WriteLine($"costume {number} ({folder.Replace('\\', '/')}): {cels.Count} cels, traced to SVG ({options}{fromName}){(svgOnly ? "" : $" and to {scale}× PNG")}");
-        Console.WriteLine($"{"cel",-8}{"size",9}{"paths",6}{"svg B",8}{"png B",9}{"off px",8}{"drift",7}{"trace ms",9}");
+        Console.WriteLine($"{"cel",-8}{"size",9}{"paths",6}{"svg B",8}{"png B",9}{"off px",8}{"sil px",7}{"drift",7}{"trace ms",9}{(widths ? $"{"width",7}{"w iqr",7}{"w 10-90",8}{"game w",8}{"g iqr",7}{"g 10-90",8}" : "")}");
+        var celWidths = new List<double>();
+        var allWidths = new List<double>();
+        var gameWidths = new List<double>();
         long svgBytes = 0, pngBytes = 0, svgDeflated = 0, pngDeflated = 0, svgAll = 0, pngAll = 0;
-        int traced = 0, off = 0, opaque = 0;
+        int traced = 0, off = 0, opaque = 0, silhouetteOff = 0;
         var drifts = new List<double>();
         var traceTime = new Stopwatch();
         var benchCels = new List<(int Cel, SvgCel Svg, uint[] Png, int W, int H)>();
@@ -197,6 +207,7 @@ internal static class TraceCommand
 
                 // Back down to game pixels as the loader does, against the game's.
                 var (differ, count) = costume.Compare(svg, surface);
+                int edgeOff = costume.CompareSilhouette(svg, surface);
                 double drift = costume.Drift(svg, surface);
                 drifts.Add(drift);
                 svgBytes += bytes.Length;
@@ -207,14 +218,29 @@ internal static class TraceCommand
                 if (!svgOnly) pngAll += Deflated(png);
                 traced++;
                 off += differ;
+                silhouetteOff += edgeOff;
                 opaque += count;
-                Console.WriteLine($"{cel,-8}{$"{surface.Width}x{surface.Height}",9}{svg.Fills.Count,6}{bytes.Length,8}{png.Length,9}{differ,8}{drift,7:0.000}{ms,9:0.0}");
+                string widthText = "";
+                if (widths)
+                {
+                    // The ink lines' widths as drawn, beside the game's own.
+                    var mine = costume.LineWidths(svg, surface, options);
+                    var game = costume.LineWidths(surface, options);
+                    var (wm, wi, wd) = LineArt.Spread(mine);
+                    var (gm, gi, gd) = LineArt.Spread(game);
+                    if (!double.IsNaN(wm)) celWidths.Add(wm);
+                    allWidths.AddRange(mine);
+                    gameWidths.AddRange(game);
+                    widthText = $"{wm,7:0.00}{wi,7:0.00}{wd,8:0.00}{gm,8:0.00}{gi,7:0.00}{gd,8:0.00}";
+                }
+                Console.WriteLine($"{cel,-8}{$"{surface.Width}x{surface.Height}",9}{svg.Fills.Count,6}{bytes.Length,8}{png.Length,9}{differ,8}{edgeOff,7}{drift,7:0.000}{ms,9:0.0}{widthText}");
                 if (dir != null)
                 {
                     File.WriteAllText(Path.Combine(dir, $"cel_{cel:D3}.svg"), text);
                     if (writePng) File.WriteAllBytes(Path.Combine(dir, $"cel_{cel:D3}.png"), png);
                 }
                 if (bench && !svgOnly) benchCels.Add((cel, svg, big, bw, bh));
+                if (renderDir != null) Render(Path.Combine(renderDir, $"cel_{cel:D3}.png"), svg, argb, surface.Width, surface.Height, scale);
             }
         if (traced == 0) { Console.WriteLine("no cels to trace"); return 1; }
         svgDeflated = svgZip.Length;
@@ -224,16 +250,25 @@ internal static class TraceCommand
         else Console.WriteLine($"{traced} cels: SVG {svgBytes:N0} B ({svgAll:N0} B deflated one by one, {svgDeflated:N0} B as one stream); " +
                           $"{scale}× PNG {pngBytes:N0} B ({pngAll:N0} B deflated one by one): the SVGs are {100.0 * svgBytes / pngBytes:0}% of the PNGs raw, " +
                           $"{100.0 * svgAll / pngAll:0}% deflated");
-        Console.WriteLine($"back down to game pixels: {off} of {opaque} cel pixels differ ({100.0 * off / Math.Max(1, opaque):0.00}%)");
+        Console.WriteLine($"back down to game pixels: {off} of {opaque} cel pixels differ ({100.0 * off / Math.Max(1, opaque):0.00}%); {silhouetteOff} in or out of the silhouette ({100.0 * silhouetteOff / Math.Max(1, opaque):0.00}%)");
         double mean = drifts.Average(), sd = Math.Sqrt(drifts.Average(x => (x - mean) * (x - mean)));
         Console.WriteLine($"outline drift: mean {mean:0.000} px, sd {sd:0.000}, {drifts.Min():0.000}–{drifts.Max():0.000} px");
+        if (widths && celWidths.Count > 0)
+        {
+            var (am, ai, ad) = LineArt.Spread(allWidths);
+            var (gm, gi, gd) = LineArt.Spread(gameWidths);
+            double cm = celWidths.Average(), csd = Math.Sqrt(celWidths.Average(x => (x - cm) * (x - cm)));
+            double step = celWidths.Count < 2 ? 0 : celWidths.Zip(celWidths.Skip(1), (x, y) => Math.Abs(y - x)).Average();
+            Console.WriteLine($"line width: median {am:0.00} px, quartiles {ai:0.00} apart, 10th–90th centiles {ad:0.00} apart; the game's pixels {gm:0.00} px, {gi:0.00} and {gd:0.00} apart");
+            Console.WriteLine($"line width frame to frame: each cel's median {celWidths.Min():0.00}–{celWidths.Max():0.00} px, sd {csd:0.000}, mean change from one cel to the next {step:0.000} px");
+        }
         if (dir != null) Console.WriteLine($"wrote {traced} SVGs{(writePng ? " and PNGs" : "")} to {dir}");
         if (bench && svgOnly) Console.WriteLine("--bench needs the PNGs --svg-only leaves out");
         else if (bench) Bench(benchCels, scale);
         return 0;
     }
 
-    private const string Usage = "trace COSTUME [ANIM…] [--cels N,N…] [--merge N] [--clip] [--no-thin-shadow] [--supersample] [--ink] [--ink-dark 0-1] [--ink-join PX] [--ink-smooth PX] [--ink-by-width] [--ink-widest PX] [--clean-up PX] [--corner-angle DEG] [--absorb] [--absorb-area PX²] [--absorb-mix LEVELS] [--detail-size PX] [--detail-keep 0-1] [--outline] [--outline-width PX] [--from xbrz|trace|coverage|depixel|nearest|esrgan|cugan|waifu2x|MOD] [--model NAME] [--prepass nearest|xbrz|trace|coverage|depixel[:N]] [--pin] [--pin-size PX] [--tolerance PX] [--contour] [--smooth PX] [--blend LEVELS] [--ramp-width N] [--cached] [--out MOD] [--scale N] [--png] [--svg-only] [--bench]";
+    private const string Usage = "trace COSTUME [ANIM…] [--cels N,N…] [--merge N] [--clip] [--no-thin-shadow] [--supersample] [--ink] [--ink-dark 0-1] [--ink-join PX] [--ink-smooth PX] [--ink-by-width] [--ink-widest PX] [--clean-up PX] [--corner-angle DEG] [--absorb] [--absorb-area PX²] [--absorb-mix LEVELS] [--detail-size PX] [--detail-keep 0-1] [--outline] [--outline-width PX] [--line-art] [--line-width PX] [--widths] [--render DIR] [--from xbrz|trace|coverage|depixel|nearest|esrgan|cugan|waifu2x|MOD] [--model NAME] [--prepass nearest|xbrz|trace|coverage|depixel[:N]] [--pin] [--pin-size PX] [--tolerance PX] [--contour] [--smooth PX] [--blend LEVELS] [--ramp-width N] [--cached] [--out MOD] [--scale N] [--png] [--svg-only] [--bench]";
 
     private static byte[] Png(uint[] argb, int w, int h)
     {
@@ -246,6 +281,27 @@ internal static class TraceCommand
         using var ms = new MemoryStream();
         PngWriter.Write(ms, w, h, rgba);
         return ms.ToArray();
+    }
+
+    /// <summary>The game's pixels at the scale beside the SVG drawn by Skia (antialiased, as the game window draws it), on grey, to a PNG.</summary>
+    private static void Render(string file, SvgCel svg, uint[] argb, int w, int h, int scale)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(file)));
+        int bw = w * scale, bh = h * scale;
+        using var bitmap = new SKBitmap(bw * 2 + scale, bh);
+        using (var canvas = new SKCanvas(bitmap))
+        {
+            canvas.Clear(new SKColor(0xFFB0B0B0));
+            var big = CostumeTracing.Repeat(argb, w, h, scale);
+            var rgba = new byte[big.Length * 4];
+            for (int i = 0; i < big.Length; i++)
+                (rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2], rgba[i * 4 + 3]) = ((byte)(big[i] >> 16), (byte)(big[i] >> 8), (byte)big[i], (byte)(big[i] >> 24));
+            using var image = SKImage.FromPixelCopy(new SKImageInfo(bw, bh, SKColorType.Rgba8888, SKAlphaType.Unpremul), rgba, bw * 4);
+            canvas.DrawImage(image, 0, 0);
+            new SvgCelArt(svg, scale).Draw(canvas, SKMatrix.CreateTranslation(bw + scale, 0));
+        }
+        using var data = bitmap.Encode(SKEncodedImageFormat.Png, 100);
+        File.WriteAllBytes(file, data.ToArray());
     }
 
     private static long Deflated(byte[] bytes)
