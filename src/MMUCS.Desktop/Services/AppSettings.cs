@@ -243,4 +243,6 @@ public sealed class SvgCelsSettings
     public double AbsorbMix { get; set; } = 24;
     public double DetailSize { get; set; }
     public double DetailKeep { get; set; } = 0.25;
+    public bool Outline { get; set; }
+    public double OutlineWidth { get; set; }
 }

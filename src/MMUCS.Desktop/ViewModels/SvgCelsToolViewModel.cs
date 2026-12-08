@@ -85,6 +85,7 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
             (Ink, InkDarkness, InkJoin, InkSmooth, Zoom) = (m.Ink, m.InkDarkness, m.InkJoin, m.InkSmooth, m.Zoom);
             (InkByWidth, InkWidest, ShowPoints, CleanUp, CornerAngle) = (m.InkByWidth, m.InkWidest, m.ShowPoints, m.CleanUp, m.CornerAngle);
             (Absorb, AbsorbArea, AbsorbMix, DetailSize, DetailKeep) = (m.Absorb, m.AbsorbArea, m.AbsorbMix, m.DetailSize, m.DetailKeep);
+            (Outline, OutlineWidth) = (m.Outline, m.OutlineWidth);
         }
         Esrgan = new NeuralUpscalerViewModel(parent, NeuralUpscaler.Esrgan, "realesrgan-x4plus-anime",
             (() => settings?.ModdingEsrganProgram, v => Save(s => s.ModdingEsrganProgram = v)),
@@ -215,7 +216,7 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
             Blend = Blend, RampWidth = (int)(RampWidth ?? 5), Ink = Ink, InkDarkness = InkDarkness, InkJoin = InkJoin,
             InkSmooth = InkSmooth, Zoom = Zoom, InkByWidth = InkByWidth, InkWidest = InkWidest, ShowPoints = ShowPoints,
             CleanUp = CleanUp, CornerAngle = CornerAngle, Absorb = Absorb, AbsorbArea = AbsorbArea, AbsorbMix = AbsorbMix,
-            DetailSize = DetailSize, DetailKeep = DetailKeep,
+            DetailSize = DetailSize, DetailKeep = DetailKeep, Outline = Outline, OutlineWidth = OutlineWidth,
         };
     }
 
@@ -296,6 +297,14 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
     public partial double DetailSize { get; set; }
 
     public bool UsesDetail => DetailSize > 0;
+
+    /// <summary>Outline (<see cref="CelTracer.Options.Outline"/>): one ring of one width round the silhouette, <see cref="OutlineWidth"/> game pixels (0 as measured).</summary>
+    [ObservableProperty] public partial bool Outline { get; set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(OutlineWidthText))]
+    public partial double OutlineWidth { get; set; }
+
+    public string OutlineWidthText => OutlineWidth > 0 ? OutlineWidth.ToString("0.00") : "auto";
     [ObservableProperty] public partial double DetailKeep { get; set; } = new CelTracer.Options().DetailKeep;
 
     /// <summary>Absorb blends (<see cref="CelTracer.Options.Absorb"/>): an edge's in-between colours given to the colours either side; clusters up to <see cref="AbsorbArea"/> square game pixels (or thin ones), within <see cref="AbsorbMix"/> RGB levels of a mix.</summary>
@@ -372,6 +381,8 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
     partial void OnAbsorbChanged(bool value) => SchedulePreview();
     partial void OnDetailSizeChanged(double value) => SchedulePreview();
     partial void OnDetailKeepChanged(double value) => SchedulePreview();
+    partial void OnOutlineChanged(bool value) => SchedulePreview();
+    partial void OnOutlineWidthChanged(double value) => SchedulePreview();
     partial void OnAbsorbAreaChanged(double value) => SchedulePreview();
     partial void OnAbsorbMixChanged(double value) => SchedulePreview();
     partial void OnShowPointsChanged(bool value)
@@ -525,7 +536,7 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
             _ => (int)(Scale ?? 4),
         };
         return new Settings((int)(Costume ?? 0), (int)(Cel ?? 0), Source?.Source ?? CelSource.Game, scale, ModFolder, Neural?.Program,
-                            Neural?.Model?.Name, new CelTracer.Options((int)(Merge ?? 0), Clip, Tolerance, DropThinShadow, Supersample, Ink, InkDarkness, InkJoin, InkSmooth, Contour, Smooth, Blend, (int)(RampWidth ?? 5), InkByWidth, InkWidest, CleanUp, CornerAngle, Absorb, AbsorbArea, AbsorbMix, DetailSize, DetailKeep), Frame);
+                            Neural?.Model?.Name, new CelTracer.Options((int)(Merge ?? 0), Clip, Tolerance, DropThinShadow, Supersample, Ink, InkDarkness, InkJoin, InkSmooth, Contour, Smooth, Blend, (int)(RampWidth ?? 5), InkByWidth, InkWidest, CleanUp, CornerAngle, Absorb, AbsorbArea, AbsorbMix, DetailSize, DetailKeep, Outline, OutlineWidth), Frame);
     }
 
 
@@ -592,6 +603,9 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
         }
         return picture;
     }
+
+    /// <summary>How many cels an export gives a neural upscaler in one run.</summary>
+    private const int NeuralBatch = 12;
 
     /// <summary>Cels upscaled by the neural upscaler <paramref name="s"/> names, in one run.</summary>
     private static List<uint[]> UpscaleNeural(Settings s, CostumeTracing costume, IReadOnlyList<IndexedSurface> cels, CancellationToken cancel)
@@ -912,14 +926,10 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
                     var list = cels.Select(c => (Cel: c, Surface: costume.Cel(c, s.Options))).Where(c => c.Surface != null).ToList();
                     if (list.Count == 0) continue;
                     string what = numbers.Count == 1 ? "" : $"Costume {number} ({k + 1} of {numbers.Count}): ";
-                    // A neural upscaler does a costume's cels in one go (it loads its model each run).
-                    Dictionary<int, uint[]> upscaled = null;
-                    if (CostumeTracing.NeuralOf(s.Source) is { } upscaling)
-                    {
-                        report.Report((0, list.Count, $"{what}upscaling {list.Count} cels with {upscaling.Title}"));
-                        var pictures = UpscaleNeural(s, costume, [.. list.Select(c => c.Surface)], cts.Token);
-                        upscaled = list.Select((c, i) => (c.Cel, pictures[i])).ToDictionary(x => x.Cel, x => x.Item2);
-                    }
+                    // A neural upscaler does a costume's cels a batch at a time (it loads its model each run, so not one by one;
+                    // not all at once either, which kept the GPU busy for minutes before the first cel showed).
+                    var upscaling = CostumeTracing.NeuralOf(s.Source);
+                    var upscaled = new Dictionary<int, uint[]>();
                     if (!modJson)
                     {
                         Directory.CreateDirectory(dest);
@@ -936,8 +946,15 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
                     {
                         cts.Token.ThrowIfCancellationRequested();
                         var (n, surface) = list[i];
+                        if (upscaling != null && !upscaled.ContainsKey(n))
+                        {
+                            var batch = list.Skip(i).Take(NeuralBatch).ToList();
+                            report.Report((i, list.Count, $"{what}upscaling cels {batch[0].Cel}–{batch[^1].Cel} with {upscaling.Title}"));
+                            var pictures = UpscaleNeural(s, costume, [.. batch.Select(c => c.Surface)], cts.Token);
+                            for (int b = 0; b < batch.Count; b++) upscaled[batch[b].Cel] = pictures[b];
+                        }
                         uint[] picture;
-                        try { picture = upscaled != null ? upscaled[n] : MakePicture(s with { Costume = number, Cel = n }, costume, surface, cts.Token); }
+                        try { picture = upscaling != null && upscaled.Remove(n, out var up) ? up : MakePicture(s with { Costume = number, Cel = n }, costume, surface, cts.Token); }
                         catch (Exception ex) when (ex is IOException or InvalidDataException)
                         {
                             skipped++;

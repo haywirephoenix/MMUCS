@@ -421,6 +421,16 @@
             </Grid>
             <TextBlock Classes="hint" Text="Lets Smooth and Clean up be strong on long edges (arms, legs, hair) while small shapes (an eye, a mouth, an eyebrow) keep their shape: an edge by a shape shorter than Details gets that share of the smoothing (half as long, half as much), never less than Keep. 10 suits a character's face." />
 
+            <CheckBox Content="Outline: one solid outline of one width round the character" IsChecked="{Binding Svg.Outline}" />
+            <TextBlock Classes="hint" Text="Draws the silhouette's edge as one ring in the outline colour, over the colours, so it has no gaps and no thick and thin. Its width is measured from the cel's own outline (how far the outline colour runs in from the edge), or set below." />
+            <Grid ColumnDefinitions="Auto,8,*,8,60" IsVisible="{Binding Svg.Outline}">
+              <TextBlock Classes="label" Text="Width" />
+              <Slider Grid.Column="2" Value="{Binding Svg.OutlineWidth}" Minimum="0" Maximum="4" SmallChange="0.25" LargeChange="0.5"
+                      TickFrequency="0.25" IsSnapToTickEnabled="True"
+                      ToolTip.Tip="The outline's width in game pixels; 0 measures each cel's own." />
+              <TextBlock Grid.Column="4" Classes="label" Text="{Binding Svg.OutlineWidthText}" />
+            </Grid>
+
             <CheckBox Content="Absorb blends: an edge's in-between colours go to the colours either side" IsChecked="{Binding Svg.Absorb}" />
             <TextBlock Classes="hint" Text="A model keeps an edge's anti-aliasing as little blocks and stripes of in-between colours. Each small or thin cluster of colours that are a mix of two commoner ones is shared out among the colours round it, each pixel to the one it leans toward, so the edge falls where the ramp puts it. A cluster beside one colour goes to it only at the outline. Lines and details in colours that are no mix stay." />
             <Grid ColumnDefinitions="Auto,8,*,8,40" RowDefinitions="Auto,4,Auto" IsVisible="{Binding Svg.Absorb}">
