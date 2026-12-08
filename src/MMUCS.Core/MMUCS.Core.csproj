@@ -11,6 +11,7 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="MMUCS.Desktop.Tests" />
+    <InternalsVisibleTo Include="MMUCS.Runtime.Tests" />
   </ItemGroup>
   <ItemGroup>
     <!-- Names for the game's script variables (contributed over time; see the README). -->

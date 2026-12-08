@@ -73,17 +73,31 @@ public sealed class AkosShadow
             else
                 for (int k = 0; k < 3; k++) _light[o + k] = (byte)(255 - (255 - _light[o + k]) * (255 - gains[f + k]) / 255);
             _anyLight = true;
+            // Its other channels may darken: the verb coin's tables 2–4 brighten red and green and take the blue
+            // out, so the coin is gold over any colour; those go in the shadow layer as a darkening table's do.
+            byte r = gains[f] != 0 ? (byte)255 : Factors[f], g = gains[f + 1] != 0 ? (byte)255 : Factors[f + 1],
+                b = gains[f + 2] != 0 ? (byte)255 : Factors[f + 2];
+            if (r != 255 || g != 255 || b != 255) Multiply(o, r, g, b);
             return;
         }
+        Multiply(o, Factors[f], Factors[f + 1], Factors[f + 2]);
+    }
+
+    private void Multiply(int o, byte r, byte g, byte b)
+    {
         if (_layer[o + 3] == 0)
         {
-            _layer[o] = Factors[f];
-            _layer[o + 1] = Factors[f + 1];
-            _layer[o + 2] = Factors[f + 2];
+            _layer[o] = r;
+            _layer[o + 1] = g;
+            _layer[o + 2] = b;
             _layer[o + 3] = 255;
         }
         else
-            for (int k = 0; k < 3; k++) _layer[o + k] = (byte)(_layer[o + k] * Factors[f + k] / 255);
+        {
+            _layer[o] = (byte)(_layer[o] * r / 255);
+            _layer[o + 1] = (byte)(_layer[o + 1] * g / 255);
+            _layer[o + 2] = (byte)(_layer[o + 2] * b / 255);
+        }
         _any = true;
     }
 
