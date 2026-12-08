@@ -13,7 +13,7 @@ using MMUCS.Player.Rooms;
 using SkiaSharp;
 
 /// <summary>
-/// <c>mprobe trace COSTUME [ANIM…] [--cels N,N…] [--merge N] [--clip] [--no-thin-shadow] [--supersample] [--ink] [--ink-dark 0-1] [--ink-join PX] [--ink-smooth PX] [--from xbrz|trace|nearest|esrgan|cugan|MOD] [--model NAME] [--tolerance PX] [--out MOD] [--scale N] [--png] [--svg-only] [--bench]</c>:
+/// <c>mprobe trace COSTUME [ANIM…] [--cels N,N…] [--merge N] [--clip] [--no-thin-shadow] [--supersample] [--ink] [--ink-dark 0-1] [--ink-join PX] [--ink-smooth PX] [--ink-by-width] [--ink-widest PX] [--from xbrz|trace|coverage|nearest|esrgan|cugan|waifu2x|MOD] [--model NAME] [--tolerance PX] [--contour] [--smooth PX] [--blend LEVELS] [--ramp-width N] [--cached] [--out MOD] [--scale N] [--png] [--svg-only] [--bench]</c>:
 /// traces a costume's game cels
 /// into SVG cels (<see cref="CelTracer"/>, the subset <see cref="SvgCel"/> reads), their fills naming the costume's colours.
 /// With ANIM, only the cels those animations draw (every direction); with <c>--cels</c>, those; else every cel. Prints each
@@ -36,6 +36,10 @@ using SkiaSharp;
 /// (<see cref="NeuralUpscaler.Esrgan"/>, installed from the Modding Tools or on the PATH) on every cel at once, with <c>--model</c>
 /// (realesrgan-x4plus-anime by default), and <c>cugan</c> Real-CUGAN (<see cref="NeuralUpscaler.Cugan"/>; its models are a
 /// set and a denoise level, "se conservative" by default, "pro no-denoise" and so on). The PNG column is then that picture. The costume's side is <see cref="CostumeTracing"/>.
+/// <c>--smooth PX</c> smooths every fill's edges that far (game pixels) before fitting (<see cref="CelTracer.Options.Smooth"/>);
+/// <c>--blend LEVELS</c> and <c>--ramp-width N</c> are the coverage settings for game pixels (10 and 5).
+/// <c>--contour</c> traces sub-pixel edges (<see cref="CelTracer.Options.Contour"/>: boundaries moved to where the anti-aliasing puts them).
+/// <c>--cached</c> traces as the SVG cels tool does, through <see cref="TraceCache"/> (a trace or its fills done before are reused).
 /// <c>--tolerance PX</c> is <see cref="CelTracer.Options.Tolerance"/>: how far a fitted side may stray, in the traced
 /// picture's pixels (0.5; with <c>--from</c> at 4×, 1–2 smooths over an upscaler's small steps).
 /// </summary>
@@ -46,39 +50,46 @@ internal static class TraceCommand
         string celsText = takeOption(a, "--cels"), outDir = takeOption(a, "--out"), scaleText = takeOption(a, "--scale");
         string mergeText = takeOption(a, "--merge"), fromText = takeOption(a, "--from"), toleranceText = takeOption(a, "--tolerance");
         string modelText = takeOption(a, "--model");
+        string smoothText = takeOption(a, "--smooth"), blendText = takeOption(a, "--blend"), rampText = takeOption(a, "--ramp-width");
         string inkDarkText = takeOption(a, "--ink-dark"), inkJoinText = takeOption(a, "--ink-join"), inkSmoothText = takeOption(a, "--ink-smooth");
-        bool ink = a.Remove("--ink") | inkDarkText != null | inkJoinText != null | inkSmoothText != null;
+        string inkWidestText = takeOption(a, "--ink-widest");
+        bool inkByWidth = a.Remove("--ink-by-width");
+        bool ink = a.Remove("--ink") | inkDarkText != null | inkJoinText != null | inkSmoothText != null | inkWidestText != null | inkByWidth;
         double Number(string text, string name, double fallback) => text == null ? fallback
             : double.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double v) && v >= 0 ? v
             : throw new UsageException($"{name} {text}: a number, 0 or over");
         bool writePng = a.Remove("--png"), bench = a.Remove("--bench"), clip = a.Remove("--clip"), svgOnly = a.Remove("--svg-only");
-        bool dropThinShadow = a.Remove("--no-thin-shadow"), supersample = a.Remove("--supersample");
+        bool dropThinShadow = a.Remove("--no-thin-shadow"), supersample = a.Remove("--supersample"), useCache = a.Remove("--cached"), contour = a.Remove("--contour");
         int merge = mergeText == null ? 0 : int.TryParse(mergeText, out int mg) && mg > 0 ? mg : throw new UsageException($"--merge {mergeText}: a number of pixels over 0");
         double tolerance = toleranceText == null ? CelTracer.Tolerance
             : double.TryParse(toleranceText, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double tl) && tl > 0 ? tl
             : throw new UsageException($"--tolerance {toleranceText}: pixels over 0");
         var defaults = new CelTracer.Options();
         var options = new CelTracer.Options(merge, clip, tolerance, dropThinShadow, supersample, ink,
-            Number(inkDarkText, "--ink-dark", defaults.InkDarkness), Number(inkJoinText, "--ink-join", defaults.InkJoin), Number(inkSmoothText, "--ink-smooth", defaults.InkSmooth));
+            Number(inkDarkText, "--ink-dark", defaults.InkDarkness), Number(inkJoinText, "--ink-join", defaults.InkJoin), Number(inkSmoothText, "--ink-smooth", defaults.InkSmooth), contour,
+            Number(smoothText, "--smooth", 0), Number(blendText, "--blend", defaults.Blend), (int)Number(rampText, "--ramp-width", defaults.RampWidth),
+            inkByWidth, Number(inkWidestText, "--ink-widest", defaults.InkWidest));
         var from = fromText?.ToLowerInvariant() switch
         {
             null => CelSource.Game,
             "nearest" => CelSource.Nearest,
             "xbrz" => CelSource.Xbrz,
             "trace" => CelSource.PixelTracer,
+            "coverage" => CelSource.Coverage,
             "esrgan" => CelSource.Esrgan,
             "cugan" => CelSource.Cugan,
-            _ => Directory.Exists(fromText) ? CelSource.Mod : throw new UsageException($"--from {fromText}: xbrz, trace, nearest, esrgan, cugan, or a hi-res mod's folder"),
+            "waifu2x" => CelSource.Waifu2x,
+            _ => Directory.Exists(fromText) ? CelSource.Mod : throw new UsageException($"--from {fromText}: xbrz, trace, coverage, nearest, esrgan, cugan, or a hi-res mod's folder"),
         };
         if (from == CelSource.Mod && scaleText == null) scaleText = (Upscaler.ModScale(fromText) ?? 0).ToString();
         if (svgOnly && writePng) throw new UsageException("--png needs the PNGs --svg-only leaves out");
         int scale = scaleText == null ? 4 : int.TryParse(scaleText, out int s) && s > 1 ? s : throw new UsageException($"--scale {scaleText}: a whole number over 1");
         string esrgan = null;
-        var neural = from switch { CelSource.Esrgan => NeuralUpscaler.Esrgan, CelSource.Cugan => NeuralUpscaler.Cugan, _ => null };
+        var neural = CostumeTracing.NeuralOf(from);
         if (neural != null)
         {
             esrgan = neural.Find() ?? throw new UsageException($"--from {fromText}: no {neural.ProgramName} in {neural.InstallFolder} or on the PATH (install it from the Modding Tools' SVG cels)");
-            modelText ??= from == CelSource.Cugan ? "se conservative" : "realesrgan-x4plus-anime";
+            modelText ??= from switch { CelSource.Cugan => "se conservative", CelSource.Waifu2x => "cunet denoise1x", _ => "realesrgan-x4plus-anime" };
             if (!neural.Models(esrgan).Any(m => m.Name == modelText))
                 throw new UsageException($"--model {modelText}: {neural.Title} has {string.Join(", ", neural.Models(esrgan))}");
         }
@@ -117,7 +128,7 @@ internal static class TraceCommand
             else GameMods.SetScale(outDir, scale);
         }
 
-        string fromName = from switch { CelSource.Game => "", CelSource.Esrgan or CelSource.Cugan => $", from {neural.Title} {modelText} at {scale}×", _ => $", from {fromText} at {scale}×" };
+        string fromName = from switch { CelSource.Game => "", CelSource.Esrgan or CelSource.Cugan or CelSource.Waifu2x => $", from {neural.Title} {modelText} at {scale}×", _ => $", from {fromText} at {scale}×" };
         Console.WriteLine($"costume {number} ({folder.Replace('\\', '/')}): {cels.Count} cels, traced to SVG ({options}{fromName}){(svgOnly ? "" : $" and to {scale}× PNG")}");
         Console.WriteLine($"{"cel",-8}{"size",9}{"paths",6}{"svg B",8}{"png B",9}{"off px",8}{"drift",7}{"trace ms",9}");
         long svgBytes = 0, pngBytes = 0, svgDeflated = 0, pngDeflated = 0, svgAll = 0, pngAll = 0;
@@ -140,10 +151,10 @@ internal static class TraceCommand
                 byte[] sourcePng = null;
                 switch (from)
                 {
-                    case CelSource.Nearest or CelSource.Xbrz or CelSource.PixelTracer:
-                        source = CostumeTracing.Upscale(argb, surface.Width, surface.Height, from, scale);
+                    case CelSource.Nearest or CelSource.Xbrz or CelSource.PixelTracer or CelSource.Coverage:
+                        source = CostumeTracing.Upscale(argb, surface.Width, surface.Height, from, scale, options);
                         break;
-                    case CelSource.Esrgan or CelSource.Cugan:
+                    case CelSource.Esrgan or CelSource.Cugan or CelSource.Waifu2x:
                         source = upscaled[cel];
                         break;
                     case CelSource.Mod:
@@ -158,7 +169,7 @@ internal static class TraceCommand
                         (source, sourcePng) = (picture.ToArgb(), File.ReadAllBytes(file));
                         break;
                 }
-                var svg = costume.Trace(surface, source, scale, options);
+                var svg = useCache ? costume.TraceCached(surface, source, scale, options).Svg : costume.Trace(surface, source, scale, options);
                 string text = costume.Write(svg, scale);
                 double ms = traceTime.Elapsed.TotalMilliseconds;
                 var bytes = System.Text.Encoding.UTF8.GetBytes(text);
@@ -205,7 +216,7 @@ internal static class TraceCommand
         return 0;
     }
 
-    private const string Usage = "trace COSTUME [ANIM…] [--cels N,N…] [--merge N] [--clip] [--no-thin-shadow] [--supersample] [--ink] [--ink-dark 0-1] [--ink-join PX] [--ink-smooth PX] [--from xbrz|trace|nearest|esrgan|cugan|MOD] [--model NAME] [--tolerance PX] [--out MOD] [--scale N] [--png] [--svg-only] [--bench]";
+    private const string Usage = "trace COSTUME [ANIM…] [--cels N,N…] [--merge N] [--clip] [--no-thin-shadow] [--supersample] [--ink] [--ink-dark 0-1] [--ink-join PX] [--ink-smooth PX] [--ink-by-width] [--ink-widest PX] [--from xbrz|trace|coverage|nearest|esrgan|cugan|waifu2x|MOD] [--model NAME] [--tolerance PX] [--contour] [--smooth PX] [--blend LEVELS] [--ramp-width N] [--cached] [--out MOD] [--scale N] [--png] [--svg-only] [--bench]";
 
     private static byte[] Png(uint[] argb, int w, int h)
     {
