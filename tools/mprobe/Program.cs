@@ -37,7 +37,7 @@ usage: mprobe [--game FILE] COMMAND ...
   costume N [ANIM …] [--dir D]
                        A costume's chores (AKCH) per animation and direction with their limbs; with ANIM each
                        limb's AKSQ steps: the cels a step draws (place and size from the actor) or the op.
-  trace COSTUME [ANIM …] [--cels N,N…] [--merge N] [--clip] [--from xbrz|trace|nearest|esrgan|MOD] [--model NAME] [--tolerance PX] [--out MOD] [--scale N] [--png] [--svg-only] [--bench]
+  trace COSTUME [ANIM …] [--cels N,N…] [--merge N] [--clip] [--no-thin-shadow] [--supersample] [--ink] [--ink-dark 0-1] [--ink-join PX] [--ink-smooth PX] [--from xbrz|trace|nearest|esrgan|cugan|MOD] [--model NAME] [--tolerance PX] [--out MOD] [--scale N] [--png] [--svg-only] [--bench]
                        Traces a costume's cels (those ANIM draws, --cels, or all) into SVG cels whose fills name
                        the costume's colours; prints sizes against the same cels traced to N× PNG, how the SVGs
                        come back down to game pixels and how far their outlines drift; --out writes a hi-res mod.
