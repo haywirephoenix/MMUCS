@@ -69,6 +69,13 @@ public sealed class AppSettings
     public string ModdingIconsFolder { get; set; }
     public string ModdingIconsMethod { get; set; }
 
+    // Modding tools: the SVG cels tool's picture source (a CelSource name) and mod folder, and Real-ESRGAN's program
+    // (null: the installed copy or one on the PATH) and model.
+    public string ModdingSvgSource { get; set; }
+    public string ModdingSvgModFolder { get; set; }
+    public string ModdingEsrganProgram { get; set; }
+    public string ModdingEsrganModel { get; set; }
+
     // Export wizard
     public string LastExportFolder { get; set; }
     public bool ExportBackgrounds { get; set; } = true;

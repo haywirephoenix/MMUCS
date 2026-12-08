@@ -14,7 +14,7 @@ using MMUCS.Player.Mods;
 
 namespace MMUCS.Desktop.ViewModels;
 
-public enum ModdingTool { Backgrounds = 0, Actors = 1, Icons = 2, CheckMods = 3 }
+public enum ModdingTool { Backgrounds = 0, Actors = 1, Icons = 2, SvgCels = 3, CheckMods = 4 }
 
 public sealed partial class ModdingToolItem(ModdingTool tool, string title, string summary) : ObservableObject
 {
@@ -46,7 +46,8 @@ public sealed record ModCheckRow(string Title, string Subtitle, ModCheck.Level L
 /// The Modding Tools window (Window ▸ Modding tools): a tool list on the left, the tool on the right. Backgrounds sorts
 /// a folder of upscaled backgrounds into a hi-res mod with <see cref="BackgroundMatcher"/> (a dry run to review, then
 /// Write); Actors does the same for upscaled costume cels (<see cref="ActorsToolViewModel"/>); Icons upscales a mod's game-size
-/// pictures in place (<see cref="IconsToolViewModel"/>); Check mods shows <see cref="ModCheck"/> for the mods beside the game.
+/// pictures in place (<see cref="IconsToolViewModel"/>); SVG cels traces costume cels into vector art with a live preview
+/// (<see cref="SvgCelsToolViewModel"/>); Check mods shows <see cref="ModCheck"/> for the mods beside the game.
 /// </summary>
 public sealed partial class ModdingToolsViewModel : ObservableObject
 {
@@ -66,16 +67,18 @@ public sealed partial class ModdingToolsViewModel : ObservableObject
         new(ModdingTool.Backgrounds, "Backgrounds", "Upscaled backgrounds into a hi-res mod"),
         new(ModdingTool.Actors, "Actors", "Upscaled costume cels into a hi-res mod"),
         new(ModdingTool.Icons, "Icons", "Upscale a mod's icons and verb coin"),
+        new(ModdingTool.SvgCels, "SVG cels", "Trace costume cels into vector art"),
         new(ModdingTool.CheckMods, "Check mods", "What each mod replaces, and what's wrong"),
     ];
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsBackgrounds), nameof(IsActors), nameof(IsIcons), nameof(IsCheckMods))]
+    [NotifyPropertyChangedFor(nameof(IsBackgrounds), nameof(IsActors), nameof(IsIcons), nameof(IsSvgCels), nameof(IsCheckMods))]
     public partial ModdingToolItem SelectedTool { get; set; }
 
     public bool IsBackgrounds => SelectedTool?.Tool == ModdingTool.Backgrounds;
     public bool IsActors => SelectedTool?.Tool == ModdingTool.Actors;
     public bool IsIcons => SelectedTool?.Tool == ModdingTool.Icons;
+    public bool IsSvgCels => SelectedTool?.Tool == ModdingTool.SvgCels;
     public bool IsCheckMods => SelectedTool?.Tool == ModdingTool.CheckMods;
 
     /// <summary>The Actors tool.</summary>
@@ -83,6 +86,9 @@ public sealed partial class ModdingToolsViewModel : ObservableObject
 
     /// <summary>The Icons tool.</summary>
     public IconsToolViewModel Icons { get; }
+
+    /// <summary>The SVG cels tool.</summary>
+    public SvgCelsToolViewModel Svg { get; }
 
     // ── Shared progress ─────────────────────────────────────────────────────
 
@@ -166,6 +172,7 @@ public sealed partial class ModdingToolsViewModel : ObservableObject
         DestinationFolder = DefaultDestination;
         Actors = new ActorsToolViewModel(this, root, settings);
         Icons = new IconsToolViewModel(this, settings);
+        Svg = new SvgCelsToolViewModel(this, root, settings);
         SelectedTool = Tools[(int)start];
     }
 
@@ -173,12 +180,15 @@ public sealed partial class ModdingToolsViewModel : ObservableObject
     {
         // Check mods runs the first time it's shown; Check runs it again.
         if (value?.Tool == ModdingTool.CheckMods && !_checkedOnce && CanCheck) _ = CheckAsync();
+        // SVG cels traces its cel the first time it's shown, and again as its settings change.
+        if (value?.Tool == ModdingTool.SvgCels && Svg?.Preview == null && _root != null) _ = Svg.RefreshAsync();
     }
 
     partial void OnIsBusyChanged(bool value)
     {
         Actors?.BusyChanged();
         Icons?.BusyChanged();
+        Svg?.BusyChanged();
     }
 
     partial void OnSourceFolderChanged(string value) => ForgetStaleMatch();

@@ -44,6 +44,30 @@ public partial class ModdingToolsWindow : Window
         if (await PickFolderAsync("Mod folder to upscale", start) is { } path) Vm.Icons.ModFolder = path;
     }
 
+    private async void OnBrowseSvgMod(object sender, RoutedEventArgs e)
+    {
+        string start = Directory.Exists(Vm.Svg.ModFolder ?? "") ? Vm.Svg.ModFolder : Vm.ModsFolder;
+        if (await PickFolderAsync("Hi-res mod with cel PNGs", start) is { } path) Vm.Svg.ModFolder = path;
+    }
+
+    private async void OnBrowseSvgDestination(object sender, RoutedEventArgs e)
+    {
+        string start = Directory.Exists(Vm.Svg.Destination ?? "") ? Vm.Svg.Destination : Vm.ModsFolder;
+        if (await PickFolderAsync("Mod folder to write", start) is { } path) Vm.Svg.Destination = path;
+    }
+
+    private async void OnOpenSvgDestination(object sender, RoutedEventArgs e) => await OpenFolderAsync(Vm.Svg.Destination);
+
+    private async void OnChooseEsrgan(object sender, RoutedEventArgs e)
+    {
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Real-ESRGAN's program (realesrgan-ncnn-vulkan, its models folder beside it)",
+            AllowMultiple = false,
+        });
+        if (files.Count > 0 && files[0].TryGetLocalPath() is { } path) Vm.Svg.ChooseProgram(path);
+    }
+
     private async void OnOpenIconsFolder(object sender, RoutedEventArgs e) => await OpenFolderAsync(Vm.Icons.ModFolder);
 
     private async void OnOpenActorsDestination(object sender, RoutedEventArgs e) => await OpenFolderAsync(Vm.Actors.DestinationFolder);

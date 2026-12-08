@@ -316,6 +316,120 @@
       </Border>
     </Grid>
 
+    <!-- SVG cels -->
+    <Grid Grid.Column="1" Margin="24,18,24,8" RowDefinitions="Auto,*" IsVisible="{Binding IsSvgCels}">
+      <StackPanel Spacing="6">
+        <TextBlock Classes="h1" Text="SVG cels" />
+        <TextBlock Classes="hint"
+                   Text="Traces costume cels into SVG cels: vector art a hi-res mod can ship, drawn smooth at any size and filled live in the game's colours. Pick a cel and how to trace it, and the preview follows: the game's pixels, the picture traced, and the SVG. The tracer follows the picture's edges, so a smooth upscale first (xBRZ, Real-ESRGAN, or your own in a hi-res mod) gives smooth outlines that keep the outline colour." />
+      </StackPanel>
+
+      <Grid Grid.Row="1" ColumnDefinitions="340,16,*" Margin="0,12,0,0">
+        <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+          <StackPanel Spacing="8" Margin="0,0,10,0">
+            <TextBlock Classes="h2" Text="Cel" />
+            <Grid ColumnDefinitions="Auto,8,*,12,Auto,8,*">
+              <TextBlock Classes="label" Text="Costume" />
+              <NumericUpDown Grid.Column="2" Value="{Binding Svg.Costume}" Minimum="1" Increment="1" FormatString="0" />
+              <TextBlock Grid.Column="4" Classes="label" Text="Cel" />
+              <NumericUpDown Grid.Column="6" Value="{Binding Svg.Cel}" Minimum="0" Increment="1" FormatString="0" />
+            </Grid>
+
+            <TextBlock Classes="h2" Text="Picture" />
+            <ComboBox ItemsSource="{Binding Svg.Sources}" SelectedItem="{Binding Svg.Source}" HorizontalAlignment="Stretch" />
+            <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding Svg.UsesScale}">
+              <TextBlock Classes="label" Text="Scale" />
+              <NumericUpDown Value="{Binding Svg.Scale}" Minimum="2" Maximum="6" Increment="1" FormatString="0" Width="110" />
+              <TextBlock Classes="hint" VerticalAlignment="Center" Text="× the game's size" />
+            </StackPanel>
+            <Grid ColumnDefinitions="*,8,Auto" IsVisible="{Binding Svg.IsMod}">
+              <TextBox Text="{Binding Svg.ModFolder}" PlaceholderText="A hi-res mod with cel_NNN.png files" />
+              <Button Grid.Column="2" Content="Browse…" Click="OnBrowseSvgMod" />
+            </Grid>
+            <StackPanel Spacing="6" IsVisible="{Binding Svg.IsEsrgan}">
+              <ComboBox ItemsSource="{Binding Svg.EsrganModels}" SelectedItem="{Binding Svg.EsrganModel}" HorizontalAlignment="Stretch"
+                        IsVisible="{Binding Svg.HasEsrgan}" />
+              <TextBlock Classes="hint" Text="{Binding Svg.EsrganStatus}" />
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button Content="Install Real-ESRGAN" Command="{Binding Svg.InstallCommand}" IsEnabled="{Binding Svg.CanInstall}" />
+                <Button Content="Choose program…" Click="OnChooseEsrgan" IsEnabled="{Binding IsIdle}" />
+              </StackPanel>
+              <TextBlock Classes="hint" Text="{Binding Svg.InstallSummary}"
+                         IsVisible="{Binding Svg.InstallSummary, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            </StackPanel>
+
+            <TextBlock Classes="h2" Text="Tracing" />
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <TextBlock Classes="label" Text="Merge" />
+              <NumericUpDown Value="{Binding Svg.Merge}" Minimum="0" Maximum="256" Increment="1" FormatString="0" Width="110" />
+              <TextBlock Classes="hint" VerticalAlignment="Center" Text="pixels" />
+            </StackPanel>
+            <TextBlock Classes="hint"
+                       Text="Patches of one colour this small or smaller (in the picture's pixels: 16 is one game pixel at ×4) take the nearest colour beside them first. 0 keeps every colour." />
+            <CheckBox Content="Clip: the silhouette traced alone" IsChecked="{Binding Svg.Clip}" />
+            <TextBlock Classes="hint" Text="The outline is one smooth shape and the other colours are clipped to it, so none pokes past it." />
+            <Grid ColumnDefinitions="Auto,8,*,8,40">
+              <TextBlock Classes="label" Text="Tolerance" />
+              <Slider Grid.Column="2" Value="{Binding Svg.Tolerance}" Minimum="0.1" Maximum="4" SmallChange="0.05" LargeChange="0.25"
+                      TickFrequency="0.05" IsSnapToTickEnabled="True" />
+              <TextBlock Grid.Column="4" Classes="label" Text="{Binding Svg.Tolerance, StringFormat={}{0:0.00}}" />
+            </Grid>
+            <TextBlock Classes="hint" Text="How far a curve may stray from the edges, in the picture's pixels. Higher is smoother and smaller, and less exact." />
+
+            <TextBlock Classes="h2" Text="Write a mod" />
+            <Grid ColumnDefinitions="Auto,8,*" RowDefinitions="Auto,6,Auto">
+              <TextBlock Classes="label" Text="Animations" />
+              <TextBox Grid.Column="2" Text="{Binding Svg.Animations}" PlaceholderText="e.g. 2 (the walk)" />
+              <TextBlock Grid.Row="2" Classes="label" Text="Cels" />
+              <TextBox Grid.Row="2" Grid.Column="2" Text="{Binding Svg.Cels}" PlaceholderText="e.g. 682, 683 (both empty: every cel)" />
+            </Grid>
+            <Grid ColumnDefinitions="*,8,Auto,6,Auto">
+              <TextBox Text="{Binding Svg.Destination}" PlaceholderText="The mod folder to write" IsEnabled="{Binding IsIdle}" />
+              <Button Grid.Column="2" Content="Browse…" Click="OnBrowseSvgDestination" IsEnabled="{Binding IsIdle}" />
+              <Button Grid.Column="4" Content="Default" Command="{Binding Svg.UseDefaultDestinationCommand}" IsEnabled="{Binding IsIdle}"
+                      ToolTip.Tip="{Binding Svg.DefaultDestination}" />
+            </Grid>
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Button Content="Write mod" Command="{Binding Svg.WriteCommand}" IsEnabled="{Binding Svg.CanWrite}" MinWidth="90" Classes="accent" />
+              <Button Content="Open folder" Click="OnOpenSvgDestination" IsVisible="{Binding Svg.HasWritten}" />
+            </StackPanel>
+            <TextBlock Text="{Binding Svg.WriteSummary}" TextWrapping="Wrap" FontSize="12"
+                       IsVisible="{Binding Svg.WriteSummary, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+          </StackPanel>
+        </ScrollViewer>
+
+        <Grid Grid.Column="2" RowDefinitions="Auto,Auto,*">
+          <Grid ColumnDefinitions="Auto,8,*,8,40">
+            <TextBlock Classes="label" Text="Zoom" />
+            <Slider Grid.Column="2" Value="{Binding Svg.Zoom}" Minimum="1" Maximum="16" SmallChange="1" LargeChange="2"
+                    TickFrequency="0.5" IsSnapToTickEnabled="True" />
+            <TextBlock Grid.Column="4" Classes="label" Text="{Binding Svg.Zoom, StringFormat={}{0:0.#}×}" />
+          </Grid>
+          <StackPanel Grid.Row="1" Spacing="2" Margin="0,4,0,8">
+            <TextBlock Text="{Binding Svg.Preview.Stats}" TextWrapping="Wrap" FontSize="12" />
+            <TextBlock Classes="hint" Text="{Binding Svg.PreviewStatus}"
+                       IsVisible="{Binding Svg.PreviewStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+          </StackPanel>
+          <ScrollViewer Grid.Row="2" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+            <StackPanel Orientation="Horizontal" Spacing="12">
+              <StackPanel Spacing="4">
+                <TextBlock Classes="hint" Text="Game" />
+                <Border Background="#7F7F7F"><Image Source="{Binding Svg.GameBitmap}" Stretch="None" RenderOptions.BitmapInterpolationMode="None" /></Border>
+              </StackPanel>
+              <StackPanel Spacing="4" IsVisible="{Binding Svg.PictureBitmap, Converter={x:Static ObjectConverters.IsNotNull}}">
+                <TextBlock Classes="hint" Text="Picture" />
+                <Border Background="#7F7F7F"><Image Source="{Binding Svg.PictureBitmap}" Stretch="None" RenderOptions.BitmapInterpolationMode="None" /></Border>
+              </StackPanel>
+              <StackPanel Spacing="4">
+                <TextBlock Classes="hint" Text="SVG" />
+                <Border Background="#7F7F7F"><Image Source="{Binding Svg.SvgBitmap}" Stretch="None" RenderOptions.BitmapInterpolationMode="None" /></Border>
+              </StackPanel>
+            </StackPanel>
+          </ScrollViewer>
+        </Grid>
+      </Grid>
+    </Grid>
+
     <!-- Check mods -->
     <Grid Grid.Column="1" Margin="24,18,24,8" RowDefinitions="Auto,Auto,Auto,*" IsVisible="{Binding IsCheckMods}">
       <StackPanel Spacing="6">
