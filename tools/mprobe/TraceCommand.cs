@@ -13,7 +13,7 @@ using MMUCS.Player.Rooms;
 using SkiaSharp;
 
 /// <summary>
-/// <c>mprobe trace COSTUME [ANIM…] [--cels N,N…] [--merge N] [--clip] [--no-thin-shadow] [--supersample] [--ink] [--ink-dark 0-1] [--ink-join PX] [--ink-smooth PX] [--ink-by-width] [--ink-widest PX] [--clean-up PX] [--corner-angle DEG] [--absorb] [--absorb-area PX²] [--absorb-mix LEVELS] [--detail-size PX] [--detail-keep 0-1] [--outline] [--outline-width PX] [--from xbrz|trace|coverage|nearest|esrgan|cugan|waifu2x|MOD] [--model NAME] [--prepass nearest|xbrz|trace|coverage[:N]] [--pin] [--pin-size PX] [--tolerance PX] [--contour] [--smooth PX] [--blend LEVELS] [--ramp-width N] [--cached] [--out MOD] [--scale N] [--png] [--svg-only] [--bench]</c>:
+/// <c>mprobe trace COSTUME [ANIM…] [--cels N,N…] [--merge N] [--clip] [--no-thin-shadow] [--supersample] [--ink] [--ink-dark 0-1] [--ink-join PX] [--ink-smooth PX] [--ink-by-width] [--ink-widest PX] [--clean-up PX] [--corner-angle DEG] [--absorb] [--absorb-area PX²] [--absorb-mix LEVELS] [--detail-size PX] [--detail-keep 0-1] [--outline] [--outline-width PX] [--from xbrz|trace|coverage|depixel|nearest|esrgan|cugan|waifu2x|MOD] [--model NAME] [--prepass nearest|xbrz|trace|coverage|depixel[:N]] [--pin] [--pin-size PX] [--tolerance PX] [--contour] [--smooth PX] [--blend LEVELS] [--ramp-width N] [--cached] [--out MOD] [--scale N] [--png] [--svg-only] [--bench]</c>:
 /// traces a costume's game cels
 /// into SVG cels (<see cref="CelTracer"/>, the subset <see cref="SvgCel"/> reads), their fills naming the costume's colours.
 /// With ANIM, only the cels those animations draw (every direction); with <c>--cels</c>, those; else every cel. Prints each
@@ -88,10 +88,11 @@ internal static class TraceCommand
             "xbrz" => CelSource.Xbrz,
             "trace" => CelSource.PixelTracer,
             "coverage" => CelSource.Coverage,
+            "depixel" => CelSource.Depixelize,
             "esrgan" => CelSource.Esrgan,
             "cugan" => CelSource.Cugan,
             "waifu2x" => CelSource.Waifu2x,
-            _ => Directory.Exists(fromText) ? CelSource.Mod : throw new UsageException($"--from {fromText}: xbrz, trace, coverage, nearest, esrgan, cugan, or a hi-res mod's folder"),
+            _ => Directory.Exists(fromText) ? CelSource.Mod : throw new UsageException($"--from {fromText}: xbrz, trace, coverage, depixel, nearest, esrgan, cugan, waifu2x, or a hi-res mod's folder"),
         };
         if (from == CelSource.Mod && scaleText == null) scaleText = (Upscaler.ModScale(fromText) ?? 0).ToString();
         if (svgOnly && writePng) throw new UsageException("--png needs the PNGs --svg-only leaves out");
@@ -167,7 +168,7 @@ internal static class TraceCommand
                 byte[] sourcePng = null;
                 switch (from)
                 {
-                    case CelSource.Nearest or CelSource.Xbrz or CelSource.PixelTracer or CelSource.Coverage:
+                    case CelSource.Nearest or CelSource.Xbrz or CelSource.PixelTracer or CelSource.Coverage or CelSource.Depixelize:
                         source = CostumeTracing.Upscale(argb, surface.Width, surface.Height, from, scale, options);
                         break;
                     case CelSource.Esrgan or CelSource.Cugan or CelSource.Waifu2x:
@@ -232,7 +233,7 @@ internal static class TraceCommand
         return 0;
     }
 
-    private const string Usage = "trace COSTUME [ANIM…] [--cels N,N…] [--merge N] [--clip] [--no-thin-shadow] [--supersample] [--ink] [--ink-dark 0-1] [--ink-join PX] [--ink-smooth PX] [--ink-by-width] [--ink-widest PX] [--clean-up PX] [--corner-angle DEG] [--absorb] [--absorb-area PX²] [--absorb-mix LEVELS] [--detail-size PX] [--detail-keep 0-1] [--outline] [--outline-width PX] [--from xbrz|trace|coverage|nearest|esrgan|cugan|waifu2x|MOD] [--model NAME] [--prepass nearest|xbrz|trace|coverage[:N]] [--pin] [--pin-size PX] [--tolerance PX] [--contour] [--smooth PX] [--blend LEVELS] [--ramp-width N] [--cached] [--out MOD] [--scale N] [--png] [--svg-only] [--bench]";
+    private const string Usage = "trace COSTUME [ANIM…] [--cels N,N…] [--merge N] [--clip] [--no-thin-shadow] [--supersample] [--ink] [--ink-dark 0-1] [--ink-join PX] [--ink-smooth PX] [--ink-by-width] [--ink-widest PX] [--clean-up PX] [--corner-angle DEG] [--absorb] [--absorb-area PX²] [--absorb-mix LEVELS] [--detail-size PX] [--detail-keep 0-1] [--outline] [--outline-width PX] [--from xbrz|trace|coverage|depixel|nearest|esrgan|cugan|waifu2x|MOD] [--model NAME] [--prepass nearest|xbrz|trace|coverage|depixel[:N]] [--pin] [--pin-size PX] [--tolerance PX] [--contour] [--smooth PX] [--blend LEVELS] [--ramp-width N] [--cached] [--out MOD] [--scale N] [--png] [--svg-only] [--bench]";
 
     private static byte[] Png(uint[] argb, int w, int h)
     {
