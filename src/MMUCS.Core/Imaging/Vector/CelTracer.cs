@@ -83,7 +83,9 @@ public static class CelTracer
     public sealed record Options(int Merge = 0, bool Clip = false, double Tolerance = CelTracer.Tolerance, bool DropThinShadow = false,
                                  bool Supersample = false, bool Ink = false, double InkDarkness = 0.5, double InkJoin = 2, double InkSmooth = 0.3,
                                  bool Contour = false, double Smooth = 0, double Blend = 10, int RampWidth = 5,
-                                 bool InkByWidth = false, double InkWidest = CelTracer.InkWidest)
+                                 bool InkByWidth = false, double InkWidest = CelTracer.InkWidest,
+                                 double CleanUp = 0, double CornerAngle = 60,
+                                 bool Absorb = false, double AbsorbArea = 2, double AbsorbMix = 24)
     {
         public override string ToString() =>
             (Merge > 0 && Clip ? $"merge {Merge} + clip" : Merge > 0 ? $"merge {Merge}" : Clip ? "clip" : "exact")
@@ -93,11 +95,13 @@ public static class CelTracer
             + (Ink ? $", ink lines ({(InkByWidth ? "any colour" : $"darkness {InkDarkness:0.##}")}, up to {InkWidest:0.##} wide, join {InkJoin:0.##}, smooth {InkSmooth:0.##})" : "")
             + (Contour ? ", coverage edges" : "")
             + (Smooth > 0 ? $", smooth {Smooth:0.##}" : "")
-            + (Blend != 10 || RampWidth != 5 ? $", blend {Blend:0.#} ramp {RampWidth}" : "");
+            + (Blend != 10 || RampWidth != 5 ? $", blend {Blend:0.#} ramp {RampWidth}" : "")
+            + (CleanUp > 0 ? $", clean up {CleanUp:0.##} (corners over {CornerAngle:0}°)" : "")
+            + (Absorb ? $", blend patches absorbed (up to {AbsorbArea:0.##} px², mix {AbsorbMix:0})" : "");
 
         /// <summary>Every setting, as text that's the same from run to run (for a cache's key).</summary>
         public string Key => string.Create(System.Globalization.CultureInfo.InvariantCulture,
-            $"{Merge}|{Clip}|{Tolerance:R}|{DropThinShadow}|{Supersample}|{Ink}|{InkDarkness:R}|{InkJoin:R}|{InkSmooth:R}|{Contour}|{Smooth:R}|{Blend:R}|{RampWidth}|{InkByWidth}|{InkWidest:R}");
+            $"{Merge}|{Clip}|{Tolerance:R}|{DropThinShadow}|{Supersample}|{Ink}|{InkDarkness:R}|{InkJoin:R}|{InkSmooth:R}|{Contour}|{Smooth:R}|{Blend:R}|{RampWidth}|{InkByWidth}|{InkWidest:R}|{CleanUp:R}|{CornerAngle:R}|{Absorb}|{AbsorbArea:R}|{AbsorbMix:R}");
     }
 
     /// <summary>
@@ -155,6 +159,9 @@ public static class CelTracer
         bool Shadow(int i) => i >= 0 && isShadow((byte)i);
         bool Colour(byte v) => v != transparent && !isShadow(v);
         if (options.Merge > 0) pixels = Merge(pixels, w, h, Colour, rgb, options.Merge);
+        // Little blocks of an edge's in-between colours given to the colours either side (BlendPatches).
+        if (options.Absorb)
+            pixels = BlendPatches.Absorb(pixels, w, h, Colour, rgb, Math.Max(1, (int)Math.Round(options.AbsorbArea * scale * scale)), options.AbsorbMix, scale);
 
         var boundaries = Boundaries(pixels, w, h, transparent);
         if (coverage != null) boundaries = Displace(boundaries, coverage, transparent);
@@ -176,9 +183,11 @@ public static class CelTracer
         int outline = border.Count == 0 ? -1 : border.MaxBy(kv => kv.Value).Key;
 
         var fills = new List<SvgCel.Fill>();
+        // Clean up: each boundary read for its lines and curves (CurveFit), once, whichever colours it bounds.
+        var clean = options.CleanUp > 0 ? new Cleaner(options.CleanUp * scale, options.CornerAngle, Math.Max(3, 1.5 * scale)) : null;
         void Add(List<PixelTracer.Boundary> from, int index, Func<int, bool> inside, IReadOnlyList<SvgCel.Segment> clip = null)
         {
-            var path = Shape(from, c => inside(Of(c)), options.Tolerance);
+            var path = Shape(from, c => inside(Of(c)), options.Tolerance, clean);
             if (path.Count > 0) fills.Add(new SvgCel.Fill(path, index, false, rgb((byte)index), false, clip));
         }
         if (!options.Clip)
@@ -192,7 +201,7 @@ public static class CelTracer
             // The silhouette alone: one shape, so nothing pins its outline but its own corners.
             var solid = new byte[w * h];
             for (int i = 0; i < solid.Length; i++) solid[i] = Colour(pixels[i]) ? (byte)1 : (byte)0;
-            var silhouette = Shape(Boundaries(solid, w, h, 0), c => c != 0, options.Tolerance);
+            var silhouette = Shape(Boundaries(solid, w, h, 0), c => c != 0, options.Tolerance, clean);
             fills.Add(new SvgCel.Fill(silhouette, outline, false, rgb((byte)outline), false));
             // Grown out past the edge, but not the outline colour: the silhouette is filled in it already.
             var grown = Boundaries(Grow(pixels, w, h, transparent, v => Colour(v) && v != outline, 1), w, h, transparent);
@@ -892,34 +901,46 @@ public static class CelTracer
     /// The shape of the colours <paramref name="inside"/> takes, as closed outlines: the boundaries with it on one side
     /// only, each turned so it's on their left, joined end to start.
     /// </summary>
-    private static List<SvgCel.Segment> Shape(List<PixelTracer.Boundary> boundaries, Func<uint, bool> inside, double tolerance)
+    private static List<SvgCel.Segment> Shape(List<PixelTracer.Boundary> boundaries, Func<uint, bool> inside, double tolerance, Cleaner clean = null)
     {
-        var loops = new List<List<Run>>();
-        var open = new List<Run>();
+        // Each boundary as curves, turned so the shape is on its left: where it starts and ends, and its pieces.
+        var loops = new List<List<Curved>>();
+        var open = new List<Curved>();
         foreach (var b in boundaries)
         {
             bool l = inside(b.Left), r = inside(b.Right);
             if (l == r) continue;
-            var points = b.Points.ToArray();
-            // Only where three colours meet stays put: the tracer's sharp corners (for icons' boxes) would pin a character's
-            // pixel steps, and the fitted corners decide for themselves whether they're sharp (Curve).
-            var fixedAt = new bool[points.Length];
-            if (!b.Closed) fixedAt[0] = fixedAt[^1] = true;
-            if (!l)
+            Curved curved;
+            if (clean != null)
             {
-                Array.Reverse(points);
-                Array.Reverse(fixedAt);
+                curved = clean.Of(b);
+                if (!l) curved = curved.Reversed();
             }
-            var run = Fit(new Run(points, fixedAt, b.Closed), tolerance);
-            if (b.Closed) loops.Add([run]);
-            else open.Add(run);
+            else
+            {
+                var points = b.Points.ToArray();
+                // Only where three colours meet stays put: the tracer's sharp corners (for icons' boxes) would pin a character's
+                // pixel steps, and the fitted corners decide for themselves whether they're sharp (Curve).
+                var fixedAt = new bool[points.Length];
+                if (!b.Closed) fixedAt[0] = fixedAt[^1] = true;
+                if (!l)
+                {
+                    Array.Reverse(points);
+                    Array.Reverse(fixedAt);
+                }
+                var run = Fit(new Run(points, fixedAt, b.Closed), tolerance);
+                var (start, pieces) = Curve(run);
+                curved = new Curved(start, run.Points[^1], pieces);
+            }
+            if (b.Closed) loops.Add([curved]);
+            else open.Add(curved);
         }
         // Join the open ones end to start (any pairing at a meeting point makes the same filled shape).
         static (long, long) Key((double X, double Y) p) => ((long)Math.Round(p.X * 64), (long)Math.Round(p.Y * 64));
         var starting = new Dictionary<(long, long), List<int>>();
         for (int i = 0; i < open.Count; i++)
         {
-            var key = Key(open[i].Points[0]);
+            var key = Key(open[i].Start);
             if (!starting.TryGetValue(key, out var list)) starting[key] = list = [];
             list.Add(i);
         }
@@ -927,14 +948,14 @@ public static class CelTracer
         for (int i = 0; i < open.Count; i++)
         {
             if (taken[i]) continue;
-            var loop = new List<Run>();
-            var startKey = Key(open[i].Points[0]);
+            var loop = new List<Curved>();
+            var startKey = Key(open[i].Start);
             int at = i;
             while (at >= 0 && !taken[at])
             {
                 taken[at] = true;
                 loop.Add(open[at]);
-                var end = Key(open[at].Points[^1]);
+                var end = Key(open[at].End);
                 if (end == startKey) break;
                 at = starting.TryGetValue(end, out var next) ? next.FirstOrDefault(n => !taken[n], -1) : -1;
             }
@@ -945,19 +966,63 @@ public static class CelTracer
         foreach (var loop in loops)
         {
             var pieces = new List<SvgCel.Segment>();
-            (double X, double Y)? first = null;
-            foreach (var run in loop)
-            {
-                var (start, segs) = Curve(run);
-                first ??= start;
-                pieces.AddRange(segs);
-            }
-            if (first is not { } s || pieces.Count == 0) continue;
+            foreach (var c in loop) pieces.AddRange(c.Pieces);
+            if (pieces.Count == 0) continue;
+            var s = loop[0].Start;
             path.Add(new SvgCel.Segment(SvgCel.Op.Move, s.X, s.Y));
             path.AddRange(Straighten(s, pieces));
             path.Add(new SvgCel.Segment(SvgCel.Op.Close));
         }
         return path;
+    }
+
+    /// <summary>A boundary as curves: where it starts and ends, and its pieces (lines and cubics, each from where the last ends).</summary>
+    private sealed record Curved((double X, double Y) Start, (double X, double Y) End, List<SvgCel.Segment> Pieces)
+    {
+        /// <summary>The same curves run the other way.</summary>
+        public Curved Reversed()
+        {
+            var ends = new List<(double X, double Y)> { Start };
+            foreach (var p in Pieces) ends.Add(EndOf(p));
+            var back = new List<SvgCel.Segment>(Pieces.Count);
+            for (int i = Pieces.Count - 1; i >= 0; i--)
+            {
+                var p = Pieces[i];
+                var to = ends[i];
+                back.Add(p.Op switch
+                {
+                    SvgCel.Op.Cubic => new SvgCel.Segment(SvgCel.Op.Cubic, p.X2, p.Y2, p.X1, p.Y1, to.X, to.Y),
+                    SvgCel.Op.Quad => new SvgCel.Segment(SvgCel.Op.Quad, p.X1, p.Y1, to.X, to.Y),
+                    _ => new SvgCel.Segment(SvgCel.Op.Line, to.X, to.Y),
+                });
+            }
+            return new Curved(End, Start, back);
+        }
+
+        private static (double X, double Y) EndOf(SvgCel.Segment s) => s.Op switch
+        {
+            SvgCel.Op.Cubic => (s.X3, s.Y3),
+            SvgCel.Op.Quad => (s.X2, s.Y2),
+            _ => (s.X1, s.Y1),
+        };
+    }
+
+    /// <summary>
+    /// <see cref="Options.CleanUp"/>: boundaries read for their lines and curves (<see cref="CurveFit"/>) within
+    /// <c>tolerance</c> traced pixels, corners turning over <c>cornerAngle</c> degrees across <c>window</c> pixels; each
+    /// fitted once, in the direction it runs, however many shapes share it.
+    /// </summary>
+    private sealed class Cleaner(double tolerance, double cornerAngle, double window)
+    {
+        private readonly Dictionary<PixelTracer.Boundary, Curved> _done = new(ReferenceEqualityComparer.Instance);
+
+        public Curved Of(PixelTracer.Boundary b)
+        {
+            if (_done.TryGetValue(b, out var c)) return c;
+            var (start, pieces) = CurveFit.Fit(b.Points, b.Closed, tolerance, cornerAngle, window);
+            var end = b.Closed ? start : b.Points[^1];
+            return _done[b] = new Curved(start, end, pieces);
+        }
     }
 
     /// <summary>
