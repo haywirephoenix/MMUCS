@@ -236,4 +236,9 @@ public sealed class SvgCelsSettings
     public bool InkByWidth { get; set; }
     public double InkWidest { get; set; } = 2.5;
     public bool ShowPoints { get; set; }
+    public double CleanUp { get; set; }
+    public double CornerAngle { get; set; } = 60;
+    public bool Absorb { get; set; }
+    public double AbsorbArea { get; set; } = 2;
+    public double AbsorbMix { get; set; } = 24;
 }

@@ -83,7 +83,8 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
             (Costume, Cel, Scale, Merge, Clip, DropThinShadow, Supersample) = (m.Costume, m.Cel, m.Scale, m.Merge, m.Clip, m.DropThinShadow, m.Supersample);
             (Tolerance, Smooth, Contour, Blend, RampWidth) = (m.Tolerance, m.Smooth, m.Contour, m.Blend, m.RampWidth);
             (Ink, InkDarkness, InkJoin, InkSmooth, Zoom) = (m.Ink, m.InkDarkness, m.InkJoin, m.InkSmooth, m.Zoom);
-            (InkByWidth, InkWidest, ShowPoints) = (m.InkByWidth, m.InkWidest, m.ShowPoints);
+            (InkByWidth, InkWidest, ShowPoints, CleanUp, CornerAngle) = (m.InkByWidth, m.InkWidest, m.ShowPoints, m.CleanUp, m.CornerAngle);
+            (Absorb, AbsorbArea, AbsorbMix) = (m.Absorb, m.AbsorbArea, m.AbsorbMix);
         }
         Esrgan = new NeuralUpscalerViewModel(parent, NeuralUpscaler.Esrgan, "realesrgan-x4plus-anime",
             (() => settings?.ModdingEsrganProgram, v => Save(s => s.ModdingEsrganProgram = v)),
@@ -213,6 +214,7 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
             DropThinShadow = DropThinShadow, Supersample = Supersample, Tolerance = Tolerance, Smooth = Smooth, Contour = Contour,
             Blend = Blend, RampWidth = (int)(RampWidth ?? 5), Ink = Ink, InkDarkness = InkDarkness, InkJoin = InkJoin,
             InkSmooth = InkSmooth, Zoom = Zoom, InkByWidth = InkByWidth, InkWidest = InkWidest, ShowPoints = ShowPoints,
+            CleanUp = CleanUp, CornerAngle = CornerAngle, Absorb = Absorb, AbsorbArea = AbsorbArea, AbsorbMix = AbsorbMix,
         };
     }
 
@@ -279,6 +281,19 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
     [ObservableProperty] public partial bool InkByWidth { get; set; }
     [ObservableProperty] public partial double InkWidest { get; set; } = CelTracer.InkWidest;
 
+    /// <summary>Clean up (<see cref="CelTracer.Options.CleanUp"/>): how far (game pixels) a curve may stray from an edge, 0 off; and how sharp a turn stays a corner (degrees).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(UsesCleanUp))]
+    public partial double CleanUp { get; set; }
+
+    public bool UsesCleanUp => CleanUp > 0;
+    [ObservableProperty] public partial double CornerAngle { get; set; } = new CelTracer.Options().CornerAngle;
+
+    /// <summary>Absorb blends (<see cref="CelTracer.Options.Absorb"/>): an edge's in-between colours given to the colours either side; clusters up to <see cref="AbsorbArea"/> square game pixels (or thin ones), within <see cref="AbsorbMix"/> RGB levels of a mix.</summary>
+    [ObservableProperty] public partial bool Absorb { get; set; }
+    [ObservableProperty] public partial double AbsorbArea { get; set; } = new CelTracer.Options().AbsorbArea;
+    [ObservableProperty] public partial double AbsorbMix { get; set; } = new CelTracer.Options().AbsorbMix;
+
     /// <summary>The SVG preview shows its paths' points, as an editor would.</summary>
     [ObservableProperty] public partial bool ShowPoints { get; set; }
 
@@ -343,6 +358,11 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
     partial void OnInkSmoothChanged(double value) => SchedulePreview();
     partial void OnInkByWidthChanged(bool value) => SchedulePreview();
     partial void OnInkWidestChanged(double value) => SchedulePreview();
+    partial void OnCleanUpChanged(double value) => SchedulePreview();
+    partial void OnCornerAngleChanged(double value) => SchedulePreview();
+    partial void OnAbsorbChanged(bool value) => SchedulePreview();
+    partial void OnAbsorbAreaChanged(double value) => SchedulePreview();
+    partial void OnAbsorbMixChanged(double value) => SchedulePreview();
     partial void OnShowPointsChanged(bool value)
     {
         Remember();
@@ -494,7 +514,7 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
             _ => (int)(Scale ?? 4),
         };
         return new Settings((int)(Costume ?? 0), (int)(Cel ?? 0), Source?.Source ?? CelSource.Game, scale, ModFolder, Neural?.Program,
-                            Neural?.Model?.Name, new CelTracer.Options((int)(Merge ?? 0), Clip, Tolerance, DropThinShadow, Supersample, Ink, InkDarkness, InkJoin, InkSmooth, Contour, Smooth, Blend, (int)(RampWidth ?? 5), InkByWidth, InkWidest), Frame);
+                            Neural?.Model?.Name, new CelTracer.Options((int)(Merge ?? 0), Clip, Tolerance, DropThinShadow, Supersample, Ink, InkDarkness, InkJoin, InkSmooth, Contour, Smooth, Blend, (int)(RampWidth ?? 5), InkByWidth, InkWidest, CleanUp, CornerAngle, Absorb, AbsorbArea, AbsorbMix), Frame);
     }
 
 

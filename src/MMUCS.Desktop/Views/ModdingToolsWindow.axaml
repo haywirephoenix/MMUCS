@@ -393,6 +393,35 @@
             </Grid>
             <TextBlock Classes="hint" Text="How far, in game pixels, every fill's edges are smoothed before the curves are fitted: stair steps become Bézier curves. Neighbouring shapes stay joined; where three colours meet stays put. 0 is off." />
 
+            <Grid ColumnDefinitions="Auto,8,*,8,40" RowDefinitions="Auto,4,Auto">
+              <TextBlock Classes="label" Text="Clean up" />
+              <Slider Grid.Column="2" Value="{Binding Svg.CleanUp}" Minimum="0" Maximum="1.5" SmallChange="0.05" LargeChange="0.25"
+                      TickFrequency="0.05" IsSnapToTickEnabled="True"
+                      ToolTip.Tip="How far (game pixels) a curve may stray from an edge: higher gives fewer, smoother curves. 0 is off." />
+              <TextBlock Grid.Column="4" Classes="label" Text="{Binding Svg.CleanUp, StringFormat={}{0:0.00}}" />
+              <TextBlock Grid.Row="2" Classes="label" Text="Corners" />
+              <Slider Grid.Row="2" Grid.Column="2" Value="{Binding Svg.CornerAngle}" Minimum="20" Maximum="140" SmallChange="5" LargeChange="20"
+                      TickFrequency="5" IsSnapToTickEnabled="True" IsEnabled="{Binding Svg.UsesCleanUp}"
+                      ToolTip.Tip="How sharply (degrees) an edge must turn, over a game pixel and a half, to stay a corner; gentler turns are curves." />
+              <TextBlock Grid.Row="2" Grid.Column="4" Classes="label" Text="{Binding Svg.CornerAngle, StringFormat={}{0:0}°}" />
+            </Grid>
+            <TextBlock Classes="hint" Text="Reads each edge for the lines and curves it's meant to be: corners are where it turns sharply over a stretch (a staircase or a wobble turns back and forth and cancels out); between them the fewest curves within Clean up are fitted, straight runs become lines, and neighbouring curves are merged. Replaces Tolerance; neighbouring shapes stay joined. 0.25 keeps the look with far fewer points; 0.5 smooths further." />
+
+            <CheckBox Content="Absorb blends: an edge's in-between colours go to the colours either side" IsChecked="{Binding Svg.Absorb}" />
+            <TextBlock Classes="hint" Text="A model keeps an edge's anti-aliasing as little blocks and stripes of in-between colours. Each small or thin cluster of colours that are a mix of two commoner ones is shared out among the colours round it, each pixel to the one it leans toward, so the edge falls where the ramp puts it. A cluster beside one colour goes to it only at the outline. Lines and details in colours that are no mix stay." />
+            <Grid ColumnDefinitions="Auto,8,*,8,40" RowDefinitions="Auto,4,Auto" IsVisible="{Binding Svg.Absorb}">
+              <TextBlock Classes="label" Text="Largest" />
+              <Slider Grid.Column="2" Value="{Binding Svg.AbsorbArea}" Minimum="0.5" Maximum="12" SmallChange="0.5" LargeChange="2"
+                      TickFrequency="0.5" IsSnapToTickEnabled="True"
+                      ToolTip.Tip="The largest cluster absorbed, in square game pixels (thin ones up to 24 are absorbed anyway)." />
+              <TextBlock Grid.Column="4" Classes="label" Text="{Binding Svg.AbsorbArea, StringFormat={}{0:0.0}}" />
+              <TextBlock Grid.Row="2" Classes="label" Text="Mix" />
+              <Slider Grid.Row="2" Grid.Column="2" Value="{Binding Svg.AbsorbMix}" Minimum="4" Maximum="60" SmallChange="1" LargeChange="5"
+                      TickFrequency="1" IsSnapToTickEnabled="True"
+                      ToolTip.Tip="How near (RGB levels a channel) a colour must be to a mix of two others to count as a blend." />
+              <TextBlock Grid.Row="2" Grid.Column="4" Classes="label" Text="{Binding Svg.AbsorbMix, StringFormat={}{0:0}}" />
+            </Grid>
+
             <CheckBox Content="Coverage edges: the coverage pass as the final phase" IsChecked="{Binding Svg.Contour}" />
             <TextBlock Classes="hint" Text="After any picture (game pixels, a model, a mod), each edge moves to where the colours either side cover equally, between the pixels instead of along them, by up to ¾ of a game pixel. Ramp colours in the game's pixels are read as blends of the colours either side; after a model, only edges by such a blend move (the model has already smoothed the hard ones)." />
             <Grid ColumnDefinitions="Auto,8,*,8,40" RowDefinitions="Auto,4,Auto" IsVisible="{Binding Svg.UsesCoverage}">
