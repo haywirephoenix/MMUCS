@@ -80,6 +80,14 @@ public static class HiResImages
         return SKImage.FromPixelCopy(new SKImageInfo(rgba.Width, rgba.Height, SKColorType.Rgba8888, SKAlphaType.Unpremul), rgba.Data, rgba.Stride);
     });
 
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<AkosHiResCel, SvgCelArt> Svgs = [];
+
+    /// <summary>
+    /// A hi-res SVG cel's art (its <see cref="AkosHiResCel.Vector"/>, read when its costume was), made once while the cel lives:
+    /// paths, small beside a PNG's pixels, so they're not in <see cref="MaxBytes"/>.
+    /// </summary>
+    public static SvgCelArt Svg(AkosHiResCel cel) => cel?.Vector == null ? null : Svgs.GetValue(cel, c => new SvgCelArt(c.Vector, c.Scale));
+
     /// <summary>The picture kept as <paramref name="key"/> for <paramref name="file"/> as it's written now, else <paramref name="load"/>'s.</summary>
     private static SKImage Get(string key, string file, Func<SKImage> load)
     {

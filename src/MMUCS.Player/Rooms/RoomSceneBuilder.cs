@@ -182,13 +182,13 @@ public static class RoomSceneBuilder
     /// <paramref name="width"/>×<paramref name="height"/> with the origin at <paramref name="originX"/>,<paramref name="originY"/>
     /// (made by <see cref="CostumeFrame"/> with hiRes), or null when the frame draws none.
     /// </summary>
-    public static HiResActor HiResFrame(AkosData data, AkosFrame frame, int scale, bool mirrored, int[] remap, bool shadowLayer,
+    public static HiResActor HiResFrame(AkosData data, AkosFrame frame, int scale, bool mirrored, int[] remap, AkosShadow shadow,
         int width, int height, int originX, int originY)
     {
         if (data.ModCels == null || frame is not { IsEmpty: false }) return null;
         AkosFrames.HiResFrame plan;
-        lock (data) plan = AkosFrames.HiResPlan(data, frame, scale, mirrored, remap, shadowLayer);
-        return plan == null ? null : HiResActor.Build(plan, width, height, originX, originY);
+        lock (data) plan = AkosFrames.HiResPlan(data, frame, scale, mirrored, remap, shadow?.Mode == 3);
+        return plan == null ? null : HiResActor.Build(plan, width, height, originX, originY, shadow);
     }
 
     /// <summary>
@@ -229,7 +229,7 @@ public static class RoomSceneBuilder
                     image = CostumeFrame(data, p.Costume.Block, p.Frame, renderScale, p.Mirrored, screen, screen == null ? null : p.Remap, shadow, hiRes, default) is var (rgba, ox, oy)
                         ? new ActorImage(SkiaImages.Of(rgba), shadow?.Image is { } layer ? SkiaImages.Of(layer) : null, ox, oy,
                             shadow?.Light is { } light ? SkiaImages.Of(light) : null,
-                            hiRes ? HiResFrame(data, p.Frame, renderScale, p.Mirrored, p.Remap, shadow?.Mode == 3, rgba.Width, rgba.Height, ox, oy) : null) : null;
+                            hiRes ? HiResFrame(data, p.Frame, renderScale, p.Mirrored, p.Remap, shadow, rgba.Width, rgba.Height, ox, oy) : null) : null;
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
