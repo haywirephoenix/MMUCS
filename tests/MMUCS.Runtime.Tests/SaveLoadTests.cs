@@ -15,6 +15,26 @@ public class SaveLoadTests
     private static string Game => Environment.GetEnvironmentVariable("MMUCS_GAME") is { } g && File.Exists(g) ? g : null;
 
     [Fact]
+    public void A_load_in_a_room_leaves_that_room_s_objects_as_the_game_has_them_for_the_next_visit()
+    {
+        // F1 ▸ Load Game: a save of room 74 loaded while room 92 (the F1 menu) is current, then F1 again.
+        if (Game == null) return;
+        var root = ScummProject.Load(ScummProject.FindRelatedFiles(Game), null);
+        var store = new ScriptStore(root);
+        var vm = new ScriptVm(store, new VmState(GameLimits.Read(root) ?? GameLimits.Comi));
+        var menu = store.Places(92).Select(p => (p.Id, p.X, p.Y, p.Hotspots.ToArray())).ToList();
+        vm.StartScene(74);
+        var saved = vm.SaveState();
+        vm.StartScene(92);
+        vm.LoadState(saved);
+        Assert.Equal(74, vm.CurrentRoom);
+        vm.StartScene(92);
+        Assert.Equal(menu.Select(m => (m.Id, m.X, m.Y)), vm.RoomObjects.Select(p => (p.Id, p.X, p.Y)));
+        Assert.Equal(menu.Select(m => m.Item4), store.Places(92).Select(p => p.Hotspots.ToArray()));
+        Assert.Contains(vm.RoomObjects, p => p.Id == 1399); // the menu's 3D checkbox, which its scripts place text by
+    }
+
+    [Fact]
     public void A_temporary_save_puts_everything_back_in_the_live_objects_and_the_saving_script_sees_game_loaded()
     {
         // Global 10 saves, then writes game-loaded to var100 when it carries on; global 11 loads.
