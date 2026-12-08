@@ -86,7 +86,8 @@ public static class CelTracer
                                  bool InkByWidth = false, double InkWidest = CelTracer.InkWidest,
                                  double CleanUp = 0, double CornerAngle = 60,
                                  bool Absorb = false, double AbsorbArea = 2, double AbsorbMix = 24,
-                                 double DetailSize = 0, double DetailKeep = 0.25)
+                                 double DetailSize = 0, double DetailKeep = 0.25,
+                                 bool Outline = false, double OutlineWidth = 0)
     {
         public override string ToString() =>
             (Merge > 0 && Clip ? $"merge {Merge} + clip" : Merge > 0 ? $"merge {Merge}" : Clip ? "clip" : "exact")
@@ -99,11 +100,12 @@ public static class CelTracer
             + (Blend != 10 || RampWidth != 5 ? $", blend {Blend:0.#} ramp {RampWidth}" : "")
             + (CleanUp > 0 ? $", clean up {CleanUp:0.##} (corners over {CornerAngle:0}°)" : "")
             + (Absorb ? $", blend patches absorbed (up to {AbsorbArea:0.##} px², mix {AbsorbMix:0})" : "")
-            + (DetailSize > 0 ? $", details under {DetailSize:0.#} px smoothed down to {DetailKeep:0.##}" : "");
+            + (DetailSize > 0 ? $", details under {DetailSize:0.#} px smoothed down to {DetailKeep:0.##}" : "")
+            + (Outline ? $", outline {(OutlineWidth > 0 ? $"{OutlineWidth:0.##} px" : "as measured")}" : "");
 
         /// <summary>Every setting, as text that's the same from run to run (for a cache's key).</summary>
         public string Key => string.Create(System.Globalization.CultureInfo.InvariantCulture,
-            $"{Merge}|{Clip}|{Tolerance:R}|{DropThinShadow}|{Supersample}|{Ink}|{InkDarkness:R}|{InkJoin:R}|{InkSmooth:R}|{Contour}|{Smooth:R}|{Blend:R}|{RampWidth}|{InkByWidth}|{InkWidest:R}|{CleanUp:R}|{CornerAngle:R}|{Absorb}|{AbsorbArea:R}|{AbsorbMix:R}|{DetailSize:R}|{DetailKeep:R}");
+            $"{Merge}|{Clip}|{Tolerance:R}|{DropThinShadow}|{Supersample}|{Ink}|{InkDarkness:R}|{InkJoin:R}|{InkSmooth:R}|{Contour}|{Smooth:R}|{Blend:R}|{RampWidth}|{InkByWidth}|{InkWidest:R}|{CleanUp:R}|{CornerAngle:R}|{Absorb}|{AbsorbArea:R}|{AbsorbMix:R}|{DetailSize:R}|{DetailKeep:R}|{Outline}|{OutlineWidth:R}");
     }
 
     /// <summary>
@@ -216,9 +218,110 @@ public static class CelTracer
             foreach (int i in used)
                 if (i != outline && !Shadow(i)) Add(grown, i, c => c == i, silhouette);
         }
+        // Outline: one ring of one width round the silhouette, over the colours, so the edge has no gaps and no thick and thin.
+        if (options.Outline && outline >= 0)
+        {
+            double width = options.OutlineWidth > 0 ? options.OutlineWidth * scale
+                : MeasureOutline(pixels, w, h, Colour, rgb, (byte)outline, scale) is double measured ? measured * scale : 0;
+            if (width > 0)
+            {
+                var outer = Shape(boundaries, c => Of(c) >= 0 && !Shadow(Of(c)), options.Tolerance, clean);
+                var core = Inset(pixels, w, h, Colour, width);
+                var inner = Boundaries(core, w, h, 0);
+                if (options.Smooth > 0) inner = SmoothBoundaries(inner, _ => options.Smooth * scale);
+                var ring = new List<SvgCel.Segment>(outer);
+                ring.AddRange(Shape(inner, c => c != 0, options.Tolerance, clean));
+                if (outer.Count > 0) fills.Add(new SvgCel.Fill(ring, outline, false, rgb((byte)outline), true));
+            }
+        }
         foreach (int i in used)
             if (Shadow(i)) Add(boundaries, i, c => c == i);
         return new SvgCel(0, 0, w, h, fills);
+    }
+
+    /// <summary>
+    /// How wide (game pixels) the silhouette's outline is drawn: from each pixel on the edge (beside the outside) inward,
+    /// the run of the <paramref name="outline"/> colour and colours near it (within 60 RGB levels), the middle of those runs;
+    /// null when the edge has hardly any (under 20 runs). Runs wider than 6 game pixels are dark areas, not the line, and left out.
+    /// </summary>
+    public static double? MeasureOutline(byte[] pixels, int w, int h, Func<byte, bool> isColour, Func<byte, uint> rgb, byte outline, double scale = 1)
+    {
+        uint o = rgb(outline);
+        var line = new bool[256];
+        for (int v = 0; v < 256; v++)
+        {
+            uint c = rgb((byte)v);
+            int dr = (int)((c >> 16) & 0xFF) - (int)((o >> 16) & 0xFF), dg = (int)((c >> 8) & 0xFF) - (int)((o >> 8) & 0xFF), db = (int)(c & 0xFF) - (int)(o & 0xFF);
+            line[v] = isColour((byte)v) && dr * dr + dg * dg + db * db <= 60 * 60;
+        }
+        bool Inside(int x, int y) => x >= 0 && y >= 0 && x < w && y < h && isColour(pixels[y * w + x]);
+        var runs = new List<int>();
+        int longest = (int)Math.Ceiling(6 * scale);
+        (int X, int Y)[] steps = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                if (!line[pixels[y * w + x]]) continue;
+                foreach (var (dx, dy) in steps)
+                {
+                    // Outside one way: walk the other way, inward.
+                    if (Inside(x - dx, y - dy)) continue;
+                    int n = 0;
+                    while (n <= longest && Inside(x + n * dx, y + n * dy) && line[pixels[(y + n * dy) * w + x + n * dx]]) n++;
+                    if (n <= longest && Inside(x + n * dx, y + n * dy)) runs.Add(n);
+                }
+            }
+        if (runs.Count < 20) return null;
+        runs.Sort();
+        return runs[runs.Count / 2] / scale;
+    }
+
+    /// <summary>The silhouette's pixels (1) further than <paramref name="width"/> pixels from the outside (by their centres; beyond the picture counts as outside), the rest 0.</summary>
+    private static byte[] Inset(byte[] pixels, int w, int h, Func<byte, bool> isColour, double width)
+    {
+        // Squared distance to the nearest outside pixel (Felzenszwalb and Huttenlocher), on the picture with a border of outside round it.
+        int W = w + 2, H = h + 2;
+        const double Far = 1e12;
+        var d = new double[W * H];
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++)
+                d[y * W + x] = x > 0 && y > 0 && x <= w && y <= h && isColour(pixels[(y - 1) * w + x - 1]) ? Far : 0;
+        var f = new double[Math.Max(W, H)];
+        var g = new double[Math.Max(W, H)];
+        void Pass(int n, Func<int, int> at)
+        {
+            for (int i = 0; i < n; i++) f[i] = d[at(i)];
+            var v = new int[n];
+            var z = new double[n + 1];
+            int k = 0;
+            v[0] = 0; z[0] = double.NegativeInfinity; z[1] = double.PositiveInfinity;
+            for (int q = 1; q < n; q++)
+            {
+                double sq = (f[q] + q * q - (f[v[k]] + v[k] * v[k])) / (2.0 * q - 2.0 * v[k]);
+                while (sq <= z[k])
+                {
+                    k--;
+                    sq = (f[q] + q * q - (f[v[k]] + v[k] * v[k])) / (2.0 * q - 2.0 * v[k]);
+                }
+                k++;
+                v[k] = q; z[k] = sq; z[k + 1] = double.PositiveInfinity;
+            }
+            k = 0;
+            for (int q = 0; q < n; q++)
+            {
+                while (z[k + 1] < q) k++;
+                g[q] = (q - v[k]) * (q - v[k]) + f[v[k]];
+            }
+            for (int i = 0; i < n; i++) d[at(i)] = g[i];
+        }
+        for (int x = 0; x < W; x++) Pass(H, i => i * W + x);
+        for (int y = 0; y < H; y++) Pass(W, i => y * W + i);
+        var core = new byte[w * h];
+        double w2 = width * width;
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+                if (d[(y + 1) * W + x + 1] > w2) core[y * w + x] = 1;
+        return core;
     }
 
     /// <summary>
