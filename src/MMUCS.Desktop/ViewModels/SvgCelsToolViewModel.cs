@@ -70,6 +70,16 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
         new(CelSource.Mod, "A hi-res mod's cel PNGs"),
     ];
 
+    /// <summary>What can enlarge a cel before a neural upscaler sees it (<see cref="Core.Imaging.Vector.Prepass"/>); Game is none.</summary>
+    public IReadOnlyList<CelSourceItem> Prepasses { get; } =
+    [
+        new(CelSource.Game, "None: the game's pixels as they are"),
+        new(CelSource.Nearest, "Nearest: pixels repeated"),
+        new(CelSource.Xbrz, "xBRZ: rounded edges"),
+        new(CelSource.PixelTracer, "PixelTracer: each colour traced smooth"),
+        new(CelSource.Coverage, "Coverage: anti-aliasing read as edges"),
+    ];
+
     internal SvgCelsToolViewModel(ModdingToolsViewModel parent, ScummBlock root, AppSettings settings, AkosViewModel viewer = null)
     {
         _parent = parent;
@@ -86,7 +96,10 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
             (InkByWidth, InkWidest, ShowPoints, CleanUp, CornerAngle) = (m.InkByWidth, m.InkWidest, m.ShowPoints, m.CleanUp, m.CornerAngle);
             (Absorb, AbsorbArea, AbsorbMix, DetailSize, DetailKeep) = (m.Absorb, m.AbsorbArea, m.AbsorbMix, m.DetailSize, m.DetailKeep);
             (Outline, OutlineWidth) = (m.Outline, m.OutlineWidth);
+            (Prepass, PrepassScale, Pin, PinSize) = (Prepasses.FirstOrDefault(p => p.Source.ToString() == m.PrepassSource) ?? Prepasses[0],
+                                                     Math.Clamp(m.PrepassScale, 2, 4), m.Pin, Math.Clamp(m.PinSize, 1, 6));
         }
+        Prepass ??= Prepasses[0];
         Esrgan = new NeuralUpscalerViewModel(parent, NeuralUpscaler.Esrgan, "realesrgan-x4plus-anime",
             (() => settings?.ModdingEsrganProgram, v => Save(s => s.ModdingEsrganProgram = v)),
             (() => settings?.ModdingEsrganModel, v => Save(s => s.ModdingEsrganModel = v)));
@@ -217,6 +230,7 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
             InkSmooth = InkSmooth, Zoom = Zoom, InkByWidth = InkByWidth, InkWidest = InkWidest, ShowPoints = ShowPoints,
             CleanUp = CleanUp, CornerAngle = CornerAngle, Absorb = Absorb, AbsorbArea = AbsorbArea, AbsorbMix = AbsorbMix,
             DetailSize = DetailSize, DetailKeep = DetailKeep, Outline = Outline, OutlineWidth = OutlineWidth,
+            PrepassSource = Prepass?.Source.ToString() ?? "Game", PrepassScale = (int)(PrepassScale ?? 2), Pin = Pin, PinSize = (int)PinSize,
         };
     }
 
@@ -307,6 +321,18 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
     public string OutlineWidthText => OutlineWidth > 0 ? OutlineWidth.ToString("0.00") : "auto";
     [ObservableProperty] public partial double DetailKeep { get; set; } = new CelTracer.Options().DetailKeep;
 
+    /// <summary>What enlarges the cel before a neural upscaler sees it (one of <see cref="Prepasses"/>), and by how much.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(UsesPrepass))]
+    public partial CelSourceItem Prepass { get; set; }
+    [ObservableProperty] public partial decimal? PrepassScale { get; set; } = 2;
+
+    public bool UsesPrepass => Prepass != null && Prepass.Source != CelSource.Game;
+
+    /// <summary>Pin details (<see cref="CelTracer.Options.Pin"/>): patches of one colour up to <see cref="PinSize"/> game pixels drawn back into an upscaled picture's reading.</summary>
+    [ObservableProperty] public partial bool Pin { get; set; }
+    [ObservableProperty] public partial double PinSize { get; set; } = 1;
+
     /// <summary>Absorb blends (<see cref="CelTracer.Options.Absorb"/>): an edge's in-between colours given to the colours either side; clusters up to <see cref="AbsorbArea"/> square game pixels (or thin ones), within <see cref="AbsorbMix"/> RGB levels of a mix.</summary>
     [ObservableProperty] public partial bool Absorb { get; set; }
     [ObservableProperty] public partial double AbsorbArea { get; set; } = new CelTracer.Options().AbsorbArea;
@@ -383,6 +409,10 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
     partial void OnDetailKeepChanged(double value) => SchedulePreview();
     partial void OnOutlineChanged(bool value) => SchedulePreview();
     partial void OnOutlineWidthChanged(double value) => SchedulePreview();
+    partial void OnPrepassChanged(CelSourceItem value) => SchedulePreview();
+    partial void OnPrepassScaleChanged(decimal? value) => SchedulePreview();
+    partial void OnPinChanged(bool value) => SchedulePreview();
+    partial void OnPinSizeChanged(double value) => SchedulePreview();
     partial void OnAbsorbAreaChanged(double value) => SchedulePreview();
     partial void OnAbsorbMixChanged(double value) => SchedulePreview();
     partial void OnShowPointsChanged(bool value)
@@ -515,11 +545,12 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
 
     /// <summary>The settings a trace reads, taken on the UI thread.</summary>
     private sealed record Settings(int Costume, int Cel, CelSource Source, int Scale, string ModFolder, string Program, string Model,
-                                   CelTracer.Options Options, IReadOnlyList<AkosPlacedCel> Frame = null)
+                                   CelTracer.Options Options, IReadOnlyList<AkosPlacedCel> Frame = null, Prepass Prepass = null)
     {
         public string PictureKey => PictureKeyOf(Cel);
         public string PictureKeyOf(int cel) => $"{Costume}/{cel}/{Source}/{Scale}/{ModFolder}/{Model}/{Options.DropThinShadow}" +
-                                               (Source == CelSource.Coverage ? $"/{Options.Blend}/{Options.RampWidth}" : "");
+                                               (Source == CelSource.Coverage ? $"/{Options.Blend}/{Options.RampWidth}" : "") +
+                                               (Prepass != null ? $"/{Prepass}" : "");
     }
 
     /// <summary>The cels previewed and where each goes, in game pixels: the frame's, or the one cel at 0,0.</summary>
@@ -536,7 +567,8 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
             _ => (int)(Scale ?? 4),
         };
         return new Settings((int)(Costume ?? 0), (int)(Cel ?? 0), Source?.Source ?? CelSource.Game, scale, ModFolder, Neural?.Program,
-                            Neural?.Model?.Name, new CelTracer.Options((int)(Merge ?? 0), Clip, Tolerance, DropThinShadow, Supersample, Ink, InkDarkness, InkJoin, InkSmooth, Contour, Smooth, Blend, (int)(RampWidth ?? 5), InkByWidth, InkWidest, CleanUp, CornerAngle, Absorb, AbsorbArea, AbsorbMix, DetailSize, DetailKeep, Outline, OutlineWidth), Frame);
+                            Neural?.Model?.Name, new CelTracer.Options((int)(Merge ?? 0), Clip, Tolerance, DropThinShadow, Supersample, Ink, InkDarkness, InkJoin, InkSmooth, Contour, Smooth, Blend, (int)(RampWidth ?? 5), InkByWidth, InkWidest, CleanUp, CornerAngle, Absorb, AbsorbArea, AbsorbMix, DetailSize, DetailKeep, Outline, OutlineWidth, Pin, (int)PinSize), Frame,
+                            IsNeural && UsesPrepass ? new Prepass(Prepass.Source, (int)(PrepassScale ?? 2)) : null);
     }
 
 
@@ -553,7 +585,7 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
         if (NeuralFor(s.Source) is null || s.Program == null || s.Model == null) return false;
         var upscaler = CostumeTracing.NeuralOf(s.Source);
         var costume = OpenCostume(s.Costume);
-        return parts.All(p => costume.Cel(p.Cel, s.Options) is not { } cel || costume.IsUpscaled(upscaler, s.Program, cel, s.Model, s.Scale));
+        return parts.All(p => costume.Cel(p.Cel, s.Options) is not { } cel || costume.IsUpscaled(upscaler, s.Program, cel, s.Model, s.Scale, s.Prepass));
     }
 
     private CostumeTracing OpenCostume(int number)
@@ -613,7 +645,7 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
         var upscaler = CostumeTracing.NeuralOf(s.Source);
         if (s.Program == null) throw new InvalidOperationException($"{upscaler.Title} isn't installed: Install it below, or choose its program.");
         if (s.Model == null) throw new InvalidOperationException($"{upscaler.Title} has no models beside its program.");
-        return costume.UpscaleWith(upscaler, s.Program, cels, s.Model, s.Scale, cancel);
+        return costume.UpscaleWith(upscaler, s.Program, cels, s.Model, s.Scale, cancel, s.Prepass);
     }
 
     /// <summary>A cel previewed: where it goes, its game pixels as they are, as traced, its picture and its SVG.</summary>

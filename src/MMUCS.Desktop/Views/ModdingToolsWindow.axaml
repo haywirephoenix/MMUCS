@@ -346,6 +346,14 @@
               <ComboBox ItemsSource="{Binding Svg.Neural.Models}" SelectedItem="{Binding Svg.Neural.Model}" HorizontalAlignment="Stretch"
                         IsVisible="{Binding Svg.Neural.HasProgram}" />
               <TextBlock Classes="hint" Text="{Binding Svg.Neural.Status}" />
+              <Grid ColumnDefinitions="Auto,8,*,8,Auto" IsVisible="{Binding Svg.Neural.HasProgram}">
+                <TextBlock Classes="label" Text="Prepass" VerticalAlignment="Center" />
+                <ComboBox Grid.Column="2" ItemsSource="{Binding Svg.Prepasses}" SelectedItem="{Binding Svg.Prepass}" HorizontalAlignment="Stretch" />
+                <NumericUpDown Grid.Column="4" Value="{Binding Svg.PrepassScale}" Minimum="2" Maximum="4" Increment="1" FormatString="×0" Width="100"
+                               IsEnabled="{Binding Svg.UsesPrepass}" />
+              </Grid>
+              <TextBlock Classes="hint" TextWrapping="Wrap"
+                         Text="Enlarges the cel before the model sees it, so a pixel-wide line or a one-pixel pupil is a few pixels wide and the model keeps it rather than smoothing it away as noise. The model's picture is averaged back down to its own scale. Each ×1 more is its square more work for the GPU." />
               <StackPanel Orientation="Horizontal" Spacing="8">
                 <Button Command="{Binding Svg.Neural.InstallCommand}" IsEnabled="{Binding Svg.Neural.CanInstall}">
                   <TextBlock Text="{Binding Svg.Neural.Title, StringFormat='Install {0}'}" />
@@ -378,6 +386,15 @@
             <TextBlock Classes="hint" Text="The game softens a cel's edges with a ring of shadow pixels, which traces as a broken grey edge; vector art is smooth without it. Shadow areas, like the one on the floor, stay." />
             <CheckBox Content="Supersample: read the picture at twice its size" IsChecked="{Binding Svg.Supersample}" IsEnabled="{Binding !Svg.IsGame}" />
             <TextBlock Classes="hint" Text="Thin lines (an eyebrow, an eye's outline) keep their width and aren't broken into pieces. Four times the work." />
+            <CheckBox Content="Pin details: put back what the picture lost" IsChecked="{Binding Svg.Pin}" IsEnabled="{Binding !Svg.IsGame}" />
+            <Grid ColumnDefinitions="Auto,8,*,8,40" IsVisible="{Binding Svg.Pin}">
+              <TextBlock Classes="label" Text="Up to" />
+              <Slider Grid.Column="2" Value="{Binding Svg.PinSize}" Minimum="1" Maximum="6" SmallChange="1" LargeChange="1"
+                      TickFrequency="1" IsSnapToTickEnabled="True" />
+              <TextBlock Grid.Column="4" Classes="label" Text="{Binding Svg.PinSize, StringFormat={}{0:0} px}" />
+            </Grid>
+            <TextBlock Classes="hint" TextWrapping="Wrap"
+                       Text="Each patch of one colour this many game pixels or smaller (a pupil, a highlight) is drawn back as a dot a game pixel wide on each of its pixels, whatever the upscaler made of it." />
             <Grid ColumnDefinitions="Auto,8,*,8,40">
               <TextBlock Classes="label" Text="Tolerance" />
               <Slider Grid.Column="2" Value="{Binding Svg.Tolerance}" Minimum="0.1" Maximum="4" SmallChange="0.05" LargeChange="0.25"
