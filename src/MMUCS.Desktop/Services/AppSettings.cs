@@ -245,6 +245,8 @@ public sealed class SvgCelsSettings
     public double DetailKeep { get; set; } = 0.25;
     public bool Outline { get; set; }
     public double OutlineWidth { get; set; }
+    public bool LineArt { get; set; }
+    public double LineWidth { get; set; }
     /// <summary>What enlarges a cel before a neural upscaler (a <see cref="MMUCS.Core.Imaging.Vector.CelSource"/>'s name; Game for none), and by how much.</summary>
     public string PrepassSource { get; set; } = "Game";
     public int PrepassScale { get; set; } = 2;

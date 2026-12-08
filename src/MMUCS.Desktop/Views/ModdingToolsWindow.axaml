@@ -448,6 +448,16 @@
               <TextBlock Grid.Column="4" Classes="label" Text="{Binding Svg.OutlineWidthText}" />
             </Grid>
 
+            <CheckBox Content="Line art: the dark lines traced from the game's pixels, at one width" IsChecked="{Binding Svg.LineArt}" />
+            <TextBlock Classes="hint" Text="Finds each dark line's middle and width in the game's own pixels (not the picture), fits it with curves and draws every line of the cel at one width, the colours either side meeting under its middle, so lines and colours share an edge with no gap or overlap. Takes the place of Ink lines, using their darkness, widest, join and smooth; with Outline, the silhouette's edge is one of the lines, in the colours its pixels have. A lone dark pixel (a pupil) is a dot." />
+            <Grid ColumnDefinitions="Auto,8,*,8,60" IsVisible="{Binding Svg.LineArt}">
+              <TextBlock Classes="label" Text="Width" />
+              <Slider Grid.Column="2" Value="{Binding Svg.LineWidth}" Minimum="0" Maximum="4" SmallChange="0.125" LargeChange="0.5"
+                      TickFrequency="0.125" IsSnapToTickEnabled="True"
+                      ToolTip.Tip="The lines' width in game pixels; 0 measures each cel's own (the middle of its lines' widths)." />
+              <TextBlock Grid.Column="4" Classes="label" Text="{Binding Svg.LineWidthText}" />
+            </Grid>
+
             <CheckBox Content="Absorb blends: an edge's in-between colours go to the colours either side" IsChecked="{Binding Svg.Absorb}" />
             <TextBlock Classes="hint" Text="A model keeps an edge's anti-aliasing as little blocks and stripes of in-between colours. Each small or thin cluster of colours that are a mix of two commoner ones is shared out among the colours round it, each pixel to the one it leans toward, so the edge falls where the ramp puts it. A cluster beside one colour goes to it only at the outline. Lines and details in colours that are no mix stay." />
             <Grid ColumnDefinitions="Auto,8,*,8,40" RowDefinitions="Auto,4,Auto" IsVisible="{Binding Svg.Absorb}">
@@ -480,7 +490,7 @@
             <CheckBox Content="Ink lines: dark lines redrawn as pen strokes" IsChecked="{Binding Svg.Ink}" />
             <TextBlock Classes="hint" Text="The ink is thinned to its middle, broken lines are joined, and each line is smoothed into Bézier curves and drawn at the ink's width. The colours either side meet under each line's middle as joined and smoothed, so the fills follow the lines. Areas wider than Widest stay fills." />
             <CheckBox Content="By thickness: every colour's thin strands, not just dark ones" IsChecked="{Binding Svg.InkByWidth}" IsEnabled="{Binding Svg.Ink}" />
-            <Grid ColumnDefinitions="Auto,8,*,8,40" RowDefinitions="Auto,4,Auto,4,Auto,4,Auto" IsEnabled="{Binding Svg.Ink}">
+            <Grid ColumnDefinitions="Auto,8,*,8,40" RowDefinitions="Auto,4,Auto,4,Auto,4,Auto" IsEnabled="{Binding Svg.UsesInkSettings}">
               <TextBlock Grid.Row="6" Classes="label" Text="Widest" />
               <Slider Grid.Row="6" Grid.Column="2" Value="{Binding Svg.InkWidest}" Minimum="0.5" Maximum="6" SmallChange="0.25" LargeChange="1"
                       TickFrequency="0.25" IsSnapToTickEnabled="True" ToolTip.Tip="The widest a line may be (game pixels): wider is an area, traced as a fill." />

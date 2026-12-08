@@ -97,7 +97,7 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
             (Ink, InkDarkness, InkJoin, InkSmooth, Zoom) = (m.Ink, m.InkDarkness, m.InkJoin, m.InkSmooth, m.Zoom);
             (InkByWidth, InkWidest, ShowPoints, CleanUp, CornerAngle) = (m.InkByWidth, m.InkWidest, m.ShowPoints, m.CleanUp, m.CornerAngle);
             (Absorb, AbsorbArea, AbsorbMix, DetailSize, DetailKeep) = (m.Absorb, m.AbsorbArea, m.AbsorbMix, m.DetailSize, m.DetailKeep);
-            (Outline, OutlineWidth) = (m.Outline, m.OutlineWidth);
+            (Outline, OutlineWidth, LineArt, LineWidth) = (m.Outline, m.OutlineWidth, m.LineArt, m.LineWidth);
             (Prepass, PrepassScale, Pin, PinSize) = (Prepasses.FirstOrDefault(p => p.Source.ToString() == m.PrepassSource) ?? Prepasses[0],
                                                      Math.Clamp(m.PrepassScale, 2, 4), m.Pin, Math.Clamp(m.PinSize, 1, 6));
         }
@@ -231,7 +231,7 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
             Blend = Blend, RampWidth = (int)(RampWidth ?? 5), Ink = Ink, InkDarkness = InkDarkness, InkJoin = InkJoin,
             InkSmooth = InkSmooth, Zoom = Zoom, InkByWidth = InkByWidth, InkWidest = InkWidest, ShowPoints = ShowPoints,
             CleanUp = CleanUp, CornerAngle = CornerAngle, Absorb = Absorb, AbsorbArea = AbsorbArea, AbsorbMix = AbsorbMix,
-            DetailSize = DetailSize, DetailKeep = DetailKeep, Outline = Outline, OutlineWidth = OutlineWidth,
+            DetailSize = DetailSize, DetailKeep = DetailKeep, Outline = Outline, OutlineWidth = OutlineWidth, LineArt = LineArt, LineWidth = LineWidth,
             PrepassSource = Prepass?.Source.ToString() ?? "Game", PrepassScale = (int)(PrepassScale ?? 2), Pin = Pin, PinSize = (int)PinSize,
         };
     }
@@ -276,7 +276,12 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
     [ObservableProperty] public partial double Tolerance { get; set; } = 1;
 
     /// <summary>Ink lines: the cel's dark lines redrawn as pen strokes (<see cref="InkLines"/>), with how dark ink is, the gap joined and how far a line may be smoothed.</summary>
-    [ObservableProperty] public partial bool Ink { get; set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(UsesInkSettings))]
+    public partial bool Ink { get; set; }
+
+    /// <summary>Whether the ink's darkness, join, smooth and widest count: for ink lines and line art.</summary>
+    public bool UsesInkSettings => Ink || LineArt;
 
     /// <summary>Sub-pixel edges: each boundary moved to where the colours either side cover equally (<see cref="CelTracer.Options.Contour"/>).</summary>
     [ObservableProperty] public partial bool Contour { get; set; }
@@ -321,6 +326,20 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
     public partial double OutlineWidth { get; set; }
 
     public string OutlineWidthText => OutlineWidth > 0 ? OutlineWidth.ToString("0.00") : "auto";
+
+    /// <summary>
+    /// Line art (<see cref="CelTracer.Options.LineArt"/>): the dark lines traced from the game's pixels as centrelines drawn
+    /// at one width, <see cref="LineWidth"/> game pixels (0 as measured), the colours meeting under them; with
+    /// <see cref="Outline"/>, the silhouette's edge is one of the lines.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(UsesInkSettings))]
+    public partial bool LineArt { get; set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(LineWidthText))]
+    public partial double LineWidth { get; set; }
+
+    public string LineWidthText => LineWidth > 0 ? LineWidth.ToString("0.00") : "auto";
     [ObservableProperty] public partial double DetailKeep { get; set; } = new CelTracer.Options().DetailKeep;
 
     /// <summary>What enlarges the cel before a neural upscaler sees it (one of <see cref="Prepasses"/>), and by how much.</summary>
@@ -411,6 +430,8 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
     partial void OnDetailKeepChanged(double value) => SchedulePreview();
     partial void OnOutlineChanged(bool value) => SchedulePreview();
     partial void OnOutlineWidthChanged(double value) => SchedulePreview();
+    partial void OnLineArtChanged(bool value) => SchedulePreview();
+    partial void OnLineWidthChanged(double value) => SchedulePreview();
     partial void OnPrepassChanged(CelSourceItem value) => SchedulePreview();
     partial void OnPrepassScaleChanged(decimal? value) => SchedulePreview();
     partial void OnPinChanged(bool value) => SchedulePreview();
@@ -569,7 +590,7 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
             _ => (int)(Scale ?? 4),
         };
         return new Settings((int)(Costume ?? 0), (int)(Cel ?? 0), Source?.Source ?? CelSource.Game, scale, ModFolder, Neural?.Program,
-                            Neural?.Model?.Name, new CelTracer.Options((int)(Merge ?? 0), Clip, Tolerance, DropThinShadow, Supersample, Ink, InkDarkness, InkJoin, InkSmooth, Contour, Smooth, Blend, (int)(RampWidth ?? 5), InkByWidth, InkWidest, CleanUp, CornerAngle, Absorb, AbsorbArea, AbsorbMix, DetailSize, DetailKeep, Outline, OutlineWidth, Pin, (int)PinSize), Frame,
+                            Neural?.Model?.Name, new CelTracer.Options((int)(Merge ?? 0), Clip, Tolerance, DropThinShadow, Supersample, Ink, InkDarkness, InkJoin, InkSmooth, Contour, Smooth, Blend, (int)(RampWidth ?? 5), InkByWidth, InkWidest, CleanUp, CornerAngle, Absorb, AbsorbArea, AbsorbMix, DetailSize, DetailKeep, Outline, OutlineWidth, Pin, (int)PinSize, LineArt, LineWidth), Frame,
                             IsNeural && UsesPrepass ? new Prepass(Prepass.Source, (int)(PrepassScale ?? 2)) : null);
     }
 
