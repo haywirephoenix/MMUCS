@@ -64,6 +64,7 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
         new(CelSource.Xbrz, "xBRZ: pixel art with rounded edges"),
         new(CelSource.PixelTracer, "PixelTracer: each colour traced smooth"),
         new(CelSource.Coverage, "Coverage: no model, anti-aliasing read as where edges fall"),
+        new(CelSource.Depixelize, "Depixelize: pixels reshaped by what they join (Kopf–Lischinski)"),
         new(CelSource.Cugan, "Real-CUGAN: a neural upscaler for anime drawings (install below)"),
         new(CelSource.Esrgan, "Real-ESRGAN: a neural upscaler, more models to fetch (install below)"),
         new(CelSource.Waifu2x, "waifu2x: cleans up drawings, flat colours and clean edges (install below)"),
@@ -78,6 +79,7 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
         new(CelSource.Xbrz, "xBRZ: rounded edges"),
         new(CelSource.PixelTracer, "PixelTracer: each colour traced smooth"),
         new(CelSource.Coverage, "Coverage: anti-aliasing read as edges"),
+        new(CelSource.Depixelize, "Depixelize: pixels reshaped by what they join"),
     ];
 
     internal SvgCelsToolViewModel(ModdingToolsViewModel parent, ScummBlock root, AppSettings settings, AkosViewModel viewer = null)
@@ -259,7 +261,7 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
     public bool IsGame => Source?.Source == CelSource.Game;
     public bool IsMod => Source?.Source == CelSource.Mod;
     /// <summary>The scale applies to the upscalers MMUCS runs (a mod has its own, Real-ESRGAN its model's).</summary>
-    public bool UsesScale => Source?.Source is CelSource.Nearest or CelSource.Xbrz or CelSource.PixelTracer or CelSource.Coverage;
+    public bool UsesScale => Source?.Source is CelSource.Nearest or CelSource.Xbrz or CelSource.PixelTracer or CelSource.Coverage or CelSource.Depixelize;
 
     [ObservableProperty] public partial decimal? Scale { get; set; } = 4;
 
