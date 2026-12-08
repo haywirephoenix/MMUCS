@@ -383,4 +383,32 @@ public class InkLinesTests
         Assert.Equal(4, pixels[15 * W + 10]);
         Assert.Equal(4, pixels[15 * W + 11]);
     }
+
+    [Fact]
+    public void Details_keep_a_small_shape_true_under_a_clean_up_that_loosens_a_big_one()
+    {
+        // At 4× a game pixel: a big square and a small disc (an eye, 6 game pixels across), cleaned up hard.
+        var cel = Cel(160, 80, (x, y) => x is >= 8 and < 72 && y is >= 8 and < 72
+                                         || (x + 0.5 - 120) * (x + 0.5 - 120) + (y + 0.5 - 40) * (y + 0.5 - 40) <= 144);
+        SvgCel Traced(double detail) => CelTracer.Trace(cel, 0, _ => false, v => v * 0x404040u,
+            new CelTracer.Options(CleanUp: 1.5, DetailSize: detail, DetailKeep: 0.1), scale: 4);
+        // How far the disc's drawn edge strays from its circle (sampled along each piece).
+        static double Stray(SvgCel svg)
+        {
+            var pixels = svg.Rasterize(f => (byte)svg.Fills[f].Index, 0, 4);
+            int w = svg.PixelWidth * 4;
+            double most = 0;
+            for (int i = 0; i < pixels.Length; i++)
+            {
+                double x = (i % w + 0.5) / 4, y = (i / w + 0.5) / 4;
+                if (x < 90) continue;
+                double r = Math.Sqrt((x - 120) * (x - 120) + (y - 40) * (y - 40));
+                if ((pixels[i] == 2) != (r <= 12)) most = Math.Max(most, Math.Abs(r - 12));
+            }
+            return most;
+        }
+        double plain = Stray(Traced(0)), kept = Stray(Traced(10));
+        Assert.True(kept < plain && kept <= 1, $"{kept:0.##} kept, {plain:0.##} plain");
+        Assert.Contains(Anchors(PathOf(Traced(10), 2)), a => Math.Abs(a.X - 8) < 0.05 && Math.Abs(a.Y - 8) < 0.05);
+    }
 }
