@@ -386,6 +386,13 @@ public static partial class RoomActors
     /// <summary>Costume <paramref name="costume"/>'s AKOS block, through the index's DCOS (any block of the game finds it), or null.</summary>
     public static ScummBlock CostumeBlock(ScummBlock anyBlock, int costume) => costume <= 0 ? null : DirectoryFor(anyBlock).Resolve(costume, null);
 
+    /// <summary>The costume numbers the index names that have an AKOS in the game, in order.</summary>
+    public static IEnumerable<int> CostumeNumbers(ScummBlock anyBlock)
+    {
+        var directory = DirectoryFor(anyBlock);
+        return directory.Numbers.Where(n => n > 0 && directory.Resolve(n, null) != null).ToList();
+    }
+
     /// <summary>Costume number → AKOS block, from the index file's DCOS.</summary>
     private sealed class CostumeDirectory
     {
@@ -416,6 +423,8 @@ public static partial class RoomActors
                 if (e.Room != 0 || e.Offset != 0) _byLocation.TryAdd((e.Room, e.Offset), i);
             }
         }
+
+        public IEnumerable<int> Numbers => _entries.Keys.Order();
 
         public ScummBlock Resolve(int costume, ScummBlock lflf)
         {

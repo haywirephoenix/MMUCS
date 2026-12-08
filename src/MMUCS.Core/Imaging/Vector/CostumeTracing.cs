@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using MMUCS.Core.Imaging.Upscaling;
 using MMUCS.Core.Scumm;
 
@@ -17,10 +18,12 @@ public enum CelSource
     Xbrz,
     /// <summary><see cref="PixelTracer"/>: each colour traced to smooth shapes and drawn at the scale.</summary>
     PixelTracer,
-    /// <summary><see cref="RealEsrgan"/>, installed beside MMUCS or on the PATH.</summary>
+    /// <summary>Real-ESRGAN (<see cref="NeuralUpscaler.Esrgan"/>), installed beside MMUCS or on the PATH.</summary>
     Esrgan,
     /// <summary>A hi-res mod's cel_NNN.png, laid out as the costume export.</summary>
     Mod,
+    /// <summary>Real-CUGAN (<see cref="NeuralUpscaler.Cugan"/>), installed beside MMUCS or on the PATH: trained on anime drawings.</summary>
+    Cugan,
 }
 
 /// <summary>
@@ -80,12 +83,16 @@ public sealed class CostumeTracing
     public bool Same(byte p, byte q) =>
         p == q || p != Transparent && q != Transparent && (IsShadow(p) ? IsShadow(q) : !IsShadow(q) && Rgb(p) == Rgb(q));
 
-    /// <summary>Cel <paramref name="cel"/>'s pixels, or null when it's empty.</summary>
-    public IndexedSurface Cel(int cel)
+    /// <summary>
+    /// Cel <paramref name="cel"/>'s pixels, or null when it's empty; made ready for <paramref name="options"/> when given
+    /// (<see cref="CelTracer.Options.DropThinShadow"/>), as it's upscaled, traced and measured.
+    /// </summary>
+    public IndexedSurface Cel(int cel, CelTracer.Options options = null)
     {
         if (cel < 0 || cel >= CelCount) return null;
         var surface = AkosDecoders.DecodeCel(Costume, cel, default);
-        return surface == null || surface.Width == 0 || surface.Height == 0 ? null : surface;
+        if (surface == null || surface.Width == 0 || surface.Height == 0) return null;
+        return options?.DropThinShadow == true ? CelTracer.DropThinShadow(surface, Transparent, IsShadow) : surface;
     }
 
     /// <summary>A cel in its room colours, its shadow the export's 40% black.</summary>
@@ -100,6 +107,121 @@ public sealed class CostumeTracing
                 argb[y * cel.Width + x] = IsShadow(v) ? 0x66000000u : 0xFF000000u | Rgb(v);
             }
         return argb;
+    }
+
+    /// <summary>
+    /// <paramref name="cels"/> upscaled by Real-ESRGAN (<paramref name="program"/>, <paramref name="model"/>, at
+    /// <paramref name="scale"/>), in one go, ready to trace and show. A neural upscaler makes texture of what's flat and
+    /// part see-through, so a shadow given to it as the export's 40% black comes back grainy: each cel goes in with its
+    /// shadow a flat opaque colour far from its own (<see cref="ShadowKey"/>) and its see-through all or nothing, and
+    /// comes out with what's nearest that colour back as 40% black and everything else opaque or see-through (<see cref="RestoreShadow"/>).
+    /// </summary>
+    public List<uint[]> UpscaleWithEsrgan(string program, IReadOnlyList<IndexedSurface> cels, string model, int scale, CancellationToken cancel = default) =>
+        UpscaleWith(NeuralUpscaler.Esrgan, program, cels, model, scale, cancel);
+
+    /// <summary>
+    /// <paramref name="cels"/> upscaled by a neural upscaler (<paramref name="upscaler"/>), as <see cref="UpscaleWithEsrgan"/>
+    /// does with Real-ESRGAN: their shadow given as a flat opaque colour and put back after.
+    /// </summary>
+    public List<uint[]> UpscaleWith(NeuralUpscaler upscaler, string program, IReadOnlyList<IndexedSurface> cels, string model, int scale,
+                                    CancellationToken cancel = default)
+    {
+        var keys = cels.Select(ShadowKey).ToArray();
+        var pictures = upscaler.Upscale(program, [.. cels.Select((c, i) => (Argb(c, keys[i]), c.Width, c.Height))], model, scale, cancel);
+        for (int i = 0; i < pictures.Count; i++) RestoreShadow(pictures[i], cels[i], keys[i]);
+        return pictures;
+    }
+
+    /// <summary>Whether <see cref="UpscaleWith"/> would take <paramref name="cel"/>'s picture from the cache rather than run the upscaler.</summary>
+    public bool IsUpscaled(NeuralUpscaler upscaler, string program, IndexedSurface cel, string model, int scale) =>
+        upscaler.IsCached(program, (Argb(cel, ShadowKey(cel)), cel.Width, cel.Height), model, scale);
+
+    /// <summary>A cel in its room colours, opaque, its shadow <paramref name="shadowRgb"/> (0xRRGGBB): what an upscaler is given.</summary>
+    public uint[] Argb(IndexedSurface cel, uint shadowRgb)
+    {
+        var argb = Argb(cel);
+        for (int i = 0; i < argb.Length; i++)
+            if (argb[i] == 0x66000000u) argb[i] = 0xFF000000u | shadowRgb;
+        return argb;
+    }
+
+    private static readonly uint[] KeyCandidates = [0xFF00FF, 0x00FF00, 0x00FFFF, 0xFFFF00, 0x0000FF, 0xFF0000, 0xFFFFFF, 0xFF8000, 0x8000FF];
+
+    /// <summary>The colour a cel's shadow is given to an upscaler in: of a few bright ones, the farthest (3:4:2 weighted RGB) from all the cel's colours.</summary>
+    public uint ShadowKey(IndexedSurface cel)
+    {
+        var used = CelColours(cel);
+        return KeyCandidates.MaxBy(k => used.Count == 0 ? 0 : used.Min(c => Distance(k, c)));
+    }
+
+    /// <summary>
+    /// An upscaled picture of <paramref name="cel"/> (its size a whole number of times the cel's) whose shadow was
+    /// <paramref name="shadowRgb"/>, its shadow put back: each pixel at least half opaque, within a game pixel of the cel's
+    /// shadow, whose colour is nearer that than any of the cel's own colours becomes 40% black; the others opaque, and those
+    /// under half see-through. Only the shadow is part see-through then: an outline's soft edge, dark and half opaque, would
+    /// otherwise be read as shadow (<see cref="CelTracer.Quantize"/>). Away from the shadow an upscaler's colour fringes
+    /// (often near the shadow's bright colour) are left to come back as the cel's own colours.
+    /// </summary>
+    public void RestoreShadow(uint[] picture, IndexedSurface cel, uint shadowRgb)
+    {
+        int w = cel.Width, h = cel.Height;
+        int scale = w == 0 || h == 0 ? 1 : Math.Max(1, (int)Math.Round(Math.Sqrt(picture.Length / (double)(w * h))));
+        int bw = w * scale;
+        // The cel's shadow, grown a game pixel each way.
+        var near = new bool[w * h];
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                byte v = cel.Pixels[y * cel.Pitch + x];
+                if (v == Transparent || !IsShadow(v)) continue;
+                for (int dy = -1; dy <= 1; dy++)
+                    for (int dx = -1; dx <= 1; dx++)
+                        if (x + dx >= 0 && x + dx < w && y + dy >= 0 && y + dy < h) near[(y + dy) * w + x + dx] = true;
+            }
+        var used = CelColours(cel);
+        var isShadow = new Dictionary<uint, bool>();
+        for (int i = 0; i < picture.Length; i++)
+        {
+            uint c = picture[i];
+            if (c >> 24 < 128) { picture[i] = 0; continue; }
+            uint key = c & 0xFFFFFF;
+            bool shadow = false;
+            int gx = i % bw / scale, gy = i / bw / scale;
+            if (gx < w && gy < h && near[gy * w + gx] && !isShadow.TryGetValue(key, out shadow))
+                isShadow[key] = shadow = used.All(u => Distance(key, shadowRgb) < Distance(key, u));
+            picture[i] = shadow ? 0x66000000u : 0xFF000000u | key;
+        }
+    }
+
+    /// <summary>Whether any of the cel's pixels is a shadow colour.</summary>
+    public bool HasShadow(IndexedSurface cel)
+    {
+        for (int y = 0; y < cel.Height; y++)
+            for (int x = 0; x < cel.Width; x++)
+            {
+                byte v = cel.Pixels[y * cel.Pitch + x];
+                if (v != Transparent && IsShadow(v)) return true;
+            }
+        return false;
+    }
+
+    /// <summary>The room colours of the cel's pixels that aren't see-through or shadow.</summary>
+    private HashSet<uint> CelColours(IndexedSurface cel)
+    {
+        var used = new HashSet<uint>();
+        for (int y = 0; y < cel.Height; y++)
+            for (int x = 0; x < cel.Width; x++)
+            {
+                byte v = cel.Pixels[y * cel.Pitch + x];
+                if (v != Transparent && !IsShadow(v)) used.Add(Rgb(v));
+            }
+        return used;
+    }
+
+    private static long Distance(uint a, uint b)
+    {
+        int dr = (int)(a >> 16 & 0xFF) - (int)(b >> 16 & 0xFF), dg = (int)(a >> 8 & 0xFF) - (int)(b >> 8 & 0xFF), db = (int)(a & 0xFF) - (int)(b & 0xFF);
+        return 3L * dr * dr + 4L * dg * dg + 2L * db * db;
     }
 
     /// <summary>
@@ -129,9 +251,37 @@ public sealed class CostumeTracing
     /// <paramref name="cel"/> traced: from its own pixels when <paramref name="picture"/> is null, else from that upscaled
     /// picture of it (<paramref name="scale"/> pixels to a game pixel, <see cref="CelTracer.TraceUpscaled"/>).
     /// </summary>
-    public SvgCel Trace(IndexedSurface cel, uint[] picture, int scale, CelTracer.Options options) => picture == null
-        ? CelTracer.Trace(cel, Transparent, IsShadow, Rgb, options)
-        : CelTracer.TraceUpscaled(picture, cel.Width * scale, cel.Height * scale, scale, cel, Transparent, IsShadow, Rgb, options);
+    public SvgCel Trace(IndexedSurface cel, uint[] picture, int scale, CelTracer.Options options)
+    {
+        if (picture == null && options?.Ink == true)
+            // Ink lines need a picture to find the ink's middle in: the game's pixels blended up 4×.
+            (picture, scale) = (CelTracer.Upsample(Argb(cel), cel.Width, cel.Height, 4), 4);
+        return picture == null
+            ? CelTracer.Trace(cel, Transparent, IsShadow, Rgb, options)
+            : CelTracer.TraceUpscaled(picture, cel.Width * scale, cel.Height * scale, scale, cel, Transparent, IsShadow, Rgb, options);
+    }
+
+    /// <summary>
+    /// <see cref="Trace"/>, or the same trace done before (<see cref="TraceCache"/>): the key is the cel's pixels and the
+    /// colours they show, the picture, the scale, every option and MMUCS.Core's build. <c>Cached</c> says which.
+    /// </summary>
+    public (SvgCel Svg, bool Cached) TraceCached(IndexedSurface cel, uint[] picture, int scale, CelTracer.Options options)
+    {
+        options ??= new CelTracer.Options();
+        using var h = new WorkCache.Hasher();
+        h.Add(TraceCache.Build).Add(options.Key).Add(scale).Add(Transparent).Add(cel.Width).Add(cel.Height);
+        var pixels = new byte[cel.Width * cel.Height];
+        for (int y = 0; y < cel.Height; y++) Array.Copy(cel.Pixels, y * cel.Pitch, pixels, y * cel.Width, cel.Width);
+        h.Add(pixels);
+        foreach (byte v in pixels.Distinct().Order())
+            if (v != Transparent) h.Add(v).Add(IsShadow(v) ? -1 : Rgb(v));
+        h.Add(picture ?? []);
+        string key = h.Finish();
+        if (TraceCache.Find(key) is { } found) return (found, true);
+        var svg = Trace(cel, picture, scale, options);
+        TraceCache.Save(key, svg);
+        return (svg, false);
+    }
 
     /// <summary>The traced cel as SVG text, shown at <paramref name="scale"/>× by a viewer, its shadow as 40% black.</summary>
     public string Write(SvgCel svg, int scale) => svg.Write(scale, f => f.Index >= 0 && IsShadow((byte)f.Index));

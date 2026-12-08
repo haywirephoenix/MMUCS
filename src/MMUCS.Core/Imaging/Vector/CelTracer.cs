@@ -33,6 +33,9 @@ public static class CelTracer
     /// <summary>The longest a fitted side may run over, in boundary points (keeps fitting quick).</summary>
     private const int MaxSpan = 160;
 
+    /// <summary>The widest ink line, in game pixels: darker areas wider than this are fills (<see cref="InkLines.Thin"/>).</summary>
+    private const double InkWidest = 2.5;
+
     /// <summary>How near (in game pixels) a rounded corner's curve passes to the corner.</summary>
     private const double Reach = 0.5;
 
@@ -51,17 +54,71 @@ public static class CelTracer
     /// filled in the outline colour; the other colours (not the outline colour) are traced grown a pixel out past the cel's edge (the smooth silhouette strays under a pixel past it) and drawn clipped
     /// to it (a <c>clipPath</c>), so its smooth edge cuts them. Every colour is kept; drawing costs an antialiased clip.</item>
     /// </list>
+    /// <paramref name="DropThinShadow"/> leaves out the shadow no wider than a game pixel (<see cref="DropThinShadow"/>):
+    /// COMI's cels soften their edges with a ring of shadow pixels, which vector art's own antialiasing does instead, and
+    /// which traces as a broken grey edge. A cel is made ready this way before it's upscaled or traced.
+    /// <paramref name="Supersample"/> reads an upscaled picture (<see cref="TraceUpscaled"/>) at twice its size, blended
+    /// smoothly, so a line a couple of its pixels wide keeps its width when it's read back into the cel's colours and isn't
+    /// broken into pieces; four times the work.
+    /// <paramref name="Ink"/> redraws the cel's ink (its colours no brighter than <paramref name="InkDarkness"/>, 0–1) as pen
+    /// strokes over the other colours (<see cref="InkLines"/>): ends facing each other within <paramref name="InkJoin"/> game
+    /// pixels joined, each line kept within <paramref name="InkSmooth"/> game pixels of the ink's middle. It traces an
+    /// upscaled picture; the game's own pixels are blended up 4× first.
     /// </summary>
     /// <remarks>
     /// <paramref name="Tolerance"/> is how far a fitted side may pass from the boundary's points, in the traced picture's
     /// pixels (<see cref="CelTracer.Tolerance"/> by default): a looser one gives fewer, longer sides, and smooths over an
     /// upscaled picture's small steps (<see cref="TraceUpscaled"/>, where 0.5 is an eighth of a game pixel at 4×).
     /// </remarks>
-    public sealed record Options(int Merge = 0, bool Clip = false, double Tolerance = CelTracer.Tolerance)
+    public sealed record Options(int Merge = 0, bool Clip = false, double Tolerance = CelTracer.Tolerance, bool DropThinShadow = false,
+                                 bool Supersample = false, bool Ink = false, double InkDarkness = 0.5, double InkJoin = 2, double InkSmooth = 0.3)
     {
         public override string ToString() =>
             (Merge > 0 && Clip ? $"merge {Merge} + clip" : Merge > 0 ? $"merge {Merge}" : Clip ? "clip" : "exact")
-            + (Tolerance != CelTracer.Tolerance ? $", tolerance {Tolerance:0.##}" : "");
+            + (Tolerance != CelTracer.Tolerance ? $", tolerance {Tolerance:0.##}" : "")
+            + (DropThinShadow ? ", no thin shadow" : "")
+            + (Supersample ? ", supersampled" : "")
+            + (Ink ? $", ink lines (darkness {InkDarkness:0.##}, join {InkJoin:0.##}, smooth {InkSmooth:0.##})" : "");
+
+        /// <summary>Every setting, as text that's the same from run to run (for a cache's key).</summary>
+        public string Key => string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"{Merge}|{Clip}|{Tolerance:R}|{DropThinShadow}|{Supersample}|{Ink}|{InkDarkness:R}|{InkJoin:R}|{InkSmooth:R}");
+    }
+
+    /// <summary>
+    /// <paramref name="cel"/> without its thin shadow: each shadow pixel (<paramref name="isShadow"/>) that no 3×3 square of
+    /// shadow pixels covers becomes see-through, so a ring or line of shadow a pixel or two wide goes and a shadow area (an
+    /// actor's on the floor) stays, but for its corners' odd pixels. The cel itself when it has none (else a copy).
+    /// </summary>
+    public static IndexedSurface DropThinShadow(IndexedSurface cel, byte transparent, Func<byte, bool> isShadow)
+    {
+        int w = cel.Width, h = cel.Height;
+        var shadow = new bool[w * h];
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+                shadow[y * w + x] = cel.Pixels[y * cel.Pitch + x] is var v && v != transparent && isShadow(v);
+        // The shadow pixels some full 3×3 square of shadow covers.
+        var kept = new bool[w * h];
+        for (int y = 1; y + 1 < h; y++)
+            for (int x = 1; x + 1 < w; x++)
+            {
+                bool full = true;
+                for (int dy = -1; dy <= 1 && full; dy++)
+                    for (int dx = -1; dx <= 1 && full; dx++)
+                        full = shadow[(y + dy) * w + x + dx];
+                if (!full) continue;
+                for (int dy = -1; dy <= 1; dy++)
+                    for (int dx = -1; dx <= 1; dx++)
+                        kept[(y + dy) * w + x + dx] = true;
+            }
+        IndexedSurface copy = null;
+        for (int i = 0; i < shadow.Length; i++)
+        {
+            if (!shadow[i] || kept[i]) continue;
+            copy ??= new IndexedSurface { Width = w, Height = h, Pitch = cel.Pitch, Pixels = (byte[])cel.Pixels.Clone(), TransparentIndex = cel.TransparentIndex };
+            copy.Pixels[i / w * cel.Pitch + i % w] = transparent;
+        }
+        return copy ?? cel;
     }
 
     /// <summary>
@@ -132,63 +189,254 @@ public static class CelTracer
     /// of the colours <paramref name="game"/> uses (<see cref="Quantize"/>), traced as <see cref="Trace"/> does at that
     /// resolution (so the upscaler's smooth edges are followed, a quarter of a game pixel close at 4×, and a game pixel's
     /// outline is 4 pixels wide, too wide for a small <see cref="Options.Merge"/> to take), then brought down to a viewBox in
-    /// game pixels. <see cref="Options.Merge"/>'s area counts upscaled pixels.
+    /// game pixels. <see cref="Options.Merge"/>'s area counts upscaled pixels. Specks an upscaler leaves (a neural one's grain)
+    /// go first: see <see cref="Despeckle"/>, patches of under half a game pixel.
     /// </summary>
     public static SvgCel TraceUpscaled(uint[] argb, int width, int height, int scale, IndexedSurface game, byte transparent,
                                        Func<byte, bool> isShadow, Func<byte, uint> rgb, Options options = null)
     {
+        options ??= new Options();
+        if (options.Supersample)
+        {
+            // Read and traced at twice the size; tolerance and merge still count the picture's own pixels.
+            argb = Upsample(argb, width, height, 2);
+            (width, height, scale) = (width * 2, height * 2, scale * 2);
+            options = options with { Merge = options.Merge * 4, Tolerance = options.Tolerance * 2, Supersample = false };
+        }
         var surface = Quantize(argb, width, height, game, transparent, isShadow, rgb);
-        return Trace(surface, transparent, isShadow, rgb, options).Scaled(1.0 / scale);
+        surface.Pixels = Despeckle(surface.Pixels, width, height, scale * scale / 2 - 1);
+        if (!options.Ink) return Trace(surface, transparent, isShadow, rgb, options).Scaled(1.0 / scale);
+        // The ink as strokes on top; under them each ink pixel takes the colour nearest it, so the colours meet mid-line.
+        var inkColours = InkLines.Colours(surface.Pixels, transparent, isShadow, rgb, options.InkDarkness);
+        var ink = new bool[surface.Pixels.Length];
+        for (int i = 0; i < ink.Length; i++) ink[i] = inkColours.Contains(surface.Pixels[i]);
+        // Dark areas wider than a line (a dark coat) stay fills.
+        ink = InkLines.Thin(ink, width, height, InkWidest * scale);
+        var strokes = InkLines.Find(surface.Pixels, width, height, ink, scale, options.InkJoin, options.InkSmooth);
+        surface.Pixels = InkLines.Bleed(surface.Pixels, width, height, ink);
+        var traced = Trace(surface, transparent, isShadow, rgb, options);
+        return (traced with { Fills = [.. traced.Fills, .. InkLines.Fills(strokes, rgb)] }).Scaled(1.0 / scale);
+    }
+
+    /// <summary>
+    /// <paramref name="argb"/> (<paramref name="w"/>×<paramref name="h"/>) at <paramref name="k"/> times the size, each pixel
+    /// blended from the four nearest (bilinear, colours weighted by how opaque they are), so a soft edge stays soft.
+    /// </summary>
+    public static uint[] Upsample(uint[] argb, int w, int h, int k)
+    {
+        int W = w * k, H = h * k;
+        var o = new uint[W * H];
+        for (int y = 0; y < H; y++)
+        {
+            double fy = (y + 0.5) / k - 0.5; int y0 = Math.Clamp((int)Math.Floor(fy), 0, h - 1), y1 = Math.Min(y0 + 1, h - 1); double ty = Math.Clamp(fy - y0, 0, 1);
+            for (int x = 0; x < W; x++)
+            {
+                double fx = (x + 0.5) / k - 0.5; int x0 = Math.Clamp((int)Math.Floor(fx), 0, w - 1), x1 = Math.Min(x0 + 1, w - 1); double tx = Math.Clamp(fx - x0, 0, 1);
+                double A = 0, R = 0, G = 0, B = 0;
+                void Add(uint c, double wt) { double a = (c >> 24) / 255.0 * wt; A += a; R += (c >> 16 & 0xFF) * a; G += (c >> 8 & 0xFF) * a; B += (c & 0xFF) * a; }
+                Add(argb[y0 * w + x0], (1 - tx) * (1 - ty)); Add(argb[y0 * w + x1], tx * (1 - ty)); Add(argb[y1 * w + x0], (1 - tx) * ty); Add(argb[y1 * w + x1], tx * ty);
+                if (A <= 0) continue;
+                o[y * W + x] = (uint)Math.Round(A * 255) << 24 | (uint)Math.Round(R / A) << 16 | (uint)Math.Round(G / A) << 8 | (uint)Math.Round(B / A);
+            }
+        }
+        return o;
+    }
+
+    /// <summary>
+    /// Each patch (4-joined) of one value of at most <paramref name="area"/> pixels, whatever its value (the outside and
+    /// shadow too, unlike <see cref="Merge"/>), takes the value most of the pixels around it have, until none is left (four
+    /// passes at most). A picture read back from an upscaler (<see cref="Quantize"/>) has these where it blended or added
+    /// grain: a spot of shadow in a flat colour, a hole in a shadow. <paramref name="area"/> under 1 leaves it as it is.
+    /// </summary>
+    public static byte[] Despeckle(byte[] source, int w, int h, int area)
+    {
+        if (area < 1) return source;
+        var pixels = (byte[])source.Clone();
+        var seen = new bool[w * h];
+        var members = new List<int>();
+        var stack = new Stack<int>();
+        var around = new Dictionary<byte, int>();
+        for (int pass = 0; pass < 4; pass++)
+        {
+            Array.Clear(seen);
+            bool changed = false;
+            for (int start = 0; start < pixels.Length; start++)
+            {
+                if (seen[start]) continue;
+                byte v = pixels[start];
+                members.Clear();
+                seen[start] = true;
+                stack.Push(start);
+                while (stack.Count > 0)
+                {
+                    int i = stack.Pop();
+                    members.Add(i);
+                    int x = i % w, y = i / w;
+                    void Visit(int j)
+                    {
+                        if (seen[j] || pixels[j] != v) return;
+                        seen[j] = true;
+                        stack.Push(j);
+                    }
+                    if (x > 0) Visit(i - 1);
+                    if (x + 1 < w) Visit(i + 1);
+                    if (y > 0) Visit(i - w);
+                    if (y + 1 < h) Visit(i + w);
+                }
+                if (members.Count > area) continue;
+                around.Clear();
+                foreach (int i in members)
+                {
+                    int x = i % w, y = i / w;
+                    void Count(int j)
+                    {
+                        if (pixels[j] != v) around[pixels[j]] = around.GetValueOrDefault(pixels[j]) + 1;
+                    }
+                    if (x > 0) Count(i - 1);
+                    if (x + 1 < w) Count(i + 1);
+                    if (y > 0) Count(i - w);
+                    if (y + 1 < h) Count(i + w);
+                }
+                if (around.Count == 0) continue;
+                byte best = around.MaxBy(kv => (kv.Value, -kv.Key)).Key;
+                foreach (int i in members) pixels[i] = best;
+                changed = true;
+            }
+            if (!changed) break;
+        }
+        return pixels;
     }
 
     /// <summary>
     /// <paramref name="argb"/> read back into <paramref name="game"/>'s own colours: see-through where under half opaque, the
     /// cel's shadow colour where dark and part see-through (a fifth to four fifths opaque, as an export's 40% black is) when
-    /// the cel has one, else the nearest (3:4:2 weighted RGB) of the cel's other colours. Only the cel's colours are offered,
-    /// so an upscaler's blends between two of them come back as one or the other, not as some third colour of the palette.
+    /// the cel has one; else one of the colours the game cel has within a pixel of that spot (its 3×3 game pixels), and of
+    /// those the one the pixel is mostly made of: each pixel is read as a mix of two of them (or one alone), the pair it lies
+    /// nearest (3:4:2 weighted RGB), and takes whichever of the two is over half. An upscaler's soft edge between a dark line
+    /// and skin is part line and part skin, so it comes back as one or the other with the edge where the picture has it half
+    /// way, rather than as an in-between colour of the cel's (the hand-painted ramps), which would break a thin line into
+    /// pieces. Where the game cel has no colour near (an upscaler's overshoot), the nearest of all the cel's colours.
     /// </summary>
     public static IndexedSurface Quantize(uint[] argb, int width, int height, IndexedSurface game, byte transparent,
                                           Func<byte, bool> isShadow, Func<byte, uint> rgb)
     {
+        int gw = game.Width, gh = game.Height;
         var colours = new SortedSet<byte>();
         int shadow = -1;
-        for (int y = 0; y < game.Height; y++)
-            for (int x = 0; x < game.Width; x++)
+        for (int y = 0; y < gh; y++)
+            for (int x = 0; x < gw; x++)
             {
                 byte v = game.Pixels[y * game.Pitch + x];
                 if (v == transparent) continue;
                 if (isShadow(v)) { if (shadow < 0) shadow = v; }
                 else colours.Add(v);
             }
-        var choices = colours.Select(v => (Index: v, Rgb: rgb(v))).ToArray();
-        var nearest = new Dictionary<uint, byte>();
+        var all = colours.ToArray();
+        // Each game pixel's colours within a pixel, as an index into the sets seen (shared, so mixes are remembered by set).
+        var sets = new List<byte[]>();
+        var setIds = new Dictionary<string, int>();
+        var setOf = new int[gw * gh];
+        var near = new SortedSet<byte>();
+        for (int y = 0; y < gh; y++)
+            for (int x = 0; x < gw; x++)
+            {
+                near.Clear();
+                for (int dy = -1; dy <= 1; dy++)
+                    for (int dx = -1; dx <= 1; dx++)
+                    {
+                        int nx = x + dx, ny = y + dy;
+                        if (nx < 0 || ny < 0 || nx >= gw || ny >= gh) continue;
+                        byte v = game.Pixels[ny * game.Pitch + nx];
+                        if (v != transparent && !isShadow(v)) near.Add(v);
+                    }
+                string key = string.Join(",", near);
+                if (!setIds.TryGetValue(key, out int id))
+                {
+                    setIds[key] = id = sets.Count;
+                    sets.Add([.. near]);
+                }
+                setOf[y * gw + x] = id;
+            }
+        int allId = sets.Count;
+        sets.Add(all);
+        var rgbOf = new uint[256];
+        foreach (byte v in all) rgbOf[v] = rgb(v);
+        var read = new Dictionary<long, byte>();
+        int sx = Math.Max(1, width / Math.Max(1, gw)), sy = Math.Max(1, height / Math.Max(1, gh));
         var pixels = new byte[width * height];
         for (int i = 0; i < pixels.Length; i++)
         {
             uint c = argb[i], a = c >> 24;
             int r = (int)(c >> 16) & 0xFF, g = (int)(c >> 8) & 0xFF, b = (int)c & 0xFF;
             bool dark = r < 48 && g < 48 && b < 48;
-            if (shadow >= 0 && dark && a is >= 51 and < 204) pixels[i] = (byte)shadow;
-            else if (a < 128 || choices.Length == 0) pixels[i] = transparent;
-            else
-            {
-                uint key = c & 0xFFFFFF;
-                if (!nearest.TryGetValue(key, out byte v))
-                {
-                    long best = long.MaxValue;
-                    foreach (var (index, rgbOf) in choices)
-                    {
-                        int dr = r - (int)(rgbOf >> 16 & 0xFF), dg = g - (int)(rgbOf >> 8 & 0xFF), db = b - (int)(rgbOf & 0xFF);
-                        long dist = 3L * dr * dr + 4L * dg * dg + 2L * db * db;
-                        if (dist < best) (best, v) = (dist, index);
-                    }
-                    nearest[key] = v;
-                }
-                pixels[i] = v;
-            }
+            if (shadow >= 0 && dark && a is >= 51 and < 204) { pixels[i] = (byte)shadow; continue; }
+            if (a < 128 || all.Length == 0) { pixels[i] = transparent; continue; }
+            int gx = i % width / sx, gy = i / width / sy;
+            int set = gx < gw && gy < gh ? setOf[gy * gw + gx] : allId;
+            if (sets[set].Length == 0) set = allId;
+            long memo = (long)set << 24 | (c & 0xFFFFFF);
+            if (!read.TryGetValue(memo, out byte v)) read[memo] = v = Unmix(r, g, b, sets[set], rgbOf);
+            pixels[i] = v;
         }
         return new IndexedSurface { Width = width, Height = height, Pitch = width, Pixels = pixels, TransparentIndex = transparent };
     }
+
+    /// <summary>
+    /// The colour of <paramref name="candidates"/> an RGB pixel is mostly made of: of each colour alone and each pair mixed in
+    /// any amount, the one it lies nearest (3:4:2 weighted), and of a pair the one over half. A cel's hand-painted ramps lie
+    /// nearly on the line from its outline colour to its fill, so a blend of those two is about as near a mix of the outline
+    /// and a ramp colour: of the readings about as near as the nearest (<see cref="MixSlack"/>), the widest pair is taken,
+    /// unless the pixel is near its middle. A pixel that is one of the colours, give or take <see cref="MixSlack"/>, stays it.
+    /// </summary>
+    private static byte Unmix(int r, int g, int b, byte[] candidates, uint[] rgbOf)
+    {
+        if (candidates.Length == 1) return candidates[0];
+        Span<(double D, double Len, double T, byte V)> readings = stackalloc (double, double, double, byte)[candidates.Length * (candidates.Length + 1) / 2];
+        int n = 0;
+        double best = double.MaxValue;
+        foreach (byte v in candidates)
+        {
+            uint p = rgbOf[v];
+            double dr = r - (int)(p >> 16 & 0xFF), dg = g - (int)(p >> 8 & 0xFF), db = b - (int)(p & 0xFF);
+            double d = 3 * dr * dr + 4 * dg * dg + 2 * db * db;
+            readings[n++] = (d, 0, 0, v);
+            best = Math.Min(best, d);
+        }
+        for (int i = 0; i < candidates.Length; i++)
+        {
+            uint pa = rgbOf[candidates[i]];
+            int ar = (int)(pa >> 16 & 0xFF), ag = (int)(pa >> 8 & 0xFF), ab = (int)(pa & 0xFF);
+            for (int j = i + 1; j < candidates.Length; j++)
+            {
+                uint pb = rgbOf[candidates[j]];
+                double er = (int)(pb >> 16 & 0xFF) - ar, eg = (int)(pb >> 8 & 0xFF) - ag, eb = (int)(pb & 0xFF) - ab;
+                double len = 3 * er * er + 4 * eg * eg + 2 * eb * eb;
+                if (len == 0) continue;
+                double t = Math.Clamp((3 * (r - ar) * er + 4 * (g - ag) * eg + 2 * (b - ab) * eb) / len, 0, 1);
+                double dr = r - (ar + t * er), dg = g - (ag + t * eg), db = b - (ab + t * eb);
+                double d = 3 * dr * dr + 4 * dg * dg + 2 * db * db;
+                readings[n++] = (d, len, t, t < 0.5 ? candidates[i] : candidates[j]);
+                best = Math.Min(best, d);
+            }
+        }
+        // A pixel that is one of the colours (about) is that colour. Else the nearest reading; then, among those about as
+        // near, the widest pair whose pixel isn't near its middle.
+        (double D, double Len, double T, byte V) chosen = (double.MaxValue, 0, 0, candidates[0]);
+        for (int k = 0; k < candidates.Length; k++)
+            if (readings[k].D < chosen.D) chosen = readings[k];
+        if (chosen.D <= MixSlack) return chosen.V;
+        for (int k = candidates.Length; k < n; k++)
+            if (readings[k].D < chosen.D) chosen = readings[k];
+        for (int k = 0; k < n; k++)
+        {
+            var x = readings[k];
+            if (x.D <= best + MixSlack && x.Len > chosen.Len && Math.Abs(x.T - 0.5) >= 0.15) chosen = x;
+        }
+        return chosen.V;
+    }
+
+    /// <summary>How much farther (3:4:2 weighted squared RGB, about 4 levels a channel) a wider mix may be than the nearest reading and still be taken.</summary>
+    private const double MixSlack = 150;
 
     /// <summary>The boundaries between the values of <paramref name="pixels"/> (<paramref name="empty"/> as the outside).</summary>
     private static List<PixelTracer.Boundary> Boundaries(byte[] pixels, int w, int h, byte empty)

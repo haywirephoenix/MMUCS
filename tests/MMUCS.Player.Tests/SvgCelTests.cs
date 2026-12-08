@@ -22,6 +22,50 @@ public class SvgCelTests
     private static readonly Lazy<ScummBlock> Root = new(() => ScummProject.Load(ScummProject.FindRelatedFiles(Game), null));
 
     [Fact]
+    public void Dropping_thin_shadow_leaves_out_a_ring_a_pixel_wide_and_keeps_a_shadow_area()
+    {
+        // 12×10, 0 see-through: a colour (5) ringed by shadow (7) a pixel wide, a 4×2 shadow area (too thin too),
+        // and a 4×3 area, which a 3×3 square covers.
+        const int W = 12, H = 10;
+        var cel = new IndexedSurface { Width = W, Height = H, Pitch = W, Pixels = new byte[W * H] };
+        for (int y = 0; y < 5; y++)
+            for (int x = 0; x < 6; x++)
+                cel.Pixels[y * W + x] = (byte)(x is 0 or 5 || y is 0 or 4 ? 7 : 5);
+        for (int y = 6; y < 9; y++)
+            for (int x = 7; x < 11; x++) cel.Pixels[y * W + x] = 7;
+        for (int x = 0; x < 4; x++) { cel.Pixels[7 * W + x] = 7; cel.Pixels[8 * W + x] = 7; }
+        var dropped = CelTracer.DropThinShadow(cel, 0, v => v == 7);
+        Assert.NotSame(cel, dropped);
+        Assert.Equal(0, dropped.Pixels[0]);
+        Assert.Equal(5, dropped.Pixels[1 * W + 1]);
+        Assert.Equal(0, dropped.Pixels[7 * W + 1]);
+        Assert.Equal(12, dropped.Pixels.Count(v => v == 7));
+        Assert.Equal(7, cel.Pixels[0]);
+        // Without thin shadow, the cel itself.
+        Assert.Same(dropped, CelTracer.DropThinShadow(dropped, 0, v => v == 7));
+        Assert.Equal("merge 4, no thin shadow", new CelTracer.Options(4, DropThinShadow: true).ToString());
+    }
+
+    [Fact]
+    public void Despeckle_gives_small_patches_of_any_value_the_value_around_them_and_leaves_bigger_ones()
+    {
+        // 8×8 of 1 with: a lone 2 (a speck), a 2×2 of 3 (bigger than the area), a lone 0 (a hole in the outside's value too).
+        const int W = 8;
+        var pixels = Enumerable.Repeat((byte)1, W * W).ToArray();
+        pixels[1 * W + 1] = 2;
+        foreach (int i in new[] { 4 * W + 4, 4 * W + 5, 5 * W + 4, 5 * W + 5 }) pixels[i] = 3;
+        pixels[6 * W + 1] = 0;
+        var clean = CelTracer.Despeckle(pixels, W, W, 3);
+        Assert.Equal(1, clean[1 * W + 1]);
+        Assert.Equal(1, clean[6 * W + 1]);
+        Assert.Equal(3, clean[4 * W + 4]);
+        Assert.Equal(4, clean.Count(v => v == 3));
+        // The source is left alone, and an area under 1 changes nothing.
+        Assert.Equal(2, pixels[1 * W + 1]);
+        Assert.Same(pixels, CelTracer.Despeckle(pixels, W, W, 0));
+    }
+
+    [Fact]
     public void The_subset_reads_path_data_classes_and_fills_and_refuses_what_it_does_not_read()
     {
         var svg = SvgCel.Parse("""
@@ -96,13 +140,27 @@ public class SvgCelTests
         for (int y = 0; y < H * S; y++)
             for (int x = 0; x < W * S; x++)
                 big[y * W * S + x] = cel.Pixels[y / S * W + x / S] switch { 0 => 0u, 7 => 0x66000000u, var v => 0xFF000000u | Rgb(v) };
-        // A dark blend and a white (no colour of the cel's) come back as the nearer of the cel's own; a faint pixel as nothing.
+        // A dark blend comes back as the colour the cel has there (only 5 near the corner); a white (no colour of the cel's)
+        // where 5 and 6 meet as the nearer of those; a faint pixel as nothing.
+        int white = 2 * S * W * S + 2 * S;
         big[0] = 0xFF333333u;
-        big[1] = 0xFFFFFFFFu;
+        big[white] = 0xFFFFFFFFu;
         big[2] = 0x40FFFFFFu;
         var read = CelTracer.Quantize(big, W * S, H * S, cel, 0, v => v == 7, Rgb);
-        Assert.Equal([5, 6, 0], read.Pixels[..3]);
-        (big[0], big[1], big[2]) = (0, 0, 0);
+        Assert.Equal([5, 0], new[] { read.Pixels[0], read.Pixels[2] });
+        Assert.Equal(6, read.Pixels[white]);
+        (big[0], big[white], big[2]) = (0, 0xFF000000u | Rgb(6), 0);
+
+        // A soft edge between a line (5, black) and a fill (6) is read as whichever it's mostly made of, not as the ramp colour
+        // (4, half way) the cel also has there; a pixel that is the ramp colour, or near it, stays it.
+        static uint Ramp(byte v) => v switch { 5 => 0x000000u, 6 => 0xF0C0A0u, _ => 0x786050u };
+        var ramp = new IndexedSurface { Width = 3, Height = 1, Pitch = 3, Pixels = [5, 4, 6] };
+        uint Mix(double t) => 0xFF000000u | (uint)Math.Round(0xF0 * t) << 16 | (uint)Math.Round(0xC0 * t) << 8 | (uint)Math.Round(0xA0 * t);
+        foreach (var (t, want) in new[] { (0.3, 5), (0.5, 4), (0.55, 4), (0.75, 6) })
+        {
+            var one = CelTracer.Quantize([0, Mix(t), 0], 3, 1, ramp, 0, _ => false, Ramp);
+            Assert.True(want == one.Pixels[1], $"a mix {t} of the line and the fill: {one.Pixels[1]}, not {want}");
+        }
 
         var svg = CelTracer.TraceUpscaled(big, W * S, H * S, S, cel, 0, v => v == 7, Rgb);
         Assert.Equal((0.0, 0.0, 12.0, 10.0), (svg.X, svg.Y, svg.Width, svg.Height));
