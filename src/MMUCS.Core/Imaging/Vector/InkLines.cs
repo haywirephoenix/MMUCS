@@ -91,6 +91,77 @@ public static class InkLines
     }
 
     /// <summary>
+    /// <paramref name="pixels"/> with each ink pixel taking the value of the nearest pixel that isn't ink on its side of
+    /// <paramref name="strokes"/>' middle lines (as joined and smoothed), so the colours either side of a line meet under its
+    /// middle as drawn, not the ink's; the pixels the lines cross take a neighbour's.
+    /// </summary>
+    public static byte[] BleedTo(byte[] pixels, int w, int h, bool[] ink, IReadOnlyList<Stroke> strokes)
+    {
+        // The middle lines, walls a pixel wide (4-joined, so a spread can't slip through diagonally) over the ink.
+        var wall = new bool[pixels.Length];
+        void Mark(double x, double y)
+        {
+            int px = (int)Math.Floor(x), py = (int)Math.Floor(y);
+            if (px >= 0 && py >= 0 && px < w && py < h && ink[py * w + px]) wall[py * w + px] = true;
+        }
+        foreach (var s in strokes)
+        {
+            var p = s.Points;
+            int segments = s.Closed ? p.Count : p.Count - 1;
+            for (int k = 0; k < segments; k++)
+            {
+                var (a, b) = (p[k], p[(k + 1) % p.Count]);
+                int steps = Math.Max(1, (int)Math.Ceiling(4 * Math.Max(Math.Abs(b.X - a.X), Math.Abs(b.Y - a.Y))));
+                (int X, int Y) last = ((int)Math.Floor(a.X), (int)Math.Floor(a.Y));
+                for (int t = 0; t <= steps; t++)
+                {
+                    double x = a.X + (b.X - a.X) * t / steps, y = a.Y + (b.Y - a.Y) * t / steps;
+                    (int X, int Y) at = ((int)Math.Floor(x), (int)Math.Floor(y));
+                    // A diagonal step gets the corner between too.
+                    if (at.X != last.X && at.Y != last.Y) Mark(at.X + 0.5, last.Y + 0.5);
+                    Mark(x, y);
+                    last = at;
+                }
+            }
+        }
+        // Spread over the ink but not the walls, then over the walls.
+        var (o, reached) = Spread((byte[])pixels.Clone(), w, h, ink, wall);
+        var rest = new bool[pixels.Length];
+        for (int i = 0; i < rest.Length; i++) rest[i] = ink[i] && !reached[i];
+        return Spread(o, w, h, rest, null).Pixels;
+    }
+
+    /// <summary>Each <paramref name="todo"/> pixel (but <paramref name="stop"/>'s) takes the value of the nearest one that isn't to do (4-joined steps); returns which have a value.</summary>
+    private static (byte[] Pixels, bool[] Done) Spread(byte[] o, int w, int h, bool[] todo, bool[] stop)
+    {
+        var done = new bool[o.Length];
+        var ring = new List<int>();
+        for (int i = 0; i < o.Length; i++)
+            if (!todo[i]) { done[i] = true; ring.Add(i); }
+        while (ring.Count > 0)
+        {
+            var next = new List<int>();
+            foreach (int i in ring)
+            {
+                int x = i % w, y = i / w;
+                void To(int j)
+                {
+                    if (done[j] || stop != null && stop[j]) return;
+                    done[j] = true;
+                    o[j] = o[i];
+                    next.Add(j);
+                }
+                if (x > 0) To(i - 1);
+                if (y > 0) To(i - w);
+                if (x + 1 < w) To(i + 1);
+                if (y + 1 < h) To(i + w);
+            }
+            ring = next;
+        }
+        return (o, done);
+    }
+
+    /// <summary>
     /// The ink's lines: <paramref name="ink"/> marks the ink pixels of <paramref name="pixels"/> (<paramref name="w"/>×<paramref name="h"/>,
     /// <paramref name="scale"/> to a game pixel). Ends facing each other within <paramref name="join"/> game pixels are joined;
     /// each line keeps the fewest points within <paramref name="smooth"/> game pixels of it.

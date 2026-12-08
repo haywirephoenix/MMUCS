@@ -24,6 +24,10 @@ public enum CelSource
     Mod,
     /// <summary>Real-CUGAN (<see cref="NeuralUpscaler.Cugan"/>), installed beside MMUCS or on the PATH: trained on anime drawings.</summary>
     Cugan,
+    /// <summary>waifu2x (<see cref="NeuralUpscaler.Waifu2x"/>): cleans up and doubles drawings.</summary>
+    Waifu2x,
+    /// <summary><see cref="CoverageUpscaler"/>: no model; the cel's anti-aliasing read as where its edges fall between pixels.</summary>
+    Coverage,
 }
 
 /// <summary>
@@ -33,6 +37,15 @@ public enum CelSource
 /// </summary>
 public sealed class CostumeTracing
 {
+    /// <summary>The neural upscaler a picture source runs, or null for one that isn't.</summary>
+    public static NeuralUpscaler NeuralOf(CelSource source) => source switch
+    {
+        CelSource.Esrgan => NeuralUpscaler.Esrgan,
+        CelSource.Cugan => NeuralUpscaler.Cugan,
+        CelSource.Waifu2x => NeuralUpscaler.Waifu2x,
+        _ => null,
+    };
+
     /// <summary>The costume, its palette the default one.</summary>
     public AkosData Costume { get; }
 
@@ -229,11 +242,12 @@ public sealed class CostumeTracing
     /// one of MMUCS's own upscalers: <see cref="CelSource.Nearest"/>, <see cref="CelSource.Xbrz"/> or
     /// <see cref="CelSource.PixelTracer"/>.
     /// </summary>
-    public static uint[] Upscale(uint[] argb, int width, int height, CelSource source, int scale) => source switch
+    public static uint[] Upscale(uint[] argb, int width, int height, CelSource source, int scale, CelTracer.Options options = null) => source switch
     {
         CelSource.Nearest => Repeat(argb, width, height, scale),
         CelSource.Xbrz => XbrzScaler.Scale(argb, width, height, scale),
         CelSource.PixelTracer => PixelTracer.Scale(argb, width, height, scale),
+        CelSource.Coverage => CoverageUpscaler.Upscale(argb, width, height, scale, options?.Blend ?? 10, options?.RampWidth ?? 5),
         _ => throw new ArgumentOutOfRangeException(nameof(source), source, "not one of MMUCS's own upscalers"),
     };
 
@@ -264,21 +278,45 @@ public sealed class CostumeTracing
     /// <summary>
     /// <see cref="Trace"/>, or the same trace done before (<see cref="TraceCache"/>): the key is the cel's pixels and the
     /// colours they show, the picture, the scale, every option and MMUCS.Core's build. <c>Cached</c> says which.
+    /// A picture's reading is kept in memory too, so a change of tracing options doesn't read the picture again.
     /// </summary>
     public (SvgCel Svg, bool Cached) TraceCached(IndexedSurface cel, uint[] picture, int scale, CelTracer.Options options)
     {
         options ??= new CelTracer.Options();
-        using var h = new WorkCache.Hasher();
-        h.Add(TraceCache.Build).Add(options.Key).Add(scale).Add(Transparent).Add(cel.Width).Add(cel.Height);
-        var pixels = new byte[cel.Width * cel.Height];
-        for (int y = 0; y < cel.Height; y++) Array.Copy(cel.Pixels, y * cel.Pitch, pixels, y * cel.Width, cel.Width);
-        h.Add(pixels);
-        foreach (byte v in pixels.Distinct().Order())
-            if (v != Transparent) h.Add(v).Add(IsShadow(v) ? -1 : Rgb(v));
-        h.Add(picture ?? []);
-        string key = h.Finish();
+        string Key(params string[] parts)
+        {
+            using var h = new WorkCache.Hasher();
+            h.Add(TraceCache.Build).Add(scale).Add(Transparent).Add(cel.Width).Add(cel.Height);
+            var pixels = new byte[cel.Width * cel.Height];
+            for (int y = 0; y < cel.Height; y++) Array.Copy(cel.Pixels, y * cel.Pitch, pixels, y * cel.Width, cel.Width);
+            h.Add(pixels);
+            foreach (byte v in pixels.Distinct().Order())
+                if (v != Transparent) h.Add(v).Add(IsShadow(v) ? -1 : Rgb(v));
+            h.Add(picture ?? []);
+            foreach (string part in parts) h.Add(part);
+            return h.Finish();
+        }
+        string key = Key("svg", options.Key);
         if (TraceCache.Find(key) is { } found) return (found, true);
-        var svg = Trace(cel, picture, scale, options);
+        if (picture == null && options.Ink)
+            // Ink lines need a picture to find the ink's middle in: the game's pixels blended up 4×.
+            (picture, scale) = (CelTracer.Upsample(Argb(cel), cel.Width, cel.Height, 4), 4);
+        SvgCel svg;
+        if (picture == null) svg = CelTracer.Trace(cel, Transparent, IsShadow, Rgb, options);
+        else
+        {
+            int w = cel.Width * scale, h = cel.Height * scale;
+            // The reading depends on nothing but whether it's supersampled and its coverage (coverage edges read the game's);
+            // the rest of the options are this trace's.
+            var reading = TraceCache.Memo(Key("reading", options.Supersample.ToString(), options.Contour ? $"{options.Blend:R}|{options.RampWidth}" : ""),
+                () => CelTracer.Read(picture, w, h, scale, cel, Transparent, IsShadow, Rgb, options));
+            reading = reading with { Options = CelTracer.AtReading(options) };
+            var ink = CelTracer.InkMask(reading, Transparent, IsShadow, Rgb);
+            // The strokes first (quick): the fills meet under their middles, so follow how they're joined and smoothed.
+            var strokes = ink == null ? null : CelTracer.FindStrokes(reading, ink);
+            var fills = CelTracer.TraceFills(reading, ink, Transparent, IsShadow, Rgb, strokes);
+            svg = ink == null ? fills : fills with { Fills = [.. fills.Fills, .. CelTracer.Strokes(reading, strokes, Rgb).Fills] };
+        }
         TraceCache.Save(key, svg);
         return (svg, false);
     }

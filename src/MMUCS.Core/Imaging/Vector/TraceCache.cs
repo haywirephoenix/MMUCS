@@ -42,10 +42,28 @@ public static class TraceCache
         WorkCache.Save(Kind, key, ".bin", stream => Write(stream, svg));
     }
 
+    private static readonly Dictionary<string, object> _memo = [];
+    private static readonly Queue<string> _memoOrder = new();
+
+    /// <summary>A stage of a trace kept in memory only (the last few): made by <paramref name="make"/> the first time.</summary>
+    public static T Memo<T>(string key, Func<T> make) where T : class
+    {
+        lock (_memo)
+            if (_memo.TryGetValue(key, out var kept) && kept is T t) return t;
+        var made = make();
+        lock (_memo)
+        {
+            if (_memo.TryAdd(key, made)) _memoOrder.Enqueue(key);
+            while (_memoOrder.Count > 4) _memo.Remove(_memoOrder.Dequeue());
+        }
+        return made;
+    }
+
     /// <summary>Forgets the traces kept in memory (after <see cref="WorkCache.Clear"/>).</summary>
     public static void Forget()
     {
         lock (_recent) { _recent.Clear(); _order.Clear(); }
+        lock (_memo) { _memo.Clear(); _memoOrder.Clear(); }
     }
 
     private static void Remember(string key, SvgCel svg)
