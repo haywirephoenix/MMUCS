@@ -87,6 +87,11 @@ public sealed class AppSettings
     public string SubtitleFontKind { get; set; } = "game";
     /// <summary>The font folder or typeface file last chosen.</summary>
     public string SubtitleFontPath { get; set; }
+    /// <summary>
+    /// Whether the font was picked rather than left at the default: until it is, the game's text is drawn in the
+    /// bundled Caslon Antique (settings written before this had "game" as their default, not as a choice).
+    /// </summary>
+    public bool SubtitleFontChosen { get; set; }
     public bool CelAlphaEnabled { get; set; } = true;
     public bool CelShadowColorEnabled { get; set; } = true;
     public double CelShadowAmount { get; set; } = 0.4;

@@ -54,7 +54,15 @@ public sealed partial class FontChooser : ObservableObject
         {
             string path = settings.SubtitleFontPath;
             if (settings.SubtitleFontKind == "folder" && Directory.Exists(path)) selected = AddChoice(FolderChoice(path));
-            else if (settings.SubtitleFontKind == "typeface" && File.Exists(path)) selected = AddChoice(TypefaceChoice(path));
+            else if (settings.SubtitleFontKind == "typeface")
+            {
+                // A typeface shipped with MMUCS is found by its name if it isn't where it was: the editor and the
+                // player share the settings but sit in folders of their own, and a new version may be unpacked elsewhere.
+                if (File.Exists(path)) selected = AddChoice(TypefaceChoice(path));
+                else if (Bundled(Path.GetFileName(path)) is { } moved) selected = moved;
+            }
+            else if (settings.SubtitleFontKind is null or "game" && !settings.SubtitleFontChosen)
+                selected = Bundled(DefaultTypeface) ?? selected;
         }
         _loading = true;
         Selected = selected;
@@ -62,6 +70,13 @@ public sealed partial class FontChooser : ObservableObject
     }
 
     private readonly bool _loading;
+
+    /// <summary>The typeface the game's text is drawn in until another is picked: COMI's fonts were drawn from it.</summary>
+    public const string DefaultTypeface = "Caslon Antique.TTF";
+
+    /// <summary>The bundled typeface choice with this file name, or null.</summary>
+    private FontChoice Bundled(string fileName) => string.IsNullOrEmpty(fileName) ? null : Choices.FirstOrDefault(c =>
+        c.Kind == SubtitleFontKind.Typeface && string.Equals(Path.GetFileName(c.Path), fileName, StringComparison.OrdinalIgnoreCase));
 
     public ObservableCollection<FontChoice> Choices { get; } = [];
 
@@ -100,6 +115,7 @@ public sealed partial class FontChooser : ObservableObject
         {
             _settings.SubtitleFontKind = value.Kind switch { SubtitleFontKind.Folder => "folder", SubtitleFontKind.Typeface => "typeface", _ => "game" };
             if (value.Path != null) _settings.SubtitleFontPath = value.Path;
+            _settings.SubtitleFontChosen = true;
             _settings.Save();
         }
         Changed?.Invoke();
