@@ -412,8 +412,9 @@ public partial class MainWindow : Window
     {
         if (Vm.RootBlock == null) return;
         if (_moddingTools != null) { _moddingTools.Activate(); return; }
-        _moddingTools = new ModdingToolsWindow { DataContext = new ModdingToolsViewModel(Vm.RootBlock, Vm.GameFile, Vm.Settings) };
-        _moddingTools.Closed += (_, _) => _moddingTools = null;
+        var tools = new ModdingToolsViewModel(Vm.RootBlock, Vm.GameFile, Vm.Settings, costumeViewer: Vm.Costume);
+        _moddingTools = new ModdingToolsWindow { DataContext = tools };
+        _moddingTools.Closed += (_, _) => { tools.Detach(); _moddingTools = null; };
         _moddingTools.Show(this);
     }
 

@@ -161,7 +161,9 @@ public sealed partial class ModdingToolsViewModel : ObservableObject
     public bool CanCheck => IsIdle && _root != null;
     private bool _checkedOnce;
 
-    public ModdingToolsViewModel(ScummBlock root, string gameFile, AppSettings settings, ModdingTool start = ModdingTool.Backgrounds)
+    /// <param name="costumeViewer">The main window's Costume viewer, whose costume and cel SVG cels previews (null: its own, for a test).</param>
+    public ModdingToolsViewModel(ScummBlock root, string gameFile, AppSettings settings, ModdingTool start = ModdingTool.Backgrounds,
+                                 AkosViewModel costumeViewer = null)
     {
         _root = root;
         _gameFile = gameFile;
@@ -172,9 +174,12 @@ public sealed partial class ModdingToolsViewModel : ObservableObject
         DestinationFolder = DefaultDestination;
         Actors = new ActorsToolViewModel(this, root, settings);
         Icons = new IconsToolViewModel(this, settings);
-        Svg = new SvgCelsToolViewModel(this, root, settings);
+        Svg = new SvgCelsToolViewModel(this, root, settings, costumeViewer);
         SelectedTool = Tools[(int)start];
     }
+
+    /// <summary>The window closed: stop following the Costume viewer and drop the preview's work.</summary>
+    public void Detach() => Svg?.Detach();
 
     partial void OnSelectedToolChanged(ModdingToolItem value)
     {

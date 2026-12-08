@@ -75,6 +75,8 @@ public sealed class AppSettings
     public string ModdingSvgModFolder { get; set; }
     public string ModdingEsrganProgram { get; set; }
     public string ModdingEsrganModel { get; set; }
+    public string ModdingCuganProgram { get; set; }
+    public string ModdingCuganModel { get; set; }
 
     // Export wizard
     public string LastExportFolder { get; set; }

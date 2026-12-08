@@ -355,6 +355,17 @@ public class ModdingToolsTests
                 Assert.StartsWith("Cel 687, 75×271: ", preview.Stats);
                 // Pixels repeated and traced at the default tolerance come back exactly.
                 if (source == CelSource.Nearest) Assert.Contains("Back at the game's size 0 of ", preview.Stats);
+                // The SVG's shadow is the game's 40% black where the game's pixels are, not its raw palette colour.
+                int shadow = 0, black = 0;
+                for (int i = 0; i < preview.Game.Data.Length; i += 4)
+                {
+                    if (preview.Game.Data[i + 3] != 0x66) continue;
+                    shadow++;
+                    var svgPx = preview.Svg.Data.AsSpan(i, 4);
+                    if (svgPx[0] < 0x10 && svgPx[1] < 0x10 && svgPx[2] < 0x10 && svgPx[3] is > 0x40 and < 0x90) black++;
+                }
+                Assert.True(shadow > 0, "cel 687 has shadow");
+                Assert.True(black > shadow * 0.8, $"{black} of {shadow} shadow pixels are 40% black in the SVG");
             }
 
             // A cel the costume hasn't says so.
@@ -376,6 +387,7 @@ public class ModdingToolsTests
             tool.Source = tool.Sources.Single(x => x.Source == CelSource.Xbrz);
             tool.Merge = 16;
             tool.Clip = true;
+            tool.Costumes = "2";
             tool.Animations = "";
             tool.Cels = "682, 683";
             Assert.True(tool.CanWrite);
@@ -392,6 +404,100 @@ public class ModdingToolsTests
         }
         finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
     }
+
+    [Fact]
+    public async Task Svg_cels_previews_the_cel_the_costume_viewer_shows_and_shows_the_game_pixels_before_upscaling()
+    {
+        if (Game == null) return;
+        var root = ScummProject.Load(ScummProject.FindRelatedFiles(Game), null);
+        var viewer = new AkosViewModel();
+        var vm = new ModdingToolsViewModel(root, null, null, ModdingTool.SvgCels, viewer);
+        var tool = vm.Svg;
+        Assert.False(tool.IsFollowing);
+        Assert.StartsWith("Costume 2, cel 687. Choose a costume", tool.CelText);
+        Assert.True(tool.HasViewer);
+        Assert.Contains(tool.CostumeChoices, c => c.Label.StartsWith("3"));
+
+        // The viewer's costume and cel are the preview's.
+        var akos = RoomActors.CostumeBlock(root, 3);
+        Assert.NotNull(akos);
+        viewer.Block = akos;
+        Assert.False(tool.IsFollowing);
+        viewer.SelectedCel = new CelItem(4, 0, 0);
+        Assert.True(tool.IsFollowing);
+        Assert.Equal((3, 4), ((int)tool.Costume, (int)tool.Cel));
+        Assert.StartsWith("Costume 3, cel 4: the one the Costume viewer shows", tool.CelText);
+
+        // A picture that has to be made: the game's pixels show first, alone, then the rest.
+        tool.Source = tool.Sources.Single(x => x.Source == CelSource.Xbrz);
+        var shown = new List<SvgCelPreview>();
+        tool.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(tool.Preview)) shown.Add(tool.Preview); };
+        await tool.RefreshAsync();
+        Assert.Null(tool.PreviewStatus);
+        Assert.Equal(2, shown.Count);
+        Assert.NotNull(shown[0].Game);
+        Assert.Null(shown[0].Svg);
+        Assert.NotNull(shown[1].Svg);
+        // Again: the picture is kept, so it traces straight away.
+        shown.Clear();
+        tool.Tolerance = 2;
+        await tool.RefreshAsync();
+        Assert.Single(shown);
+
+        // Real-ESRGAN's input: the shadow a flat opaque colour none of the cel's is near, put back as 40% black after.
+        var costume = CostumeTracing.Open(root, 2);
+        var cel = costume.Cel(687);
+        Assert.True(costume.HasShadow(cel));
+        uint key = costume.ShadowKey(cel);
+        var keyed = costume.Argb(cel, key);
+        Assert.All(keyed, c => Assert.True(c >> 24 is 0 or 0xFF));
+        Assert.Contains(0xFF000000u | key, keyed);
+        var big = CostumeTracing.Repeat(keyed, cel.Width, cel.Height, 4);
+        // A fringe of the shadow's colour far from any shadow (an upscaler's ringing) isn't shadow; a half-opaque edge is opaque.
+        int far = Enumerable.Range(0, cel.Width * cel.Height).First(i =>
+            Enumerable.Range(-2, 5).All(dy => Enumerable.Range(-2, 5).All(dx =>
+                i % cel.Width + dx is var x && i / cel.Width + dy is var y && (x < 0 || y < 0 || x >= cel.Width || y >= cel.Height ||
+                cel.Pixels[y * cel.Pitch + x] is var v && (v == costume.Transparent || !costume.IsShadow(v))))) &&
+            cel.Pixels[i / cel.Width * cel.Pitch + i % cel.Width] != costume.Transparent);
+        int farBig = far / cel.Width * 4 * cel.Width * 4 + far % cel.Width * 4;
+        uint was = big[farBig];
+        big[farBig] = 0xFF000000u | key;
+        big[farBig + 1] = (big[farBig + 1] & 0xFFFFFF) | 0x90000000u;
+        costume.RestoreShadow(big, cel, key);
+        Assert.Equal(0xFF000000u | key, big[farBig]);
+        Assert.Equal(0xFFu, big[farBig + 1] >> 24);
+        big[farBig] = was;
+        Assert.Equal(CostumeTracing.Repeat(costume.Argb(cel), cel.Width, cel.Height, 4), big);
+
+        // A chore's step in the viewer: the preview is that frame, its cels placed as the step places them.
+        await viewer.LoadAsync(RoomActors.CostumeBlock(root, 2));
+        Assert.Equal(2, (int)tool.Costume);
+        Assert.Equal("2", tool.ViewerCostume?.Label.Split(' ')[0]);
+        var step = viewer.Chores.SelectMany(Flatten).First(n => n.StepPos >= 0);
+        viewer.SelectedChoreNode = step;
+        Assert.NotNull(viewer.ShownFrame);
+        Assert.NotNull(tool.Frame);
+        Assert.Equal(viewer.ShownFrame.Cels.Select(c => c.Cel), tool.Frame.Select(c => c.Cel));
+        Assert.Contains("the frame the Costume viewer shows", tool.CelText);
+        tool.Source = tool.Sources.Single(x => x.Source == CelSource.Nearest);
+        tool.Zoom = 2;
+        await tool.RefreshAsync();
+        Assert.Null(tool.PreviewStatus);
+        Assert.StartsWith("Frame of cel", tool.Preview.Stats);
+        var (l, t, r, b) = (tool.Frame.Min(c => c.X), tool.Frame.Min(c => c.Y), tool.Frame.Max(c => c.X + c.Width), tool.Frame.Max(c => c.Y + c.Height));
+        Assert.Equal(((r - l) * 2, (b - t) * 2), (tool.Preview.Svg.Width, tool.Preview.Svg.Height));
+        // A cel selected again: that cel alone.
+        viewer.SelectedCel = viewer.Cels.First(c => c.Index == 596);
+        Assert.Null(tool.Frame);
+        Assert.Equal(596, (int)tool.Cel);
+
+        // Closed, the window no longer follows.
+        vm.Detach();
+        viewer.SelectedCel = new CelItem(5, 0, 0);
+        Assert.Equal(596, (int)tool.Cel);
+    }
+
+    private static IEnumerable<ChoreNode> Flatten(ChoreNode node) => node.Children.SelectMany(Flatten).Prepend(node);
 
     [Fact]
     public void Check_mods_says_when_there_is_no_mods_folder_and_skips_a_mod_that_is_off()

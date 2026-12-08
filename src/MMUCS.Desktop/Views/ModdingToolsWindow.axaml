@@ -1,11 +1,12 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:MMUCS.Desktop.ViewModels"
+        xmlns:costume="using:MMUCS.Desktop.Views.Costume"
         x:Class="MMUCS.Desktop.Views.ModdingToolsWindow"
         x:DataType="vm:ModdingToolsViewModel"
         Title="Modding Tools"
         Icon="/Assets/mmucs.ico"
-        Width="1040" Height="720" MinWidth="780" MinHeight="540"
+        Width="1320" Height="760" MinWidth="780" MinHeight="540"
         WindowStartupLocation="CenterOwner">
 
   <Window.Styles>
@@ -321,19 +322,14 @@
       <StackPanel Spacing="6">
         <TextBlock Classes="h1" Text="SVG cels" />
         <TextBlock Classes="hint"
-                   Text="Traces costume cels into SVG cels: vector art a hi-res mod can ship, drawn smooth at any size and filled live in the game's colours. Pick a cel and how to trace it, and the preview follows: the game's pixels, the picture traced, and the SVG. The tracer follows the picture's edges, so a smooth upscale first (xBRZ, Real-ESRGAN, or your own in a hi-res mod) gives smooth outlines that keep the outline colour." />
+                   Text="Traces costume cels into SVG cels: vector art a hi-res mod can ship, drawn smooth at any size and filled live in the game's colours. Select a cel in the Costume viewer and pick how to trace it, and the preview follows: the game's pixels, the picture traced, and the SVG. The tracer follows the picture's edges, so a smooth upscale first (xBRZ, Real-ESRGAN, or your own in a hi-res mod) gives smooth outlines that keep the outline colour." />
       </StackPanel>
 
-      <Grid Grid.Row="1" ColumnDefinitions="340,16,*" Margin="0,12,0,0">
+      <Grid Grid.Row="1" ColumnDefinitions="340,16,*,16,260" Margin="0,12,0,0">
         <ScrollViewer HorizontalScrollBarVisibility="Disabled">
           <StackPanel Spacing="8" Margin="0,0,10,0">
             <TextBlock Classes="h2" Text="Cel" />
-            <Grid ColumnDefinitions="Auto,8,*,12,Auto,8,*">
-              <TextBlock Classes="label" Text="Costume" />
-              <NumericUpDown Grid.Column="2" Value="{Binding Svg.Costume}" Minimum="1" Increment="1" FormatString="0" />
-              <TextBlock Grid.Column="4" Classes="label" Text="Cel" />
-              <NumericUpDown Grid.Column="6" Value="{Binding Svg.Cel}" Minimum="0" Increment="1" FormatString="0" />
-            </Grid>
+            <TextBlock Classes="hint" Text="{Binding Svg.CelText}" TextWrapping="Wrap" />
 
             <TextBlock Classes="h2" Text="Picture" />
             <ComboBox ItemsSource="{Binding Svg.Sources}" SelectedItem="{Binding Svg.Source}" HorizontalAlignment="Stretch" />
@@ -346,16 +342,18 @@
               <TextBox Text="{Binding Svg.ModFolder}" PlaceholderText="A hi-res mod with cel_NNN.png files" />
               <Button Grid.Column="2" Content="Browse…" Click="OnBrowseSvgMod" />
             </Grid>
-            <StackPanel Spacing="6" IsVisible="{Binding Svg.IsEsrgan}">
-              <ComboBox ItemsSource="{Binding Svg.EsrganModels}" SelectedItem="{Binding Svg.EsrganModel}" HorizontalAlignment="Stretch"
-                        IsVisible="{Binding Svg.HasEsrgan}" />
-              <TextBlock Classes="hint" Text="{Binding Svg.EsrganStatus}" />
+            <StackPanel Spacing="6" IsVisible="{Binding Svg.IsNeural}">
+              <ComboBox ItemsSource="{Binding Svg.Neural.Models}" SelectedItem="{Binding Svg.Neural.Model}" HorizontalAlignment="Stretch"
+                        IsVisible="{Binding Svg.Neural.HasProgram}" />
+              <TextBlock Classes="hint" Text="{Binding Svg.Neural.Status}" />
               <StackPanel Orientation="Horizontal" Spacing="8">
-                <Button Content="Install Real-ESRGAN" Command="{Binding Svg.InstallCommand}" IsEnabled="{Binding Svg.CanInstall}" />
+                <Button Command="{Binding Svg.Neural.InstallCommand}" IsEnabled="{Binding Svg.Neural.CanInstall}">
+                  <TextBlock Text="{Binding Svg.Neural.Title, StringFormat='Install {0}'}" />
+                </Button>
                 <Button Content="Choose program…" Click="OnChooseEsrgan" IsEnabled="{Binding IsIdle}" />
               </StackPanel>
-              <TextBlock Classes="hint" Text="{Binding Svg.InstallSummary}"
-                         IsVisible="{Binding Svg.InstallSummary, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+              <TextBlock Classes="hint" Text="{Binding Svg.Neural.InstallSummary}"
+                         IsVisible="{Binding Svg.Neural.InstallSummary, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
             </StackPanel>
 
             <TextBlock Classes="h2" Text="Tracing" />
@@ -368,6 +366,10 @@
                        Text="Patches of one colour this small or smaller (in the picture's pixels: 16 is one game pixel at ×4) take the nearest colour beside them first. 0 keeps every colour." />
             <CheckBox Content="Clip: the silhouette traced alone" IsChecked="{Binding Svg.Clip}" />
             <TextBlock Classes="hint" Text="The outline is one smooth shape and the other colours are clipped to it, so none pokes past it." />
+            <CheckBox Content="Drop thin shadow: the soft-edge ring" IsChecked="{Binding Svg.DropThinShadow}" />
+            <TextBlock Classes="hint" Text="The game softens a cel's edges with a ring of shadow pixels, which traces as a broken grey edge; vector art is smooth without it. Shadow areas, like the one on the floor, stay." />
+            <CheckBox Content="Supersample: read the picture at twice its size" IsChecked="{Binding Svg.Supersample}" IsEnabled="{Binding !Svg.IsGame}" />
+            <TextBlock Classes="hint" Text="Thin lines (an eyebrow, an eye's outline) keep their width and aren't broken into pieces. Four times the work." />
             <Grid ColumnDefinitions="Auto,8,*,8,40">
               <TextBlock Classes="label" Text="Tolerance" />
               <Slider Grid.Column="2" Value="{Binding Svg.Tolerance}" Minimum="0.1" Maximum="4" SmallChange="0.05" LargeChange="0.25"
@@ -376,12 +378,35 @@
             </Grid>
             <TextBlock Classes="hint" Text="How far a curve may stray from the edges, in the picture's pixels. Higher is smoother and smaller, and less exact." />
 
+            <CheckBox Content="Ink lines: dark lines redrawn as pen strokes" IsChecked="{Binding Svg.Ink}" />
+            <TextBlock Classes="hint" Text="The ink is thinned to its middle, broken lines are joined, and each line is smoothed into Bézier curves and drawn at the ink's width. The colours either side meet under it. Dark areas wider than a line stay fills." />
+            <Grid ColumnDefinitions="Auto,8,*,8,40" RowDefinitions="Auto,4,Auto,4,Auto" IsEnabled="{Binding Svg.Ink}">
+              <TextBlock Classes="label" Text="Darkness" />
+              <Slider Grid.Column="2" Value="{Binding Svg.InkDarkness}" Minimum="0.05" Maximum="0.8" SmallChange="0.05" LargeChange="0.1"
+                      TickFrequency="0.05" IsSnapToTickEnabled="True" ToolTip.Tip="Colours this dark or darker are ink (0 black, 1 white)." />
+              <TextBlock Grid.Column="4" Classes="label" Text="{Binding Svg.InkDarkness, StringFormat={}{0:0.00}}" />
+              <TextBlock Grid.Row="2" Classes="label" Text="Join" />
+              <Slider Grid.Row="2" Grid.Column="2" Value="{Binding Svg.InkJoin}" Minimum="0" Maximum="6" SmallChange="0.25" LargeChange="1"
+                      TickFrequency="0.25" IsSnapToTickEnabled="True" ToolTip.Tip="Line ends facing each other across a gap this wide (game pixels) are joined." />
+              <TextBlock Grid.Row="2" Grid.Column="4" Classes="label" Text="{Binding Svg.InkJoin, StringFormat={}{0:0.00}}" />
+              <TextBlock Grid.Row="4" Classes="label" Text="Smooth" />
+              <Slider Grid.Row="4" Grid.Column="2" Value="{Binding Svg.InkSmooth}" Minimum="0.05" Maximum="2" SmallChange="0.05" LargeChange="0.25"
+                      TickFrequency="0.05" IsSnapToTickEnabled="True" ToolTip.Tip="How far a smoothed line may stray from the ink's middle (game pixels): higher gives fewer, longer curves." />
+              <TextBlock Grid.Row="4" Grid.Column="4" Classes="label" Text="{Binding Svg.InkSmooth, StringFormat={}{0:0.00}}" />
+            </Grid>
+
+            <TextBlock Classes="hint" Text="{Binding Svg.CacheText}" TextWrapping="Wrap" />
+            <Button Content="Clear cache" Command="{Binding Svg.ClearCacheCommand}" HorizontalAlignment="Left" />
+
             <TextBlock Classes="h2" Text="Write a mod" />
-            <Grid ColumnDefinitions="Auto,8,*" RowDefinitions="Auto,6,Auto">
-              <TextBlock Classes="label" Text="Animations" />
-              <TextBox Grid.Column="2" Text="{Binding Svg.Animations}" PlaceholderText="e.g. 2 (the walk)" />
-              <TextBlock Grid.Row="2" Classes="label" Text="Cels" />
-              <TextBox Grid.Row="2" Grid.Column="2" Text="{Binding Svg.Cels}" PlaceholderText="e.g. 682, 683 (both empty: every cel)" />
+            <TextBlock Classes="hint" Text="Write traces whole costumes with the settings above, not just the cel previewed." />
+            <Grid ColumnDefinitions="Auto,8,*" RowDefinitions="Auto,6,Auto,6,Auto">
+              <TextBlock Classes="label" Text="Costumes" />
+              <TextBox Grid.Column="2" Text="{Binding Svg.Costumes}" PlaceholderText="e.g. 2, 3 (empty: every costume)" />
+              <TextBlock Grid.Row="2" Classes="label" Text="Animations" />
+              <TextBox Grid.Row="2" Grid.Column="2" Text="{Binding Svg.Animations}" PlaceholderText="e.g. 2 (the walk)" />
+              <TextBlock Grid.Row="4" Classes="label" Text="Cels" />
+              <TextBox Grid.Row="4" Grid.Column="2" Text="{Binding Svg.Cels}" PlaceholderText="e.g. 682, 683 (both empty: every cel)" />
             </Grid>
             <Grid ColumnDefinitions="*,8,Auto,6,Auto">
               <TextBox Text="{Binding Svg.Destination}" PlaceholderText="The mod folder to write" IsEnabled="{Binding IsIdle}" />
@@ -427,6 +452,23 @@
             </StackPanel>
           </ScrollViewer>
         </Grid>
+
+        <!-- The Costume viewer's chores and cels: what's selected there is what's previewed. -->
+        <DockPanel Grid.Column="4" IsVisible="{Binding Svg.HasViewer}">
+          <StackPanel DockPanel.Dock="Top" Spacing="6" Margin="0,0,0,8">
+            <TextBlock Classes="h2" Text="Costume" />
+            <ComboBox ItemsSource="{Binding Svg.CostumeChoices}" SelectedItem="{Binding Svg.ViewerCostume}" HorizontalAlignment="Stretch"
+                      PlaceholderText="Choose a costume" MaxDropDownHeight="480" />
+          </StackPanel>
+          <TabControl DataContext="{Binding Svg.Viewer}" Padding="0">
+            <TabItem Header="Chores">
+              <costume:CostumeChoresView />
+            </TabItem>
+            <TabItem Header="Cels">
+              <costume:CostumeCelsView />
+            </TabItem>
+          </TabControl>
+        </DockPanel>
       </Grid>
     </Grid>
 

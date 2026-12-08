@@ -92,6 +92,20 @@ public sealed partial class AkosViewModel : ObservableObject
     /// <summary>The selected cel is what's shown (here, and in place), not a step or a chore's frame.</summary>
     public bool ShowsCel => _frameChore < 0 && _shownStep < 0;
 
+    private AkosFrame _shownFrame;
+
+    /// <summary>The frame the preview shows (a chore's step or frame, its cels placed), or null when it shows the selected cel.</summary>
+    public AkosFrame ShownFrame
+    {
+        get => _shownFrame;
+        private set
+        {
+            if (ReferenceEquals(_shownFrame, value)) return;
+            _shownFrame = value;
+            OnPropertyChanged();
+        }
+    }
+
     /// <summary>The selected cel's mod cel, while the costume shows the mods' cels; else null.</summary>
     public AkosModCel SelectedModCel => SelectedCel is { } cel ? Akos?.ModCels?.GetValueOrDefault(cel.Index) : null;
 
@@ -205,6 +219,7 @@ public sealed partial class AkosViewModel : ObservableObject
         Stop();
         _shownStep = _lastChore = -1;
         OnPropertyChanged(nameof(ShowsCel));
+        ShownFrame = null;
 
         Block = akosBlock;
         Title = $"AKOS @0x{akosBlock.Offset:X8}";
@@ -326,6 +341,7 @@ public sealed partial class AkosViewModel : ObservableObject
     {
         _frameChore = -1;
         _shownStep = -1;
+        ShownFrame = null;
         OnPropertyChanged(nameof(ShowsCel));
         _ = RefreshCelAsync();
         if (value != null && Akos != null && PlayInPlace) SendLiveFrame(AkosFrames.CelInPlace(Akos, value.Index, _lastChore));
@@ -401,6 +417,7 @@ public sealed partial class AkosViewModel : ObservableObject
             return;
         }
 
+        ShownFrame = frame;
         var surface = AkosFrames.ComposeSurface(akos, frame, bounds);
         if (surface == null) { DataImage = RawImage = null; CelInfo = $"{label}\n(nothing drawn)"; return; }
         DataImage = IndexedRenderer.CreateDataImage(surface, akos)?.ToSkImage();
