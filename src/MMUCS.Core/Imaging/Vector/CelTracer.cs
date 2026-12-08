@@ -75,6 +75,9 @@ public static class CelTracer
     /// <paramref name="Pin"/> keeps the cel's smallest details through an upscaled picture (<see cref="PinDetails"/>): each
     /// patch of one colour no bigger than <paramref name="PinSize"/> game pixels (a pupil, a highlight), which a neural
     /// upscaler tends to smooth away, is drawn back into the reading as a disc the width of a game pixel on each of its pixels.
+    /// <paramref name="LineArt"/> traces the cel's dark lines from its own game pixels as centrelines drawn at one width
+    /// (<paramref name="LineWidth"/> game pixels, or as measured), the colours meeting under their middles (<see cref="Vector.LineArt"/>);
+    /// it takes the place of <paramref name="Ink"/> and <paramref name="Outline"/>, and uses the ink's darkness, widest, join and smooth.
     /// <paramref name="Smooth"/> (game pixels) smooths every boundary before it's fitted, as far as that, so a staircase
     /// becomes a curve; where three colours meet stays put, and each boundary is still one curve for both shapes.
     /// </summary>
@@ -91,7 +94,8 @@ public static class CelTracer
                                  bool Absorb = false, double AbsorbArea = 2, double AbsorbMix = 24,
                                  double DetailSize = 0, double DetailKeep = 0.25,
                                  bool Outline = false, double OutlineWidth = 0,
-                                 bool Pin = false, int PinSize = 1)
+                                 bool Pin = false, int PinSize = 1,
+                                 bool LineArt = false, double LineWidth = 0)
     {
         public override string ToString() =>
             (Merge > 0 && Clip ? $"merge {Merge} + clip" : Merge > 0 ? $"merge {Merge}" : Clip ? "clip" : "exact")
@@ -106,11 +110,12 @@ public static class CelTracer
             + (Absorb ? $", blend patches absorbed (up to {AbsorbArea:0.##} px², mix {AbsorbMix:0})" : "")
             + (DetailSize > 0 ? $", details under {DetailSize:0.#} px smoothed down to {DetailKeep:0.##}" : "")
             + (Outline ? $", outline {(OutlineWidth > 0 ? $"{OutlineWidth:0.##} px" : "as measured")}" : "")
-            + (Pin ? $", details up to {PinSize} px pinned" : "");
+            + (Pin ? $", details up to {PinSize} px pinned" : "")
+            + (LineArt ? $", line art from the game's pixels ({(LineWidth > 0 ? $"{LineWidth:0.##} px" : "width measured")}, darkness {InkDarkness:0.##}, up to {InkWidest:0.##} wide, join {InkJoin:0.##}, smooth {InkSmooth:0.##})" : "");
 
         /// <summary>Every setting, as text that's the same from run to run (for a cache's key).</summary>
         public string Key => string.Create(System.Globalization.CultureInfo.InvariantCulture,
-            $"{Merge}|{Clip}|{Tolerance:R}|{DropThinShadow}|{Supersample}|{Ink}|{InkDarkness:R}|{InkJoin:R}|{InkSmooth:R}|{Contour}|{Smooth:R}|{Blend:R}|{RampWidth}|{InkByWidth}|{InkWidest:R}|{CleanUp:R}|{CornerAngle:R}|{Absorb}|{AbsorbArea:R}|{AbsorbMix:R}|{DetailSize:R}|{DetailKeep:R}|{Outline}|{OutlineWidth:R}|{Pin}|{PinSize}");
+            $"{Merge}|{Clip}|{Tolerance:R}|{DropThinShadow}|{Supersample}|{Ink}|{InkDarkness:R}|{InkJoin:R}|{InkSmooth:R}|{Contour}|{Smooth:R}|{Blend:R}|{RampWidth}|{InkByWidth}|{InkWidest:R}|{CleanUp:R}|{CornerAngle:R}|{Absorb}|{AbsorbArea:R}|{AbsorbMix:R}|{DetailSize:R}|{DetailKeep:R}|{Outline}|{OutlineWidth:R}|{Pin}|{PinSize}|{LineArt}|{LineWidth:R}");
     }
 
     /// <summary>
@@ -224,7 +229,7 @@ public static class CelTracer
                 if (i != outline && !Shadow(i)) Add(grown, i, c => c == i, silhouette);
         }
         // Outline: one ring of one width round the silhouette, over the colours, so the edge has no gaps and no thick and thin.
-        if (options.Outline && outline >= 0)
+        if (options.Outline && !options.LineArt && outline >= 0)
         {
             double width = options.OutlineWidth > 0 ? options.OutlineWidth * scale
                 : MeasureOutline(pixels, w, h, Colour, rgb, (byte)outline, scale) is double measured ? measured * scale : 0;
@@ -342,10 +347,81 @@ public static class CelTracer
                                        Func<byte, bool> isShadow, Func<byte, uint> rgb, Options options = null)
     {
         var reading = Read(argb, width, height, scale, game, transparent, isShadow, rgb, options);
+        return TraceReading(reading, game, transparent, isShadow, rgb);
+    }
+
+    /// <summary>A reading (<see cref="Read"/>) of <paramref name="game"/>'s picture traced: its fills, and its ink lines or line art over them.</summary>
+    public static SvgCel TraceReading(Reading reading, IndexedSurface game, byte transparent, Func<byte, bool> isShadow, Func<byte, uint> rgb)
+    {
+        if (reading.Options.LineArt) return TraceLineArt(reading, game, transparent, isShadow, rgb);
         var ink = InkMask(reading, transparent, isShadow, rgb);
         var strokes = ink == null ? null : FindStrokes(reading, ink);
         var fills = TraceFills(reading, ink, transparent, isShadow, rgb, strokes);
         return ink == null ? fills : fills with { Fills = [.. fills.Fills, .. Strokes(reading, strokes, rgb).Fills] };
+    }
+
+    /// <summary>
+    /// <paramref name="cel"/> traced as line art (<see cref="Options.LineArt"/>) from its own pixels alone: its colours from
+    /// the pixels repeated <paramref name="scale"/> times (no upscaler), its lines from the pixels themselves. Shadow is
+    /// drawn as the export's 40% black.
+    /// </summary>
+    public static SvgCel TraceLineArt(IndexedSurface cel, byte transparent, Func<byte, bool> isShadow, Func<byte, uint> rgb, Options options = null, int scale = 4)
+    {
+        options = (options ?? new Options()) with { LineArt = true };
+        int w = cel.Width, h = cel.Height, W = w * scale;
+        var big = new uint[W * h * scale];
+        for (int y = 0; y < h * scale; y++)
+            for (int x = 0; x < W; x++)
+            {
+                byte v = cel.Pixels[y / scale * cel.Pitch + x / scale];
+                big[y * W + x] = v == transparent ? 0 : isShadow(v) ? 0x66000000u : 0xFF000000u | rgb(v);
+            }
+        return TraceUpscaled(big, W, h * scale, scale, cel, transparent, isShadow, rgb, options);
+    }
+
+    /// <summary>
+    /// <see cref="Options.LineArt"/>: the game cel's line art (<see cref="Vector.LineArt.Find"/>, from its own pixels) drawn
+    /// over the reading's colours, which take the line ink's place either side of the centrelines, so they meet under them.
+    /// The reading's own ink-coloured pixels within a game pixel of the line ink go the same way (an upscaler's ink is
+    /// rounder than the game's pixels).
+    /// </summary>
+    public static SvgCel TraceLineArt(Reading r, IndexedSurface game, byte transparent, Func<byte, bool> isShadow, Func<byte, uint> rgb) =>
+        TraceLineArt(r, Vector.LineArt.Find(game, transparent, isShadow, rgb, r.Options), game, transparent, isShadow, rgb);
+
+    /// <summary><see cref="TraceLineArt(Reading, IndexedSurface, byte, Func{byte, bool}, Func{byte, uint})"/> with the line art found already.</summary>
+    public static SvgCel TraceLineArt(Reading r, Vector.LineArt.Result art, IndexedSurface game, byte transparent, Func<byte, bool> isShadow, Func<byte, uint> rgb)
+    {
+        int gw = game.Width, gh = game.Height, s = r.Scale;
+        var near = new bool[gw * gh];
+        for (int y = 0; y < gh; y++)
+            for (int x = 0; x < gw; x++)
+                if (art.Ink[y * gw + x])
+                    for (int dy = -1; dy <= 1; dy++)
+                        for (int dx = -1; dx <= 1; dx++)
+                            if (x + dx >= 0 && y + dy >= 0 && x + dx < gw && y + dy < gh) near[(y + dy) * gw + x + dx] = true;
+        var pixels = r.Surface.Pixels;
+        // The line colours the game cel has (a dark colour that's mostly area is a fill there and here).
+        var gamePixels = new byte[gw * gh];
+        for (int y = 0; y < gh; y++) Array.Copy(game.Pixels, y * game.Pitch, gamePixels, y * gw, gw);
+        var inkColours = Vector.LineArt.Colours(gamePixels, gw, gh, transparent, isShadow, rgb, r.Options.InkDarkness, r.Options.InkWidest);
+        // An ink pixel no stroke covers (where thinning left no line: a spur's end, a crowded junction) keeps its colour
+        // rather than going to the colours beside it.
+        var strokes = Vector.LineArt.Fills(art.Lines, art.Width, rgb);
+        var covered = new SvgCel(0, 0, gw, gh, strokes).Rasterize(_ => 1, 0);
+        var ink = new bool[r.Width * r.Height];
+        bool any = false;
+        for (int i = 0; i < ink.Length; i++)
+        {
+            int gx = i % r.Width / s, gy = i / r.Width / s;
+            if (gx >= gw || gy >= gh) continue;
+            int g = gy * gw + gx;
+            if (covered[g] == 0 && inkColours.Contains(gamePixels[g])) continue;
+            any |= ink[i] = art.Ink[g] || near[g] && inkColours.Contains(pixels[i]);
+        }
+        // The centrelines as walls, in the reading's pixels.
+        var walls = art.Lines.Select(l => new InkLines.Stroke([.. l.Points.Select(p => (p.X * s, p.Y * s))], [.. l.Points.Select(_ => 1.0)], l.Closed, l.Index)).ToList();
+        var fills = TraceFills(r, any ? ink : null, transparent, isShadow, rgb, walls);
+        return fills with { Fills = [.. fills.Fills, .. strokes] };
     }
 
     /// <summary>
@@ -459,7 +535,7 @@ public static class CelTracer
     /// </summary>
     public static bool[] InkMask(Reading r, byte transparent, Func<byte, bool> isShadow, Func<byte, uint> rgb)
     {
-        if (!r.Options.Ink) return null;
+        if (!r.Options.Ink || r.Options.LineArt) return null;
         var pixels = r.Surface.Pixels;
         double widest = r.Options.InkWidest * r.Scale;
         var ink = new bool[pixels.Length];

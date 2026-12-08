@@ -354,7 +354,10 @@ public sealed class CostumeTracing
     /// </summary>
     public SvgCel Trace(IndexedSurface cel, uint[] picture, int scale, CelTracer.Options options)
     {
-        if (picture == null && options?.Ink == true)
+        if (picture == null && options?.LineArt == true)
+            // Line art's colours meet under its centrelines, a quarter of a game pixel close: the game's pixels repeated 4×.
+            (picture, scale) = (Repeat(Argb(cel), cel.Width, cel.Height, 4), 4);
+        else if (picture == null && options?.Ink == true)
             // Ink lines need a picture to find the ink's middle in: the game's pixels blended up 4×.
             (picture, scale) = (CelTracer.Upsample(Argb(cel), cel.Width, cel.Height, 4), 4);
         return picture == null
@@ -385,7 +388,10 @@ public sealed class CostumeTracing
         }
         string key = Key("svg", options.Key);
         if (TraceCache.Find(key) is { } found) return (found, true);
-        if (picture == null && options.Ink)
+        if (picture == null && options.LineArt)
+            // Line art's colours meet under its centrelines, a quarter of a game pixel close: the game's pixels repeated 4×.
+            (picture, scale) = (Repeat(Argb(cel), cel.Width, cel.Height, 4), 4);
+        else if (picture == null && options.Ink)
             // Ink lines need a picture to find the ink's middle in: the game's pixels blended up 4×.
             (picture, scale) = (CelTracer.Upsample(Argb(cel), cel.Width, cel.Height, 4), 4);
         SvgCel svg;
@@ -399,11 +405,7 @@ public sealed class CostumeTracing
                                               options.Pin ? $"pin {options.PinSize}" : ""),
                 () => CelTracer.Read(picture, w, h, scale, cel, Transparent, IsShadow, Rgb, options));
             reading = reading with { Options = CelTracer.AtReading(options) };
-            var ink = CelTracer.InkMask(reading, Transparent, IsShadow, Rgb);
-            // The strokes first (quick): the fills meet under their middles, so follow how they're joined and smoothed.
-            var strokes = ink == null ? null : CelTracer.FindStrokes(reading, ink);
-            var fills = CelTracer.TraceFills(reading, ink, Transparent, IsShadow, Rgb, strokes);
-            svg = ink == null ? fills : fills with { Fills = [.. fills.Fills, .. CelTracer.Strokes(reading, strokes, Rgb).Fills] };
+            svg = CelTracer.TraceReading(reading, cel, Transparent, IsShadow, Rgb);
         }
         TraceCache.Save(key, svg);
         return (svg, false);
@@ -425,6 +427,17 @@ public sealed class CostumeTracing
                 if (!Same(back[y * cel.Width + x], g)) differ++;
             }
         return (differ, opaque);
+    }
+
+    /// <summary>The cel's pixels that come back see-through where the game's are opaque, or opaque where they're see-through, when <paramref name="svg"/> is brought down to game pixels: its silhouette's errors, whatever the colours.</summary>
+    public int CompareSilhouette(SvgCel svg, IndexedSurface cel)
+    {
+        var back = svg.Rasterize(i => (byte)svg.Fills[i].Index, Transparent);
+        int differ = 0;
+        for (int y = 0; y < cel.Height; y++)
+            for (int x = 0; x < cel.Width; x++)
+                if ((cel.Pixels[y * cel.Pitch + x] == Transparent) != (back[y * cel.Width + x] == Transparent)) differ++;
+        return differ;
     }
 
     /// <summary>
@@ -449,6 +462,48 @@ public sealed class CostumeTracing
                 if (y + 1 < h && !Same(cel.Pixels[(y + 1) * cel.Pitch + x], v)) edges++;
             }
         return edges == 0 ? 0 : wrong / (double)(N * N) / edges;
+    }
+
+    /// <summary>How many samples a game pixel each way line widths are measured at (<see cref="LineWidths(SvgCel, IndexedSurface, CelTracer.Options)"/>).</summary>
+    public const int WidthSamples = 8;
+
+    /// <summary>
+    /// The widths of the ink lines <paramref name="svg"/> draws, in game pixels (<see cref="LineArt.MeasureWidths"/>): where it
+    /// comes out in the cel's ink colours (no brighter than <see cref="CelTracer.Options.InkDarkness"/>) at
+    /// <see cref="WidthSamples"/> samples a pixel, areas wider than <see cref="CelTracer.Options.InkWidest"/> left out.
+    /// </summary>
+    public List<double> LineWidths(SvgCel svg, IndexedSurface cel, CelTracer.Options options)
+    {
+        options ??= new CelTracer.Options();
+        var ink = InkColours(cel, options);
+        var samples = svg.Rasterize(i => (byte)svg.Fills[i].Index, Transparent, WidthSamples);
+        int w = cel.Width * WidthSamples, h = cel.Height * WidthSamples;
+        var mask = new bool[w * h];
+        for (int i = 0; i < mask.Length; i++) mask[i] = samples[i] != Transparent && ink.Contains(samples[i]);
+        return LineArt.MeasureWidths(mask, w, h, WidthSamples, options.InkWidest);
+    }
+
+    /// <summary>The widths of the cel's own ink lines (its pixels, measured as <see cref="LineWidths(SvgCel, IndexedSurface, CelTracer.Options)"/>).</summary>
+    public List<double> LineWidths(IndexedSurface cel, CelTracer.Options options)
+    {
+        options ??= new CelTracer.Options();
+        var ink = InkColours(cel, options);
+        int w = cel.Width * WidthSamples, h = cel.Height * WidthSamples;
+        var mask = new bool[w * h];
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                byte v = cel.Pixels[y / WidthSamples * cel.Pitch + x / WidthSamples];
+                mask[y * w + x] = v != Transparent && ink.Contains(v);
+            }
+        return LineArt.MeasureWidths(mask, w, h, WidthSamples, options.InkWidest);
+    }
+
+    private HashSet<byte> InkColours(IndexedSurface cel, CelTracer.Options options)
+    {
+        var pixels = new byte[cel.Width * cel.Height];
+        for (int y = 0; y < cel.Height; y++) Array.Copy(cel.Pixels, y * cel.Pitch, pixels, y * cel.Width, cel.Width);
+        return InkLines.Colours(pixels, Transparent, IsShadow, Rgb, options.InkDarkness);
     }
 
     /// <summary>The cels animation <paramref name="anim"/>'s chores draw, every direction.</summary>

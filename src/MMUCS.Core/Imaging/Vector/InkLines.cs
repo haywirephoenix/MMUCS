@@ -208,7 +208,7 @@ public static class InkLines
     // ── Distances and thinning ──────────────────────────────────────────────
 
     /// <summary>Each ink pixel's distance to the nearest pixel that isn't ink, in pixels (3-4 chamfer); 0 off the ink.</summary>
-    private static double[] Distances(bool[] ink, int w, int h)
+    internal static double[] Distances(bool[] ink, int w, int h)
     {
         const int Big = int.MaxValue / 4;
         var d = new int[w * h];
@@ -238,7 +238,7 @@ public static class InkLines
     private static readonly int[] Dx = [0, 1, 1, 1, 0, -1, -1, -1], Dy = [-1, -1, 0, 1, 1, 1, 0, -1];
 
     /// <summary>The ink thinned to lines a pixel wide (Zhang &amp; Suen's two passes, until nothing changes).</summary>
-    private static bool[] Skeleton(bool[] ink, int w, int h)
+    internal static bool[] Skeleton(bool[] ink, int w, int h)
     {
         var s = (bool[])ink.Clone();
         var live = new List<int>();
@@ -280,14 +280,14 @@ public static class InkLines
 
     // ── Lines from the skeleton ─────────────────────────────────────────────
 
-    private sealed class Line
+    internal sealed class Line
     {
         public List<int> Points = [];
         public bool Closed, StartsAtNode, EndsAtNode;
     }
 
     /// <summary>How many separate runs of skeleton pixels there are around <paramref name="i"/>: 1 an end, 2 along a line, 3 or more a junction.</summary>
-    private static int Branches(bool[] s, int w, int h, int i)
+    internal static int Branches(bool[] s, int w, int h, int i)
     {
         int x = i % w, y = i / w, runs = 0;
         bool On(int k) { int nx = x + Dx[k], ny = y + Dy[k]; return nx >= 0 && ny >= 0 && nx < w && ny < h && s[ny * w + nx]; }
@@ -319,7 +319,7 @@ public static class InkLines
     private static int Lead(List<int> run, int i, int w) => At(i, run.FirstOrDefault(k => k % 2 == 0, run[0]), w);
 
     /// <summary>The skeleton walked into lines between its ends and junctions, and its loops.</summary>
-    private static List<Line> Walk(bool[] s, int w, int h)
+    internal static List<Line> Walk(bool[] s, int w, int h)
     {
         var lines = new List<Line>();
         var used = new bool[s.Length];
@@ -384,7 +384,7 @@ public static class InkLines
 
     private static bool IsNeighbour(int a, int b, int w) => a != b && Math.Abs(a % w - b % w) <= 1 && Math.Abs(a / w - b / w) <= 1;
 
-    private static double Length(List<int> points, int w)
+    internal static double Length(List<int> points, int w)
     {
         double length = 0;
         for (int k = 1; k < points.Count; k++)
@@ -408,7 +408,7 @@ public static class InkLines
     /// Lines whose free ends face each other within <paramref name="gap"/> pixels joined end to end (closest first); a
     /// line whose own ends meet so becomes a loop. Ends of much different widths aren't joined (a pupil beside an eye's edge).
     /// </summary>
-    private static void Join(List<Line> lines, int w, double gap, double[] distance)
+    internal static void Join(List<Line> lines, int w, double gap, double[] distance)
     {
         if (gap <= 0) return;
         (double X, double Y) P(int i) => (i % w, i / w);
@@ -718,7 +718,7 @@ public static class InkLines
     }
 
     /// <summary>A round cap at <paramref name="c"/> facing <paramref name="d"/>: from the left side (+normal) round to the right.</summary>
-    private static void Cap(List<SvgCel.Segment> path, (double X, double Y) c, (double X, double Y) d, double r)
+    internal static void Cap(List<SvgCel.Segment> path, (double X, double Y) c, (double X, double Y) d, double r)
     {
         // The side the cap starts from: d turned a quarter (the same side Outline's +1 is for a forward tangent).
         var nx = -d.Y; var ny = d.X;
@@ -728,7 +728,7 @@ public static class InkLines
         path.Add(new SvgCel.Segment(SvgCel.Op.Cubic, tip.X - nx * k, tip.Y - ny * k, to.X + d.X * k, to.Y + d.Y * k, to.X, to.Y));
     }
 
-    private static void Circle(List<SvgCel.Segment> path, (double X, double Y) c, double r)
+    internal static void Circle(List<SvgCel.Segment> path, (double X, double Y) c, double r)
     {
         path.Add(new SvgCel.Segment(SvgCel.Op.Move, c.X + r, c.Y));
         Cap(path, c, (0, -1), r);
