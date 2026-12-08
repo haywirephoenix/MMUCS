@@ -290,4 +290,97 @@ public class InkLinesTests
         var dark = CelTracer.InkMask(reading with { Options = options with { InkByWidth = false } }, 0, _ => false, v => v == 5 ? 0xF0F0F0u : 0x202020u);
         Assert.False(dark[22 * W + 10]);
     }
+
+    /// <summary>A cel <paramref name="w"/>×<paramref name="h"/> of colour 1, colour 2 where <paramref name="two"/> says, see-through (0) round it.</summary>
+    private static IndexedSurface Cel(int w, int h, Func<int, int, bool> two)
+    {
+        var pixels = new byte[w * h];
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+                pixels[y * w + x] = x == 0 || y == 0 || x == w - 1 || y == h - 1 ? (byte)0 : two(x, y) ? (byte)2 : (byte)1;
+        return new IndexedSurface { Width = w, Height = h, Pitch = w, Pixels = pixels, TransparentIndex = 0 };
+    }
+
+    private static IReadOnlyList<SvgCel.Segment> PathOf(SvgCel svg, int index) => svg.Fills.Single(f => f.Index == index).Path;
+
+    private static List<(double X, double Y)> Anchors(IReadOnlyList<SvgCel.Segment> path) =>
+        [.. path.Where(s => s.Op != SvgCel.Op.Close).Select(s => s.Op switch
+        {
+            SvgCel.Op.Cubic => (s.X3, s.Y3),
+            SvgCel.Op.Quad => (s.X2, s.Y2),
+            _ => (s.X1, s.Y1),
+        })];
+
+    private static SvgCel TraceWith(IndexedSurface cel, double cleanUp) =>
+        CelTracer.Trace(cel, 0, _ => false, v => v * 0x404040u, new CelTracer.Options(CleanUp: cleanUp));
+
+    [Fact]
+    public void Clean_up_reads_a_staircase_as_the_straight_edge_it_steps_along()
+    {
+        // Colour 2 under a line falling one pixel every three: a staircase of 1-pixel steps.
+        var cel = Cel(64, 30, (x, y) => y > 4 + x / 3);
+        int plain = Anchors(PathOf(TraceWith(cel, 0), 2)).Count, clean = Anchors(PathOf(TraceWith(cel, 0.6), 2)).Count;
+        Assert.True(clean * 2 <= plain, $"{clean} points cleaned up, {plain} plain");
+        Assert.True(clean <= 8, $"{clean} points");
+    }
+
+    [Fact]
+    public void Clean_up_keeps_a_square_s_corners_sharp()
+    {
+        var cel = Cel(30, 30, (x, y) => x is >= 10 and < 20 && y is >= 10 and < 20);
+        var anchors = Anchors(PathOf(TraceWith(cel, 0.5), 2));
+        foreach (var (cx, cy) in new[] { (10.0, 10.0), (20.0, 10.0), (20.0, 20.0), (10.0, 20.0) })
+            Assert.Contains(anchors, a => Math.Abs(a.X - cx) < 0.05 && Math.Abs(a.Y - cy) < 0.05);
+        Assert.True(anchors.Count <= 6, $"{anchors.Count} points");
+    }
+
+    [Fact]
+    public void Clean_up_draws_a_disc_as_a_few_curves_that_keep_its_size()
+    {
+        // As an upscaled picture is traced: at 4× a game pixel, a disc 10 game pixels across.
+        var cel = Cel(100, 100, (x, y) => (x + 0.5 - 50) * (x + 0.5 - 50) + (y + 0.5 - 50) * (y + 0.5 - 50) <= 1600);
+        var path = CelTracer.Trace(cel, 0, _ => false, v => v * 0x404040u, new CelTracer.Options(CleanUp: 0.5), scale: 4).Fills.Single(f => f.Index == 2).Path;
+        Assert.True(path.Count(s => s.Op == SvgCel.Op.Cubic) <= 8, $"{path.Count(s => s.Op == SvgCel.Op.Cubic)} curves");
+        Assert.DoesNotContain(path, s => s.Op == SvgCel.Op.Line);
+        Assert.All(Anchors(path), a => Assert.InRange(Math.Sqrt((a.X - 50) * (a.X - 50) + (a.Y - 50) * (a.Y - 50)), 38, 42));
+    }
+
+    private static byte[] AbsorbedCel(int w, int h, Func<int, int, byte> at, Func<byte, uint> rgb, out SvgCel svg)
+    {
+        var cel = new IndexedSurface { Width = w, Height = h, Pitch = w, Pixels = new byte[w * h] };
+        for (int y = 1; y < h - 1; y++)
+            for (int x = 1; x < w - 1; x++) cel.Pixels[y * w + x] = at(x, y);
+        svg = CelTracer.Trace(cel, 0, _ => false, rgb, new CelTracer.Options(Absorb: true));
+        var drawn = svg;
+        return svg.Rasterize(f => (byte)drawn.Fills[f].Index, 0);
+    }
+
+    [Fact]
+    public void Absorb_splits_an_edge_s_in_between_colours_between_the_colours_either_side_by_which_each_leans_toward()
+    {
+        // Red | a reddish mix | a bluish mix | blue: the anti-aliased edge a model keeps as a stripe of its own colours.
+        const int W = 30, H = 12;
+        uint Rgb(byte v) => v switch { 2 => 0xFF0000u, 3 => 0x0000FFu, 4 => 0xBF0040u, _ => 0x4000BFu };
+        var pixels = AbsorbedCel(W, H, (x, _) => (byte)(x < 14 ? 2 : x == 14 ? 4 : x == 15 ? 5 : 3), Rgb, out var svg);
+        Assert.DoesNotContain(svg.Fills, f => f.Index is 4 or 5);
+        for (int y = 1; y < H - 1; y++)
+        {
+            Assert.Equal(2, pixels[y * W + 14]);
+            Assert.Equal(3, pixels[y * W + 15]);
+        }
+    }
+
+    [Fact]
+    public void Absorb_leaves_a_line_in_a_colour_that_s_no_mix_and_a_detail_drawn_inside_one_colour()
+    {
+        // Yellow over skin with a black line between (black is no mix of them), and a dark brown mark on the skin
+        // (a mix of skin and black, but beside skin alone: an eyebrow, not an edge).
+        const int W = 30, H = 20;
+        uint Rgb(byte v) => v switch { 1 => 0x000000u, 2 => 0xFFBF40u, 3 => 0xFFC8B0u, _ => 0x806458u };
+        var pixels = AbsorbedCel(W, H, (x, y) => (byte)(y < 10 ? 2 : y == 10 ? 1 : x is 10 or 11 && y == 15 ? 4 : 3), Rgb, out var svg);
+        Assert.Contains(svg.Fills, f => f.Index == 1);
+        Assert.Equal(1, pixels[10 * W + 15]);
+        Assert.Equal(4, pixels[15 * W + 10]);
+        Assert.Equal(4, pixels[15 * W + 11]);
+    }
 }
