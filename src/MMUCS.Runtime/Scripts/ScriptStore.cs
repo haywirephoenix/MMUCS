@@ -114,6 +114,12 @@ public sealed record ObjectPlace(int Slot, int Id, int Parent, int ParentState, 
 
     /// <summary>Whether a point is on it, edges included (COMI's hit test, ScummVM <c>findObject</c>).</summary>
     public bool Contains(int x, int y) => X <= x && x <= X + Width && Y <= y && y <= Y + Height;
+
+    /// <summary>
+    /// A copy for the engine's state, hotspots and all: a load puts saved places back into the live ones in place
+    /// (<see cref="StateGraph.Restore{T}"/>), which mustn't reach the store's, shared by every visit to the room.
+    /// </summary>
+    public ObjectPlace Own() => this with { Hotspots = Hotspots.ToArray() };
 }
 
 /// <summary>A costume the scripts can give an actor: its number, its AKOS block and what's parsed from it.</summary>

@@ -51,7 +51,7 @@ public sealed partial class ScriptVm
     private void AddSlot(ObjectPlace place)
     {
         var slots = _roomObjects.ToList();
-        slots.Add(place with { Slot = slots.Count + 1, Parent = 0, ParentState = 0 });
+        slots.Add(place.Own() with { Slot = slots.Count + 1, Parent = 0, ParentState = 0 });
         _roomObjects = slots;
         Array.Resize(ref _localStates, slots.Count + 1);
         _localStates[^1] = State.Objects.IsObject(place.Id) ? State.Objects.State(place.Id) : 0;

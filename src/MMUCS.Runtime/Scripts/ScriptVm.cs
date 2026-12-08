@@ -375,7 +375,10 @@ public sealed partial class ScriptVm
         CurrentRoom = room;
         State[EngineVars.Room] = room;
         var oldSlots = _roomObjects;
-        _roomObjects = Scripts.Places(room);
+        // The engine's own copies: a load puts a saved list back into the live one in place (StateGraph.Restore), which
+        // would otherwise write the saved room's objects into the store's list for this room, for every visit after
+        // (F1 after loading from the F1 menu found none of room 92's objects).
+        _roomObjects = [.. Scripts.Places(room).Select(p => p.Own())];
         _localStates = new int[_roomObjects.Count + 1];
         KeepLockedFloatingObjects(oldSlots);
         Actors.LoadBoxes(room);

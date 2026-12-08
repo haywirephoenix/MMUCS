@@ -248,6 +248,8 @@ public sealed class ScriptedGame : IDisposable
     /// <summary>The game's time and frame, as mprobe boot shows them.</summary>
     public string When => Loop == null ? "" : $"{Loop.Jiffies / 60.0,7:0.000} s f{Loop.Frames,-4}";
 
+    private readonly System.Collections.Generic.HashSet<string> _tracedFaults = [];
+
     private void Trace(string text)
     {
         if (Verbose) Log.Info($"{When} {text}");
@@ -447,6 +449,7 @@ public sealed class ScriptedGame : IDisposable
         {
             Faults++;
             LastFault = f.ToString();
+            if (Verbose && _tracedFaults.Add(LastFault)) Trace($"FAULT {LastFault}"); // each one once: some repeat every frame
         };
         // start-video: the engine thread waits here while the host plays it.
         Vm.PlayVideo = name =>
@@ -622,6 +625,7 @@ public sealed class ScriptedGame : IDisposable
         }
         Faults = 0;
         LastFault = null;
+        _tracedFaults.Clear();
         EndReplay("stopped (the game was reset)");
         if (Recorder != null && Loop != null)
         {
