@@ -411,4 +411,27 @@ public class InkLinesTests
         Assert.True(kept < plain && kept <= 1, $"{kept:0.##} kept, {plain:0.##} plain");
         Assert.Contains(Anchors(PathOf(Traced(10), 2)), a => Math.Abs(a.X - 8) < 0.05 && Math.Abs(a.Y - 8) < 0.05);
     }
+
+    [Fact]
+    public void The_outline_is_measured_from_the_edge_and_drawn_as_one_ring_of_that_width_over_the_colours()
+    {
+        // A square of skin with a black outline 2 pixels wide, but for a gap on its left side where the skin reaches the edge.
+        const int W = 40, H = 40;
+        uint Rgb(byte v) => v == 1 ? 0x000000u : 0xFFC8B0u;
+        var cel = new IndexedSurface { Width = W, Height = H, Pitch = W, Pixels = new byte[W * H] };
+        for (int y = 5; y < 35; y++)
+            for (int x = 5; x < 35; x++)
+                cel.Pixels[y * W + x] = (byte)((x < 7 && y is < 15 or > 25) || x >= 33 || y < 7 || y >= 33 ? 1 : 2);
+        var pixels = new byte[W * H];
+        Array.Copy(cel.Pixels, pixels, pixels.Length);
+        Assert.Equal(2, CelTracer.MeasureOutline(pixels, W, H, v => v != 0, Rgb, 1));
+        var svg = CelTracer.Trace(cel, 0, _ => false, Rgb, new CelTracer.Options(Outline: true));
+        var drawn = svg.Rasterize(f => (byte)svg.Fills[f].Index, 0);
+        // The gap is closed with the measured width, and the skin inside is left as it was.
+        Assert.Equal(1, drawn[20 * W + 5]);
+        Assert.Equal(1, drawn[20 * W + 6]);
+        Assert.Equal(2, drawn[20 * W + 7]);
+        Assert.Equal(2, drawn[20 * W + 20]);
+        Assert.Contains(svg.Fills, f => f.EvenOdd && f.Index == 1);
+    }
 }
