@@ -72,6 +72,9 @@ public static class CelTracer
     /// side to be read as a blend of them, and <paramref name="RampWidth"/> how many pixels of its own colour (of the 9
     /// around it) a ramp pixel may have: more, and it's an area of its own. Both are for the game's pixels (here and the
     /// Coverage picture source).
+    /// <paramref name="Pin"/> keeps the cel's smallest details through an upscaled picture (<see cref="PinDetails"/>): each
+    /// patch of one colour no bigger than <paramref name="PinSize"/> game pixels (a pupil, a highlight), which a neural
+    /// upscaler tends to smooth away, is drawn back into the reading as a disc the width of a game pixel on each of its pixels.
     /// <paramref name="Smooth"/> (game pixels) smooths every boundary before it's fitted, as far as that, so a staircase
     /// becomes a curve; where three colours meet stays put, and each boundary is still one curve for both shapes.
     /// </summary>
@@ -87,7 +90,8 @@ public static class CelTracer
                                  double CleanUp = 0, double CornerAngle = 60,
                                  bool Absorb = false, double AbsorbArea = 2, double AbsorbMix = 24,
                                  double DetailSize = 0, double DetailKeep = 0.25,
-                                 bool Outline = false, double OutlineWidth = 0)
+                                 bool Outline = false, double OutlineWidth = 0,
+                                 bool Pin = false, int PinSize = 1)
     {
         public override string ToString() =>
             (Merge > 0 && Clip ? $"merge {Merge} + clip" : Merge > 0 ? $"merge {Merge}" : Clip ? "clip" : "exact")
@@ -101,11 +105,12 @@ public static class CelTracer
             + (CleanUp > 0 ? $", clean up {CleanUp:0.##} (corners over {CornerAngle:0}°)" : "")
             + (Absorb ? $", blend patches absorbed (up to {AbsorbArea:0.##} px², mix {AbsorbMix:0})" : "")
             + (DetailSize > 0 ? $", details under {DetailSize:0.#} px smoothed down to {DetailKeep:0.##}" : "")
-            + (Outline ? $", outline {(OutlineWidth > 0 ? $"{OutlineWidth:0.##} px" : "as measured")}" : "");
+            + (Outline ? $", outline {(OutlineWidth > 0 ? $"{OutlineWidth:0.##} px" : "as measured")}" : "")
+            + (Pin ? $", details up to {PinSize} px pinned" : "");
 
         /// <summary>Every setting, as text that's the same from run to run (for a cache's key).</summary>
         public string Key => string.Create(System.Globalization.CultureInfo.InvariantCulture,
-            $"{Merge}|{Clip}|{Tolerance:R}|{DropThinShadow}|{Supersample}|{Ink}|{InkDarkness:R}|{InkJoin:R}|{InkSmooth:R}|{Contour}|{Smooth:R}|{Blend:R}|{RampWidth}|{InkByWidth}|{InkWidest:R}|{CleanUp:R}|{CornerAngle:R}|{Absorb}|{AbsorbArea:R}|{AbsorbMix:R}|{DetailSize:R}|{DetailKeep:R}|{Outline}|{OutlineWidth:R}");
+            $"{Merge}|{Clip}|{Tolerance:R}|{DropThinShadow}|{Supersample}|{Ink}|{InkDarkness:R}|{InkJoin:R}|{InkSmooth:R}|{Contour}|{Smooth:R}|{Blend:R}|{RampWidth}|{InkByWidth}|{InkWidest:R}|{CleanUp:R}|{CornerAngle:R}|{Absorb}|{AbsorbArea:R}|{AbsorbMix:R}|{DetailSize:R}|{DetailKeep:R}|{Outline}|{OutlineWidth:R}|{Pin}|{PinSize}");
     }
 
     /// <summary>
@@ -366,6 +371,9 @@ public static class CelTracer
         // A speck taken by its neighbours is wholly theirs.
         for (int i = 0; i < before.Length; i++)
             if (before[i] != surface.Pixels[i]) coverage.Set(i, surface.Pixels[i], surface.Pixels[i], 1);
+        if (options.Pin)
+            foreach (int i in PinDetails(surface.Pixels, width, height, scale, game, transparent, isShadow, options.PinSize))
+                coverage.Set(i, surface.Pixels[i], surface.Pixels[i], 1);
         if (options.Contour)
         {
             // Coverage edges after a model: the picture's own blends say little (they're within one of its pixels, where its
@@ -375,6 +383,70 @@ public static class CelTracer
             coverage.BlendsOnly = true;
         }
         return new Reading(surface, width, height, scale, AtReading(options), coverage);
+    }
+
+    /// <summary>
+    /// The game cel's details drawn back into a reading (<paramref name="pixels"/>, <paramref name="width"/>×<paramref name="height"/>,
+    /// <paramref name="scale"/> pixels to a game pixel): each patch of one colour (8-joined, not see-through or shadow) of at
+    /// most <paramref name="size"/> game pixels gets, on each of its pixels, a disc of its colour a game pixel across, centred
+    /// on it. Returns the reading's pixels drawn.
+    /// </summary>
+    public static List<int> PinDetails(byte[] pixels, int width, int height, int scale, IndexedSurface game, byte transparent,
+                                       Func<byte, bool> isShadow, int size)
+    {
+        var drawn = new List<int>();
+        if (size < 1) return drawn;
+        int w = game.Width, h = game.Height;
+        var seen = new bool[w * h];
+        var patch = new List<int>();
+        var stack = new Stack<int>();
+        // The disc on one game pixel, as offsets within its block of scale×scale reading pixels.
+        var disc = new List<(int X, int Y)>();
+        double r2 = scale * scale / 4.0 + 1e-9;
+        for (int dy = 0; dy < scale; dy++)
+            for (int dx = 0; dx < scale; dx++)
+            {
+                double cx = dx + 0.5 - scale / 2.0, cy = dy + 0.5 - scale / 2.0;
+                if (cx * cx + cy * cy <= r2) disc.Add((dx, dy));
+            }
+        for (int start = 0; start < w * h; start++)
+        {
+            if (seen[start]) continue;
+            byte v = game.Pixels[start / w * game.Pitch + start % w];
+            seen[start] = true;
+            if (v == transparent || isShadow(v)) continue;
+            patch.Clear();
+            stack.Push(start);
+            while (stack.Count > 0)
+            {
+                int i = stack.Pop();
+                patch.Add(i);
+                int x = i % w, y = i / w;
+                for (int ny = Math.Max(0, y - 1); ny <= Math.Min(h - 1, y + 1); ny++)
+                    for (int nx = Math.Max(0, x - 1); nx <= Math.Min(w - 1, x + 1); nx++)
+                    {
+                        int j = ny * w + nx;
+                        if (seen[j] || game.Pixels[ny * game.Pitch + nx] != v) continue;
+                        seen[j] = true;
+                        stack.Push(j);
+                    }
+            }
+            if (patch.Count > size) continue;
+            foreach (int i in patch)
+            {
+                int bx = i % w * scale, by = i / w * scale;
+                foreach (var (dx, dy) in disc)
+                {
+                    int x = bx + dx, y = by + dy;
+                    if (x >= width || y >= height) continue;
+                    int k = y * width + x;
+                    if (pixels[k] == v) continue;
+                    pixels[k] = v;
+                    drawn.Add(k);
+                }
+            }
+        }
+        return drawn;
     }
 
     /// <summary>The options as a reading traces with them: supersampled, merge and tolerance still count the picture's own pixels.</summary>

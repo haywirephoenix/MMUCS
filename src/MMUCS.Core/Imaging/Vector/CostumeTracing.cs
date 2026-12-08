@@ -31,6 +31,40 @@ public enum CelSource
 }
 
 /// <summary>
+/// What a cel is enlarged with before a neural upscaler sees it (<see cref="CostumeTracing.UpscaleWith"/>): one of MMUCS's
+/// own upscalers (<see cref="CelSource.Nearest"/>, <see cref="CelSource.Xbrz"/>, <see cref="CelSource.PixelTracer"/> or
+/// <see cref="CelSource.Coverage"/>) at <paramref name="Scale"/>. A model trained on photos takes a lone game pixel (a
+/// pupil, a highlight) for noise and smooths it away; a few pixels wide, it's a feature, kept. The model's picture,
+/// <paramref name="Scale"/> times bigger again, is averaged back down by <paramref name="Scale"/>, so it comes out at the
+/// model's own scale, supersampled.
+/// </summary>
+public sealed record Prepass(CelSource Source, int Scale)
+{
+    /// <summary>The sources a prepass can be.</summary>
+    public static readonly IReadOnlyList<CelSource> Sources = [CelSource.Nearest, CelSource.Xbrz, CelSource.PixelTracer, CelSource.Coverage];
+
+    /// <summary>Whether it enlarges at all (a scale of 1 is none).</summary>
+    public bool Enlarges => Scale > 1;
+
+    public override string ToString() => $"{Source} ×{Scale}";
+
+    /// <summary>"xbrz:2", "nearest:3", "trace", "coverage" (case ignored; a missing scale is 2), as <c>mprobe trace --prepass</c> takes it; null for "none" or empty.</summary>
+    public static Prepass Parse(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text) || text.Trim().Equals("none", StringComparison.OrdinalIgnoreCase)) return null;
+        var parts = text.Split(':', 2);
+        string name = parts[0].Trim();
+        if (name.Equals("trace", StringComparison.OrdinalIgnoreCase)) name = nameof(CelSource.PixelTracer);
+        var source = Sources.FirstOrDefault(s => s.ToString().Equals(name, StringComparison.OrdinalIgnoreCase), CelSource.Game);
+        if (source == CelSource.Game) throw new ArgumentException($"\"{parts[0]}\" isn't a prepass: nearest, xbrz, trace or coverage.");
+        int scale = 2;
+        if (parts.Length > 1 && (!int.TryParse(parts[1], out scale) || scale is < 1 or > 6))
+            throw new ArgumentException($"\"{parts[1]}\" isn't a prepass scale (1–6).");
+        return new Prepass(source, scale);
+    }
+}
+
+/// <summary>
 /// One costume made ready for tracing its cels into SVG cels (<see cref="CelTracer"/>), for <c>mprobe trace</c> and the
 /// Modding Tools' SVG cels: its colours as the export shows them, its cels in ARGB, an upscaled picture of a cel from
 /// MMUCS's own upscalers, and how a traced cel compares with the game's (pixels that differ, outline drift).
@@ -136,18 +170,67 @@ public sealed class CostumeTracing
     /// <paramref name="cels"/> upscaled by a neural upscaler (<paramref name="upscaler"/>), as <see cref="UpscaleWithEsrgan"/>
     /// does with Real-ESRGAN: their shadow given as a flat opaque colour and put back after.
     /// </summary>
+    /// <remarks>
+    /// With <paramref name="prepass"/>, each cel is enlarged by it first and the model's picture averaged back down by its
+    /// scale (<see cref="Prepass"/>): the pictures still come out <paramref name="scale"/> times the cels' size.
+    /// </remarks>
     public List<uint[]> UpscaleWith(NeuralUpscaler upscaler, string program, IReadOnlyList<IndexedSurface> cels, string model, int scale,
-                                    CancellationToken cancel = default)
+                                    CancellationToken cancel = default, Prepass prepass = null)
     {
         var keys = cels.Select(ShadowKey).ToArray();
-        var pictures = upscaler.Upscale(program, [.. cels.Select((c, i) => (Argb(c, keys[i]), c.Width, c.Height))], model, scale, cancel);
-        for (int i = 0; i < pictures.Count; i++) RestoreShadow(pictures[i], cels[i], keys[i]);
+        var inputs = cels.Select((c, i) => ModelInput(c, keys[i], prepass)).ToArray();
+        var pictures = upscaler.Upscale(program, inputs, model, scale, cancel);
+        for (int i = 0; i < pictures.Count; i++)
+        {
+            if (prepass is { Enlarges: true })
+                pictures[i] = Average(pictures[i], inputs[i].Width * scale, inputs[i].Height * scale, prepass.Scale);
+            RestoreShadow(pictures[i], cels[i], keys[i]);
+        }
         return pictures;
     }
 
     /// <summary>Whether <see cref="UpscaleWith"/> would take <paramref name="cel"/>'s picture from the cache rather than run the upscaler.</summary>
-    public bool IsUpscaled(NeuralUpscaler upscaler, string program, IndexedSurface cel, string model, int scale) =>
-        upscaler.IsCached(program, (Argb(cel, ShadowKey(cel)), cel.Width, cel.Height), model, scale);
+    public bool IsUpscaled(NeuralUpscaler upscaler, string program, IndexedSurface cel, string model, int scale, Prepass prepass = null) =>
+        upscaler.IsCached(program, ModelInput(cel, ShadowKey(cel), prepass), model, scale);
+
+    /// <summary>What a neural upscaler is given for <paramref name="cel"/>: its shadow <paramref name="shadowRgb"/>, enlarged by <paramref name="prepass"/> when given.</summary>
+    public (uint[] Argb, int Width, int Height) ModelInput(IndexedSurface cel, uint shadowRgb, Prepass prepass = null)
+    {
+        var argb = Argb(cel, shadowRgb);
+        if (prepass is not { Enlarges: true }) return (argb, cel.Width, cel.Height);
+        // Its see-through kept all or nothing, as the cel's: a soft edge from xBRZ would be read as part shadow.
+        var big = Upscale(argb, cel.Width, cel.Height, prepass.Source, prepass.Scale);
+        for (int i = 0; i < big.Length; i++) big[i] = big[i] >> 24 < 128 ? 0 : big[i] | 0xFF000000u;
+        return (big, cel.Width * prepass.Scale, cel.Height * prepass.Scale);
+    }
+
+    /// <summary>
+    /// <paramref name="argb"/> (<paramref name="width"/>×<paramref name="height"/>) brought down by <paramref name="factor"/>:
+    /// each block of factor×factor pixels averaged, its colours weighted by their alpha (so see-through doesn't darken an edge).
+    /// </summary>
+    public static uint[] Average(uint[] argb, int width, int height, int factor)
+    {
+        int w = width / factor, h = height / factor, n = factor * factor;
+        var small = new uint[w * h];
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                long a = 0, r = 0, g = 0, b = 0;
+                for (int dy = 0; dy < factor; dy++)
+                    for (int dx = 0; dx < factor; dx++)
+                    {
+                        uint c = argb[(y * factor + dy) * width + x * factor + dx];
+                        long ca = c >> 24;
+                        a += ca;
+                        r += ca * (c >> 16 & 0xFF);
+                        g += ca * (c >> 8 & 0xFF);
+                        b += ca * (c & 0xFF);
+                    }
+                if (a == 0) continue;
+                small[y * w + x] = (uint)((a + n / 2) / n) << 24 | (uint)((r + a / 2) / a) << 16 | (uint)((g + a / 2) / a) << 8 | (uint)((b + a / 2) / a);
+            }
+        return small;
+    }
 
     /// <summary>A cel in its room colours, opaque, its shadow <paramref name="shadowRgb"/> (0xRRGGBB): what an upscaler is given.</summary>
     public uint[] Argb(IndexedSurface cel, uint shadowRgb)
@@ -306,9 +389,10 @@ public sealed class CostumeTracing
         else
         {
             int w = cel.Width * scale, h = cel.Height * scale;
-            // The reading depends on nothing but whether it's supersampled and its coverage (coverage edges read the game's);
-            // the rest of the options are this trace's.
-            var reading = TraceCache.Memo(Key("reading", options.Supersample.ToString(), options.Contour ? $"{options.Blend:R}|{options.RampWidth}" : ""),
+            // The reading depends on nothing but whether it's supersampled, its coverage (coverage edges read the game's) and
+            // its pinned details; the rest of the options are this trace's.
+            var reading = TraceCache.Memo(Key("reading", options.Supersample.ToString(), options.Contour ? $"{options.Blend:R}|{options.RampWidth}" : "",
+                                              options.Pin ? $"pin {options.PinSize}" : ""),
                 () => CelTracer.Read(picture, w, h, scale, cel, Transparent, IsShadow, Rgb, options));
             reading = reading with { Options = CelTracer.AtReading(options) };
             var ink = CelTracer.InkMask(reading, Transparent, IsShadow, Rgb);
