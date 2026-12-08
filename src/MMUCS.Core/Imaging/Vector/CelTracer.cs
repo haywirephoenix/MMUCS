@@ -85,7 +85,8 @@ public static class CelTracer
                                  bool Contour = false, double Smooth = 0, double Blend = 10, int RampWidth = 5,
                                  bool InkByWidth = false, double InkWidest = CelTracer.InkWidest,
                                  double CleanUp = 0, double CornerAngle = 60,
-                                 bool Absorb = false, double AbsorbArea = 2, double AbsorbMix = 24)
+                                 bool Absorb = false, double AbsorbArea = 2, double AbsorbMix = 24,
+                                 double DetailSize = 0, double DetailKeep = 0.25)
     {
         public override string ToString() =>
             (Merge > 0 && Clip ? $"merge {Merge} + clip" : Merge > 0 ? $"merge {Merge}" : Clip ? "clip" : "exact")
@@ -97,11 +98,12 @@ public static class CelTracer
             + (Smooth > 0 ? $", smooth {Smooth:0.##}" : "")
             + (Blend != 10 || RampWidth != 5 ? $", blend {Blend:0.#} ramp {RampWidth}" : "")
             + (CleanUp > 0 ? $", clean up {CleanUp:0.##} (corners over {CornerAngle:0}°)" : "")
-            + (Absorb ? $", blend patches absorbed (up to {AbsorbArea:0.##} px², mix {AbsorbMix:0})" : "");
+            + (Absorb ? $", blend patches absorbed (up to {AbsorbArea:0.##} px², mix {AbsorbMix:0})" : "")
+            + (DetailSize > 0 ? $", details under {DetailSize:0.#} px smoothed down to {DetailKeep:0.##}" : "");
 
         /// <summary>Every setting, as text that's the same from run to run (for a cache's key).</summary>
         public string Key => string.Create(System.Globalization.CultureInfo.InvariantCulture,
-            $"{Merge}|{Clip}|{Tolerance:R}|{DropThinShadow}|{Supersample}|{Ink}|{InkDarkness:R}|{InkJoin:R}|{InkSmooth:R}|{Contour}|{Smooth:R}|{Blend:R}|{RampWidth}|{InkByWidth}|{InkWidest:R}|{CleanUp:R}|{CornerAngle:R}|{Absorb}|{AbsorbArea:R}|{AbsorbMix:R}");
+            $"{Merge}|{Clip}|{Tolerance:R}|{DropThinShadow}|{Supersample}|{Ink}|{InkDarkness:R}|{InkJoin:R}|{InkSmooth:R}|{Contour}|{Smooth:R}|{Blend:R}|{RampWidth}|{InkByWidth}|{InkWidest:R}|{CleanUp:R}|{CornerAngle:R}|{Absorb}|{AbsorbArea:R}|{AbsorbMix:R}|{DetailSize:R}|{DetailKeep:R}");
     }
 
     /// <summary>
@@ -164,8 +166,14 @@ public static class CelTracer
             pixels = BlendPatches.Absorb(pixels, w, h, Colour, rgb, Math.Max(1, (int)Math.Round(options.AbsorbArea * scale * scale)), options.AbsorbMix, scale);
 
         var boundaries = Boundaries(pixels, w, h, transparent);
+        // How much of the smoothing each boundary gets: less by a small shape (an eye, a mouth), whichever side it's on.
+        var detail = options.DetailSize > 0 && (options.Smooth > 0 || options.CleanUp > 0)
+            ? DetailFactors(boundaries, pixels, w, h, transparent, options.DetailSize * scale, options.DetailKeep) : null;
         if (coverage != null) boundaries = Displace(boundaries, coverage, transparent);
-        if (options.Smooth > 0) boundaries = SmoothBoundaries(boundaries, options.Smooth * scale);
+        if (options.Smooth > 0) boundaries = SmoothBoundaries(boundaries, k => options.Smooth * scale * (detail?[k] ?? 1));
+        var factor = new Dictionary<PixelTracer.Boundary, double>(ReferenceEqualityComparer.Instance);
+        if (detail != null && detail.Length == boundaries.Count)
+            for (int k = 0; k < boundaries.Count; k++) factor[boundaries[k]] = detail[k];
         // Each side's colour: the index, or -1 for the outside.
         static int Of(uint c) => c >> 24 == 0 ? -1 : (int)(c & 0xFF);
         var used = new SortedSet<int>();
@@ -184,7 +192,7 @@ public static class CelTracer
 
         var fills = new List<SvgCel.Fill>();
         // Clean up: each boundary read for its lines and curves (CurveFit), once, whichever colours it bounds.
-        var clean = options.CleanUp > 0 ? new Cleaner(options.CleanUp * scale, options.CornerAngle, Math.Max(3, 1.5 * scale)) : null;
+        var clean = options.CleanUp > 0 ? new Cleaner(options.CleanUp * scale, options.CornerAngle, Math.Max(3, 1.5 * scale), b => factor.GetValueOrDefault(b, 1)) : null;
         void Add(List<PixelTracer.Boundary> from, int index, Func<int, bool> inside, IReadOnlyList<SvgCel.Segment> clip = null)
         {
             var path = Shape(from, c => inside(Of(c)), options.Tolerance, clean);
@@ -683,21 +691,82 @@ public static class CelTracer
     }
 
     /// <summary>
+    /// <see cref="Options.DetailSize"/>: for each boundary, the share of the smoothing it gets: 1 where the shapes either
+    /// side are each at least <paramref name="size"/> pixels long (the longer side of what they cover, 8-joined pixels of
+    /// one value), less in proportion where one is shorter, down to <paramref name="keep"/>.
+    /// </summary>
+    private static double[] DetailFactors(List<PixelTracer.Boundary> boundaries, byte[] pixels, int w, int h, byte empty, double size, double keep)
+    {
+        // Each shape's length: its pixels' bounding box's longer side.
+        var label = new int[pixels.Length];
+        Array.Fill(label, -1);
+        var extent = new List<int>();
+        var queue = new Queue<int>();
+        for (int start = 0; start < pixels.Length; start++)
+        {
+            if (label[start] >= 0 || pixels[start] == empty) continue;
+            int id = extent.Count, x0 = int.MaxValue, y0 = int.MaxValue, x1 = -1, y1 = -1;
+            label[start] = id;
+            queue.Enqueue(start);
+            while (queue.Count > 0)
+            {
+                int i = queue.Dequeue(), x = i % w, y = i / w;
+                (x0, y0, x1, y1) = (Math.Min(x0, x), Math.Min(y0, y), Math.Max(x1, x), Math.Max(y1, y));
+                for (int dy = -1; dy <= 1; dy++)
+                    for (int dx = -1; dx <= 1; dx++)
+                    {
+                        int nx = x + dx, ny = y + dy;
+                        if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+                        int j = ny * w + nx;
+                        if (label[j] < 0 && pixels[j] == pixels[start]) { label[j] = id; queue.Enqueue(j); }
+                    }
+            }
+            extent.Add(Math.Max(x1 - x0, y1 - y0) + 1);
+        }
+        var factors = new double[boundaries.Count];
+        for (int k = 0; k < boundaries.Count; k++)
+        {
+            var b = boundaries[k];
+            // The shapes either side, from the pixels beside its steps.
+            int shortest = int.MaxValue;
+            var p = b.Points;
+            int steps = b.Closed ? p.Count : p.Count - 1;
+            for (int i = 0; i < steps; i++)
+            {
+                var (ax, ay) = p[i];
+                var (bx, by) = p[(i + 1) % p.Count];
+                double dx = bx - ax, dy = by - ay, len = Math.Sqrt(dx * dx + dy * dy);
+                if (len < 1e-9) continue;
+                double mx = (ax + bx) / 2, my = (ay + by) / 2, nx = -dy / len * 0.25, ny = dx / len * 0.25;
+                foreach (int side in (int[])[1, -1])
+                {
+                    int x = (int)Math.Floor(mx + side * nx), y = (int)Math.Floor(my + side * ny);
+                    if (x < 0 || y < 0 || x >= w || y >= h || label[y * w + x] < 0) continue;
+                    shortest = Math.Min(shortest, extent[label[y * w + x]]);
+                }
+            }
+            factors[k] = shortest == int.MaxValue ? 1 : Math.Clamp(shortest / size, keep, 1);
+        }
+        return factors;
+    }
+
+    /// <summary>
     /// <see cref="Options.Smooth"/>: each boundary's points (every half pixel) blurred along it (a Gaussian as wide as
     /// <paramref name="reach"/> pixels), so a staircase becomes the line through it; its ends and where three colours meet stay
     /// put (the line is mirrored about them, so it runs on smoothly into them). Tight curves shrink a little (under
     /// reach²/2r for a curve of radius r).
     /// </summary>
-    private static List<PixelTracer.Boundary> SmoothBoundaries(List<PixelTracer.Boundary> boundaries, double reach)
+    private static List<PixelTracer.Boundary> SmoothBoundaries(List<PixelTracer.Boundary> boundaries, Func<int, double> reachOf)
     {
         const double Spacing = 0.5;
-        double sigma = reach / Spacing;
-        int radius = (int)Math.Ceiling(3 * sigma);
-        var weights = new double[radius + 1];
-        for (int j = 0; j <= radius; j++) weights[j] = Math.Exp(-j * j / (2 * sigma * sigma));
         var smoothed = new List<PixelTracer.Boundary>(boundaries.Count);
-        foreach (var b in boundaries)
+        for (int index = 0; index < boundaries.Count; index++)
         {
+            var b = boundaries[index];
+            double sigma = Math.Max(1e-3, reachOf(index) / Spacing);
+            int radius = (int)Math.Ceiling(3 * sigma);
+            var weights = new double[radius + 1];
+            for (int j = 0; j <= radius; j++) weights[j] = Math.Exp(-j * j / (2 * sigma * sigma));
             var (p, fixedAt) = Subdivided(b, Spacing);
             int n = p.Count;
             if (n < 3) { smoothed.Add(b); continue; }
@@ -1012,14 +1081,16 @@ public static class CelTracer
     /// <c>tolerance</c> traced pixels, corners turning over <c>cornerAngle</c> degrees across <c>window</c> pixels; each
     /// fitted once, in the direction it runs, however many shapes share it.
     /// </summary>
-    private sealed class Cleaner(double tolerance, double cornerAngle, double window)
+    private sealed class Cleaner(double tolerance, double cornerAngle, double window, Func<PixelTracer.Boundary, double> share)
     {
         private readonly Dictionary<PixelTracer.Boundary, Curved> _done = new(ReferenceEqualityComparer.Instance);
 
         public Curved Of(PixelTracer.Boundary b)
         {
             if (_done.TryGetValue(b, out var c)) return c;
-            var (start, pieces) = CurveFit.Fit(b.Points, b.Closed, tolerance, cornerAngle, window);
+            // A small shape's edge: a tighter fit, and its corners read over a shorter stretch.
+            double f = share(b);
+            var (start, pieces) = CurveFit.Fit(b.Points, b.Closed, tolerance * f, cornerAngle, Math.Max(2, window * Math.Sqrt(f)));
             var end = b.Closed ? start : b.Points[^1];
             return _done[b] = new Curved(start, end, pieces);
         }
