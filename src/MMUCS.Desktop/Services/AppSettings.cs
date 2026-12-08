@@ -241,4 +241,6 @@ public sealed class SvgCelsSettings
     public bool Absorb { get; set; }
     public double AbsorbArea { get; set; } = 2;
     public double AbsorbMix { get; set; } = 24;
+    public double DetailSize { get; set; }
+    public double DetailKeep { get; set; } = 0.25;
 }

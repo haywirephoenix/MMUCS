@@ -84,7 +84,7 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
             (Tolerance, Smooth, Contour, Blend, RampWidth) = (m.Tolerance, m.Smooth, m.Contour, m.Blend, m.RampWidth);
             (Ink, InkDarkness, InkJoin, InkSmooth, Zoom) = (m.Ink, m.InkDarkness, m.InkJoin, m.InkSmooth, m.Zoom);
             (InkByWidth, InkWidest, ShowPoints, CleanUp, CornerAngle) = (m.InkByWidth, m.InkWidest, m.ShowPoints, m.CleanUp, m.CornerAngle);
-            (Absorb, AbsorbArea, AbsorbMix) = (m.Absorb, m.AbsorbArea, m.AbsorbMix);
+            (Absorb, AbsorbArea, AbsorbMix, DetailSize, DetailKeep) = (m.Absorb, m.AbsorbArea, m.AbsorbMix, m.DetailSize, m.DetailKeep);
         }
         Esrgan = new NeuralUpscalerViewModel(parent, NeuralUpscaler.Esrgan, "realesrgan-x4plus-anime",
             (() => settings?.ModdingEsrganProgram, v => Save(s => s.ModdingEsrganProgram = v)),
@@ -215,6 +215,7 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
             Blend = Blend, RampWidth = (int)(RampWidth ?? 5), Ink = Ink, InkDarkness = InkDarkness, InkJoin = InkJoin,
             InkSmooth = InkSmooth, Zoom = Zoom, InkByWidth = InkByWidth, InkWidest = InkWidest, ShowPoints = ShowPoints,
             CleanUp = CleanUp, CornerAngle = CornerAngle, Absorb = Absorb, AbsorbArea = AbsorbArea, AbsorbMix = AbsorbMix,
+            DetailSize = DetailSize, DetailKeep = DetailKeep,
         };
     }
 
@@ -289,6 +290,14 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
     public bool UsesCleanUp => CleanUp > 0;
     [ObservableProperty] public partial double CornerAngle { get; set; } = new CelTracer.Options().CornerAngle;
 
+    /// <summary>Details (<see cref="CelTracer.Options.DetailSize"/>): edges by shapes shorter than this (game pixels) get less of Smooth and Clean up, down to <see cref="DetailKeep"/>; 0 off.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(UsesDetail))]
+    public partial double DetailSize { get; set; }
+
+    public bool UsesDetail => DetailSize > 0;
+    [ObservableProperty] public partial double DetailKeep { get; set; } = new CelTracer.Options().DetailKeep;
+
     /// <summary>Absorb blends (<see cref="CelTracer.Options.Absorb"/>): an edge's in-between colours given to the colours either side; clusters up to <see cref="AbsorbArea"/> square game pixels (or thin ones), within <see cref="AbsorbMix"/> RGB levels of a mix.</summary>
     [ObservableProperty] public partial bool Absorb { get; set; }
     [ObservableProperty] public partial double AbsorbArea { get; set; } = new CelTracer.Options().AbsorbArea;
@@ -361,6 +370,8 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
     partial void OnCleanUpChanged(double value) => SchedulePreview();
     partial void OnCornerAngleChanged(double value) => SchedulePreview();
     partial void OnAbsorbChanged(bool value) => SchedulePreview();
+    partial void OnDetailSizeChanged(double value) => SchedulePreview();
+    partial void OnDetailKeepChanged(double value) => SchedulePreview();
     partial void OnAbsorbAreaChanged(double value) => SchedulePreview();
     partial void OnAbsorbMixChanged(double value) => SchedulePreview();
     partial void OnShowPointsChanged(bool value)
@@ -514,7 +525,7 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
             _ => (int)(Scale ?? 4),
         };
         return new Settings((int)(Costume ?? 0), (int)(Cel ?? 0), Source?.Source ?? CelSource.Game, scale, ModFolder, Neural?.Program,
-                            Neural?.Model?.Name, new CelTracer.Options((int)(Merge ?? 0), Clip, Tolerance, DropThinShadow, Supersample, Ink, InkDarkness, InkJoin, InkSmooth, Contour, Smooth, Blend, (int)(RampWidth ?? 5), InkByWidth, InkWidest, CleanUp, CornerAngle, Absorb, AbsorbArea, AbsorbMix), Frame);
+                            Neural?.Model?.Name, new CelTracer.Options((int)(Merge ?? 0), Clip, Tolerance, DropThinShadow, Supersample, Ink, InkDarkness, InkJoin, InkSmooth, Contour, Smooth, Blend, (int)(RampWidth ?? 5), InkByWidth, InkWidest, CleanUp, CornerAngle, Absorb, AbsorbArea, AbsorbMix, DetailSize, DetailKeep), Frame);
     }
 
 
