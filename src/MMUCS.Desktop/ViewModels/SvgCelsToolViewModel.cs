@@ -285,7 +285,7 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
     // ── Preview ─────────────────────────────────────────────────────────────
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(GameBitmap), nameof(PictureBitmap), nameof(SvgBitmap), nameof(HasPreview))]
+    [NotifyPropertyChangedFor(nameof(GameBitmap), nameof(PictureBitmap), nameof(SvgBitmap), nameof(HasPreview), nameof(PreviewWidth), nameof(PreviewHeight))]
     public partial SvgCelPreview Preview { get; set; }
 
     [ObservableProperty] public partial string PreviewStatus { get; set; }
@@ -293,9 +293,17 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
 
     public bool HasPreview => Preview != null;
     private Bitmap _gameBitmap, _pictureBitmap, _svgBitmap;
-    public Bitmap GameBitmap => _gameBitmap ??= Preview?.Game?.ToBitmap(96 * Preview.Density);
-    public Bitmap PictureBitmap => _pictureBitmap ??= Preview?.Picture?.ToBitmap(96 * Preview.Density);
-    public Bitmap SvgBitmap => _svgBitmap ??= Preview?.Svg?.ToBitmap(96 * Preview.Density);
+    public Bitmap GameBitmap => _gameBitmap ??= Preview?.Game?.ToBitmap();
+    public Bitmap PictureBitmap => _pictureBitmap ??= Preview?.Picture?.ToBitmap();
+    public Bitmap SvgBitmap => _svgBitmap ??= Preview?.Svg?.ToBitmap();
+
+    /// <summary>
+    /// The preview's size in window units: its bitmaps are drawn in the screen's pixels (<see cref="PixelDensity"/> a unit),
+    /// so the window shows them at this size, one bitmap pixel to a screen pixel. (A bitmap that says so by its DPI is
+    /// shown cropped by Avalonia's Image, which reads its source in units as pixels.)
+    /// </summary>
+    public double PreviewWidth => Preview?.Game is { } g ? g.Width / Preview.Density : 0;
+    public double PreviewHeight => Preview?.Game is { } g ? g.Height / Preview.Density : 0;
 
     partial void OnPreviewChanged(SvgCelPreview value) => (_gameBitmap, _pictureBitmap, _svgBitmap) = (null, null, null);
 

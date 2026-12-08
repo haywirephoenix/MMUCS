@@ -29,7 +29,7 @@ public static class SkiaImages
     }
 
     /// <summary>Copies a straight-alpha RGBA8 Core image into an Avalonia bitmap (for list thumbnails).</summary>
-    public static Avalonia.Media.Imaging.Bitmap ToBitmap(this RgbaImage image, double dpi = 96)
+    public static Avalonia.Media.Imaging.Bitmap ToBitmap(this RgbaImage image)
     {
         if (image == null)
         {
@@ -37,7 +37,7 @@ public static class SkiaImages
         }
 
         var bitmap = new Avalonia.Media.Imaging.WriteableBitmap(new Avalonia.PixelSize(image.Width, image.Height),
-            new Avalonia.Vector(dpi, dpi), Avalonia.Platform.PixelFormat.Rgba8888, Avalonia.Platform.AlphaFormat.Unpremul);
+            new Avalonia.Vector(96, 96), Avalonia.Platform.PixelFormat.Rgba8888, Avalonia.Platform.AlphaFormat.Unpremul);
         using var buffer = bitmap.Lock();
         for (int y = 0; y < image.Height; y++)
         {

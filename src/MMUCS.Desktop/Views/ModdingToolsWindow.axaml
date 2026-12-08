@@ -474,15 +474,15 @@
             <StackPanel Orientation="Horizontal" Spacing="12">
               <StackPanel Spacing="4">
                 <TextBlock Classes="hint" Text="Game" />
-                <Border Background="#7F7F7F"><Image Source="{Binding Svg.GameBitmap}" Stretch="None" RenderOptions.BitmapInterpolationMode="None" /></Border>
+                <Border Background="#7F7F7F"><Image Source="{Binding Svg.GameBitmap}" Stretch="Fill" Width="{Binding Svg.PreviewWidth}" Height="{Binding Svg.PreviewHeight}" RenderOptions.BitmapInterpolationMode="None" /></Border>
               </StackPanel>
               <StackPanel Spacing="4" IsVisible="{Binding Svg.PictureBitmap, Converter={x:Static ObjectConverters.IsNotNull}}">
                 <TextBlock Classes="hint" Text="Picture" />
-                <Border Background="#7F7F7F"><Image Source="{Binding Svg.PictureBitmap}" Stretch="None" RenderOptions.BitmapInterpolationMode="None" /></Border>
+                <Border Background="#7F7F7F"><Image Source="{Binding Svg.PictureBitmap}" Stretch="Fill" Width="{Binding Svg.PreviewWidth}" Height="{Binding Svg.PreviewHeight}" RenderOptions.BitmapInterpolationMode="None" /></Border>
               </StackPanel>
               <StackPanel Spacing="4">
                 <TextBlock Classes="hint" Text="SVG" />
-                <Border Background="#7F7F7F"><Image Source="{Binding Svg.SvgBitmap}" Stretch="None" RenderOptions.BitmapInterpolationMode="None" /></Border>
+                <Border Background="#7F7F7F"><Image Source="{Binding Svg.SvgBitmap}" Stretch="Fill" Width="{Binding Svg.PreviewWidth}" Height="{Binding Svg.PreviewHeight}" RenderOptions.BitmapInterpolationMode="None" /></Border>
               </StackPanel>
             </StackPanel>
           </ScrollViewer>
