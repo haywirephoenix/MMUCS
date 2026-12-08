@@ -116,6 +116,8 @@ public class PrepassTests
     [InlineData("nearest:2", CelSource.Nearest, 2)]
     [InlineData("trace:4", CelSource.PixelTracer, 4)]
     [InlineData("coverage", CelSource.Coverage, 2)]
+    [InlineData("depixel:3", CelSource.Depixelize, 3)]
+    [InlineData("Depixelize", CelSource.Depixelize, 2)]
     public void A_prepass_is_read_as_mprobe_takes_it(string text, CelSource source, int scale) =>
         Assert.Equal(new Prepass(source, scale), Prepass.Parse(text));
 
