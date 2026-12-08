@@ -94,6 +94,35 @@ public class PaletteTests
     }
 
     [Fact]
+    public void A_table_that_brightens_some_channels_darkens_the_others()
+    {
+        var p = new ScreenPalette();
+        p.SetShadow(4, 2100, 2100, 0, 0, 255); // room 58's firefly glow: brighter, and no blue
+        var shadow = new AkosShadow(3, p.ShadowFactors, p.ShadowGains);
+        shadow.Start(1, 1);
+        shadow.Shade(0, 4);
+        Assert.Equal(new byte[] { 255, 255, 0, 255 }, shadow.Image.Data);  // blue multiplied out
+        Assert.Equal(0, shadow.Light.Data[2]);                              // red and green dodged
+        Assert.True(shadow.Light.Data[0] > 200);
+    }
+
+    [Fact]
+    public void A_room_change_turns_the_shadow_tables_black()
+    {
+        var code = new Asm()
+            .Push(0).Push(108).Push(4).Push(2100).Push(2100).Push(0).Push(0).Push(255).Push(7).Op(0xba) // build-palette-shadow 4
+            .End().Global(1);
+        var vm = new ScriptVm(ScriptStore.Of(code), new VmState(GameLimits.Comi));
+        vm.Palette.Set(Ramp());
+        vm.RunScript(1);
+        Assert.NotEqual(0, vm.Palette.ShadowGains[12]);
+        vm.StartScene(0);
+        Assert.All(vm.Palette.ShadowGains, g => Assert.Equal(0, g));
+        Assert.All(vm.Palette.ShadowFactors, f => Assert.Equal(0, f));
+        Assert.All(vm.Palette.Shadows, c => Assert.Equal(0, c));
+    }
+
+    [Fact]
     public void Room_20_s_spotlight_beams_draw_as_light_not_shadow()
     {
         if (Game == null) return;
