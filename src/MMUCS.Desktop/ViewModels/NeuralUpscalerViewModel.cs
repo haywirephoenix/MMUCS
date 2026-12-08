@@ -88,6 +88,8 @@ public sealed partial class NeuralUpscalerViewModel : ObservableObject
         bool ready = _ready;
         _ready = false;
         Models = Program == null ? [] : Upscaler.Models(Program);
+        MissingModels = Program == null ? [] : [.. Upscaler.ExtraModels.Where(m => !Upscaler.HasModel(Program, m))];
+        SelectedMissing = MissingModels.FirstOrDefault();
         Model = Models.FirstOrDefault(m => m.Name == previous) ?? Models.FirstOrDefault(m => m.Name == _defaultModel) ?? Models.FirstOrDefault();
         _ready = ready;
     }
@@ -101,7 +103,50 @@ public sealed partial class NeuralUpscalerViewModel : ObservableObject
     }
 
     /// <summary>The parent's busy state changed.</summary>
-    internal void BusyChanged() => OnPropertyChanged(nameof(CanInstall));
+    internal void BusyChanged()
+    {
+        OnPropertyChanged(nameof(CanInstall));
+        OnPropertyChanged(nameof(CanGetModel));
+    }
+
+    /// <summary>Ready-made models it can fetch that aren't beside its program yet.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasMissingModels), nameof(CanGetModel))]
+    public partial IReadOnlyList<ExtraModel> MissingModels { get; set; } = [];
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanGetModel))]
+    public partial ExtraModel SelectedMissing { get; set; }
+
+    public bool HasMissingModels => MissingModels.Count > 0;
+    public bool CanGetModel => _parent.IsIdle && Program != null && SelectedMissing != null;
+
+    /// <summary>Fetches the model chosen from <see cref="MissingModels"/> beside the program, and picks it.</summary>
+    [RelayCommand]
+    public async Task GetModelAsync()
+    {
+        if (!CanGetModel) return;
+        var model = SelectedMissing;
+        using var cts = _parent.Begin(indeterminate: true);
+        _parent.ProgressText = $"Fetching {model.Name}…";
+        var progress = new Progress<(long Done, long? Total)>(p =>
+            _parent.ProgressText = $"Fetching {model.Name}… {p.Done / 1048576.0:0.0} MB of about {model.Size}");
+        try
+        {
+            using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("MMUCS");
+            await Upscaler.InstallModelAsync(http, Program, model, progress, cts.Token);
+            Refresh();
+            Model = Models.FirstOrDefault(m => m.Name == model.Name) ?? Model;
+            InstallSummary = $"Fetched {model.Name}. It's its author's, under their own licence.";
+        }
+        catch (OperationCanceledException) { InstallSummary = "Cancelled."; }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            InstallSummary = $"Couldn't fetch {model.Name}: {ex.Message}";
+        }
+        finally { _parent.End(); }
+    }
 
     [RelayCommand]
     public async Task InstallAsync()

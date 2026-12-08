@@ -352,6 +352,14 @@
                 </Button>
                 <Button Content="Choose program…" Click="OnChooseEsrgan" IsEnabled="{Binding IsIdle}" />
               </StackPanel>
+              <StackPanel Spacing="6" IsVisible="{Binding Svg.Neural.HasMissingModels}">
+                <TextBlock Classes="hint" TextWrapping="Wrap"
+                           Text="More models, ready to run (from Upscayl's custom models, each under its author's licence). Reinstalling the program removes them." />
+                <Grid ColumnDefinitions="*,8,Auto">
+                  <ComboBox ItemsSource="{Binding Svg.Neural.MissingModels}" SelectedItem="{Binding Svg.Neural.SelectedMissing}" HorizontalAlignment="Stretch" />
+                  <Button Grid.Column="2" Content="Get" Command="{Binding Svg.Neural.GetModelCommand}" IsEnabled="{Binding Svg.Neural.CanGetModel}" />
+                </Grid>
+              </StackPanel>
               <TextBlock Classes="hint" Text="{Binding Svg.Neural.InstallSummary}"
                          IsVisible="{Binding Svg.Neural.InstallSummary, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
             </StackPanel>
@@ -377,12 +385,38 @@
               <TextBlock Grid.Column="4" Classes="label" Text="{Binding Svg.Tolerance, StringFormat={}{0:0.00}}" />
             </Grid>
             <TextBlock Classes="hint" Text="How far a curve may stray from the edges, in the picture's pixels. Higher is smoother and smaller, and less exact." />
+            <Grid ColumnDefinitions="Auto,8,*,8,40">
+              <TextBlock Classes="label" Text="Smooth" />
+              <Slider Grid.Column="2" Value="{Binding Svg.Smooth}" Minimum="0" Maximum="4" SmallChange="0.1" LargeChange="0.5"
+                      TickFrequency="0.1" IsSnapToTickEnabled="True" />
+              <TextBlock Grid.Column="4" Classes="label" Text="{Binding Svg.Smooth, StringFormat={}{0:0.0}}" />
+            </Grid>
+            <TextBlock Classes="hint" Text="How far, in game pixels, every fill's edges are smoothed before the curves are fitted: stair steps become Bézier curves. Neighbouring shapes stay joined; where three colours meet stays put. 0 is off." />
+
+            <CheckBox Content="Coverage edges: the coverage pass as the final phase" IsChecked="{Binding Svg.Contour}" />
+            <TextBlock Classes="hint" Text="After any picture (game pixels, a model, a mod), each edge moves to where the colours either side cover equally, between the pixels instead of along them, by up to ¾ of a game pixel. Ramp colours in the game's pixels are read as blends of the colours either side; after a model, only edges by such a blend move (the model has already smoothed the hard ones)." />
+            <Grid ColumnDefinitions="Auto,8,*,8,40" RowDefinitions="Auto,4,Auto" IsVisible="{Binding Svg.UsesCoverage}">
+              <TextBlock Classes="label" Text="Blend" />
+              <Slider Grid.Column="2" Value="{Binding Svg.Blend}" Minimum="2" Maximum="40" SmallChange="1" LargeChange="5"
+                      TickFrequency="1" IsSnapToTickEnabled="True"
+                      ToolTip.Tip="How near (RGB levels a channel) a ramp colour must be to a mix of the two colours either side to be read as a blend of them. Higher reads more colours as blends." />
+              <TextBlock Grid.Column="4" Classes="label" Text="{Binding Svg.Blend, StringFormat={}{0:0}}" />
+              <TextBlock Grid.Row="2" Classes="label" Text="Ramp" />
+              <NumericUpDown Grid.Row="2" Grid.Column="2" Value="{Binding Svg.RampWidth}" Minimum="1" Maximum="8" Increment="1" FormatString="0" Width="110" HorizontalAlignment="Left"
+                             ToolTip.Tip="How many pixels of its own colour (of the 9 around it) a ramp pixel may have; more, and it's an area of its own. Higher reads wider ramps as blends." />
+            </Grid>
+            <TextBlock Classes="hint" IsVisible="{Binding Svg.UsesCoverage}" Text="Blend and Ramp say how the game's pixels' ramps are read, for the Coverage picture and for coverage edges." />
 
             <CheckBox Content="Ink lines: dark lines redrawn as pen strokes" IsChecked="{Binding Svg.Ink}" />
-            <TextBlock Classes="hint" Text="The ink is thinned to its middle, broken lines are joined, and each line is smoothed into Bézier curves and drawn at the ink's width. The colours either side meet under it. Dark areas wider than a line stay fills." />
-            <Grid ColumnDefinitions="Auto,8,*,8,40" RowDefinitions="Auto,4,Auto,4,Auto" IsEnabled="{Binding Svg.Ink}">
-              <TextBlock Classes="label" Text="Darkness" />
-              <Slider Grid.Column="2" Value="{Binding Svg.InkDarkness}" Minimum="0.05" Maximum="0.8" SmallChange="0.05" LargeChange="0.1"
+            <TextBlock Classes="hint" Text="The ink is thinned to its middle, broken lines are joined, and each line is smoothed into Bézier curves and drawn at the ink's width. The colours either side meet under each line's middle as joined and smoothed, so the fills follow the lines. Areas wider than Widest stay fills." />
+            <CheckBox Content="By thickness: every colour's thin strands, not just dark ones" IsChecked="{Binding Svg.InkByWidth}" IsEnabled="{Binding Svg.Ink}" />
+            <Grid ColumnDefinitions="Auto,8,*,8,40" RowDefinitions="Auto,4,Auto,4,Auto,4,Auto" IsEnabled="{Binding Svg.Ink}">
+              <TextBlock Grid.Row="6" Classes="label" Text="Widest" />
+              <Slider Grid.Row="6" Grid.Column="2" Value="{Binding Svg.InkWidest}" Minimum="0.5" Maximum="6" SmallChange="0.25" LargeChange="1"
+                      TickFrequency="0.25" IsSnapToTickEnabled="True" ToolTip.Tip="The widest a line may be (game pixels): wider is an area, traced as a fill." />
+              <TextBlock Grid.Row="6" Grid.Column="4" Classes="label" Text="{Binding Svg.InkWidest, StringFormat={}{0:0.00}}" />
+              <TextBlock Classes="label" Text="Darkness" IsEnabled="{Binding !Svg.InkByWidth}" />
+              <Slider Grid.Column="2" IsEnabled="{Binding !Svg.InkByWidth}" Value="{Binding Svg.InkDarkness}" Minimum="0.05" Maximum="0.8" SmallChange="0.05" LargeChange="0.1"
                       TickFrequency="0.05" IsSnapToTickEnabled="True" ToolTip.Tip="Colours this dark or darker are ink (0 black, 1 white)." />
               <TextBlock Grid.Column="4" Classes="label" Text="{Binding Svg.InkDarkness, StringFormat={}{0:0.00}}" />
               <TextBlock Grid.Row="2" Classes="label" Text="Join" />
@@ -423,19 +457,20 @@
           </StackPanel>
         </ScrollViewer>
 
-        <Grid Grid.Column="2" RowDefinitions="Auto,Auto,*">
+        <Grid Grid.Column="2" RowDefinitions="Auto,Auto,Auto,*">
           <Grid ColumnDefinitions="Auto,8,*,8,40">
             <TextBlock Classes="label" Text="Zoom" />
             <Slider Grid.Column="2" Value="{Binding Svg.Zoom}" Minimum="1" Maximum="16" SmallChange="1" LargeChange="2"
                     TickFrequency="0.5" IsSnapToTickEnabled="True" />
             <TextBlock Grid.Column="4" Classes="label" Text="{Binding Svg.Zoom, StringFormat={}{0:0.#}×}" />
           </Grid>
-          <StackPanel Grid.Row="1" Spacing="2" Margin="0,4,0,8">
+          <CheckBox Grid.Row="1" Content="Points: the SVG's paths, anchors (squares) and curve handles (dots), as in an editor" IsChecked="{Binding Svg.ShowPoints}" />
+          <StackPanel Grid.Row="2" Spacing="2" Margin="0,4,0,8">
             <TextBlock Text="{Binding Svg.Preview.Stats}" TextWrapping="Wrap" FontSize="12" />
             <TextBlock Classes="hint" Text="{Binding Svg.PreviewStatus}"
                        IsVisible="{Binding Svg.PreviewStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
           </StackPanel>
-          <ScrollViewer Grid.Row="2" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+          <ScrollViewer Grid.Row="3" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
             <StackPanel Orientation="Horizontal" Spacing="12">
               <StackPanel Spacing="4">
                 <TextBlock Classes="hint" Text="Game" />

@@ -31,7 +31,7 @@ public sealed record CelSourceItem(CelSource Source, string Title)
 /// A cel as the SVG cels tool shows it: the game's pixels, the picture traced, and the SVG, at the zoom; and how it traced.
 /// While its picture is still being upscaled only <see cref="Game"/> is there.
 /// </summary>
-public sealed record SvgCelPreview(RgbaImage Game, RgbaImage Picture, RgbaImage Svg, string Stats);
+public sealed record SvgCelPreview(RgbaImage Game, RgbaImage Picture, RgbaImage Svg, string Stats, double Density = 1);
 
 /// <summary>
 /// The Modding Tools window's SVG cels: one costume cel traced into an SVG cel (<see cref="CelTracer"/>) live as the
@@ -63,8 +63,10 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
         new(CelSource.Nearest, "Nearest: pixels repeated (the control)"),
         new(CelSource.Xbrz, "xBRZ: pixel art with rounded edges"),
         new(CelSource.PixelTracer, "PixelTracer: each colour traced smooth"),
+        new(CelSource.Coverage, "Coverage: no model, anti-aliasing read as where edges fall"),
         new(CelSource.Cugan, "Real-CUGAN: a neural upscaler for anime drawings (install below)"),
-        new(CelSource.Esrgan, "Real-ESRGAN: a neural upscaler (install below)"),
+        new(CelSource.Esrgan, "Real-ESRGAN: a neural upscaler, more models to fetch (install below)"),
+        new(CelSource.Waifu2x, "waifu2x: cleans up drawings, flat colours and clean edges (install below)"),
         new(CelSource.Mod, "A hi-res mod's cel PNGs"),
     ];
 
@@ -76,13 +78,23 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
         Source = Sources.FirstOrDefault(s => s.Source.ToString() == settings?.ModdingSvgSource) ?? Sources[2];
         ModFolder = settings?.ModdingSvgModFolder;
         Destination = DefaultDestination;
+        if (settings?.ModdingSvg is { } m)
+        {
+            (Costume, Cel, Scale, Merge, Clip, DropThinShadow, Supersample) = (m.Costume, m.Cel, m.Scale, m.Merge, m.Clip, m.DropThinShadow, m.Supersample);
+            (Tolerance, Smooth, Contour, Blend, RampWidth) = (m.Tolerance, m.Smooth, m.Contour, m.Blend, m.RampWidth);
+            (Ink, InkDarkness, InkJoin, InkSmooth, Zoom) = (m.Ink, m.InkDarkness, m.InkJoin, m.InkSmooth, m.Zoom);
+            (InkByWidth, InkWidest, ShowPoints) = (m.InkByWidth, m.InkWidest, m.ShowPoints);
+        }
         Esrgan = new NeuralUpscalerViewModel(parent, NeuralUpscaler.Esrgan, "realesrgan-x4plus-anime",
             (() => settings?.ModdingEsrganProgram, v => Save(s => s.ModdingEsrganProgram = v)),
             (() => settings?.ModdingEsrganModel, v => Save(s => s.ModdingEsrganModel = v)));
         Cugan = new NeuralUpscalerViewModel(parent, NeuralUpscaler.Cugan, "se conservative",
             (() => settings?.ModdingCuganProgram, v => Save(s => s.ModdingCuganProgram = v)),
             (() => settings?.ModdingCuganModel, v => Save(s => s.ModdingCuganModel = v)));
-        foreach (var neural in new[] { Esrgan, Cugan })
+        Waifu2x = new NeuralUpscalerViewModel(parent, NeuralUpscaler.Waifu2x, "cunet denoise1x",
+            (() => settings?.ModdingWaifu2xProgram, v => Save(s => s.ModdingWaifu2xProgram = v)),
+            (() => settings?.ModdingWaifu2xModel, v => Save(s => s.ModdingWaifu2xModel = v)));
+        foreach (var neural in new[] { Esrgan, Cugan, Waifu2x })
         {
             neural.Changed += SchedulePreview;
             neural.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(NeuralUpscalerViewModel.IsReady)) OnPropertyChanged(nameof(CanWrite)); };
@@ -183,6 +195,25 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
         if (_viewer != null) _viewer.PropertyChanged -= OnViewerChanged;
         _viewer = null;
         _previewCts?.Cancel();
+        _renderCts?.Cancel();
+        if (_settings != null)
+        {
+            Remember();
+            _settings.Save();
+        }
+    }
+
+    /// <summary>Keeps the settings as they are in the app's settings (written when the window closes, or MMUCS quits).</summary>
+    private void Remember()
+    {
+        if (_settings == null || !_ready) return;
+        _settings.ModdingSvg = new SvgCelsSettings
+        {
+            Costume = (int)(Costume ?? 0), Cel = (int)(Cel ?? 0), Scale = (int)(Scale ?? 4), Merge = (int)(Merge ?? 0), Clip = Clip,
+            DropThinShadow = DropThinShadow, Supersample = Supersample, Tolerance = Tolerance, Smooth = Smooth, Contour = Contour,
+            Blend = Blend, RampWidth = (int)(RampWidth ?? 5), Ink = Ink, InkDarkness = InkDarkness, InkJoin = InkJoin,
+            InkSmooth = InkSmooth, Zoom = Zoom, InkByWidth = InkByWidth, InkWidest = InkWidest, ShowPoints = ShowPoints,
+        };
     }
 
     // ── The cel and how it's traced ─────────────────────────────────────────
@@ -191,7 +222,7 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
     [ObservableProperty] public partial decimal? Cel { get; set; } = 687;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsEsrgan), nameof(IsNeural), nameof(Neural), nameof(IsGame), nameof(IsMod), nameof(UsesScale), nameof(CanWrite))]
+    [NotifyPropertyChangedFor(nameof(IsEsrgan), nameof(IsNeural), nameof(Neural), nameof(IsGame), nameof(IsMod), nameof(UsesScale), nameof(UsesCoverage), nameof(CanWrite))]
     public partial CelSourceItem Source { get; set; }
 
     public bool IsEsrgan => Source?.Source == CelSource.Esrgan;
@@ -199,17 +230,18 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
     /// <summary>Real-ESRGAN and Real-CUGAN, each with its program, models and Install.</summary>
     public NeuralUpscalerViewModel Esrgan { get; }
     public NeuralUpscalerViewModel Cugan { get; }
+    public NeuralUpscalerViewModel Waifu2x { get; }
 
     /// <summary>The neural upscaler the picture comes from, or null for another picture.</summary>
     public NeuralUpscalerViewModel Neural => NeuralFor(Source?.Source);
 
     public bool IsNeural => Neural != null;
 
-    private NeuralUpscalerViewModel NeuralFor(CelSource? source) => source switch { CelSource.Esrgan => Esrgan, CelSource.Cugan => Cugan, _ => null };
+    private NeuralUpscalerViewModel NeuralFor(CelSource? source) => source switch { CelSource.Esrgan => Esrgan, CelSource.Cugan => Cugan, CelSource.Waifu2x => Waifu2x, _ => null };
     public bool IsGame => Source?.Source == CelSource.Game;
     public bool IsMod => Source?.Source == CelSource.Mod;
     /// <summary>The scale applies to the upscalers MMUCS runs (a mod has its own, Real-ESRGAN its model's).</summary>
-    public bool UsesScale => Source?.Source is CelSource.Nearest or CelSource.Xbrz or CelSource.PixelTracer;
+    public bool UsesScale => Source?.Source is CelSource.Nearest or CelSource.Xbrz or CelSource.PixelTracer or CelSource.Coverage;
 
     [ObservableProperty] public partial decimal? Scale { get; set; } = 4;
 
@@ -225,10 +257,30 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
 
     /// <summary>Ink lines: the cel's dark lines redrawn as pen strokes (<see cref="InkLines"/>), with how dark ink is, the gap joined and how far a line may be smoothed.</summary>
     [ObservableProperty] public partial bool Ink { get; set; }
+
+    /// <summary>Sub-pixel edges: each boundary moved to where the colours either side cover equally (<see cref="CelTracer.Options.Contour"/>).</summary>
+    [ObservableProperty] public partial bool Contour { get; set; }
+
+    /// <summary>How far (game pixels) every fill's edges are smoothed before they're fitted, turning staircases into curves.</summary>
+    [ObservableProperty] public partial double Smooth { get; set; }
+
+    /// <summary>Coverage, from the game's pixels: how near a mix a ramp colour must be (RGB levels), and how many of its own colour a ramp pixel may have around it.</summary>
+    [ObservableProperty] public partial double Blend { get; set; } = 10;
+    [ObservableProperty] public partial decimal? RampWidth { get; set; } = 5;
+
+    /// <summary>The coverage settings apply: the Coverage picture, or coverage edges.</summary>
+    public bool UsesCoverage => Contour || Source?.Source == CelSource.Coverage;
     [ObservableProperty] public partial double InkDarkness { get; set; } = new CelTracer.Options().InkDarkness;
     [ObservableProperty] public partial double InkJoin { get; set; } = new CelTracer.Options().InkJoin;
     [ObservableProperty] public partial double InkSmooth { get; set; } = new CelTracer.Options().InkSmooth;
     [ObservableProperty] public partial double Zoom { get; set; } = 4;
+
+    /// <summary>Ink lines by thickness (<see cref="CelTracer.Options.InkByWidth"/>), and the widest a line may be (game pixels).</summary>
+    [ObservableProperty] public partial bool InkByWidth { get; set; }
+    [ObservableProperty] public partial double InkWidest { get; set; } = CelTracer.InkWidest;
+
+    /// <summary>The SVG preview shows its paths' points, as an editor would.</summary>
+    [ObservableProperty] public partial bool ShowPoints { get; set; }
 
     // ── Preview ─────────────────────────────────────────────────────────────
 
@@ -241,9 +293,9 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
 
     public bool HasPreview => Preview != null;
     private Bitmap _gameBitmap, _pictureBitmap, _svgBitmap;
-    public Bitmap GameBitmap => _gameBitmap ??= Preview?.Game?.ToBitmap();
-    public Bitmap PictureBitmap => _pictureBitmap ??= Preview?.Picture?.ToBitmap();
-    public Bitmap SvgBitmap => _svgBitmap ??= Preview?.Svg?.ToBitmap();
+    public Bitmap GameBitmap => _gameBitmap ??= Preview?.Game?.ToBitmap(96 * Preview.Density);
+    public Bitmap PictureBitmap => _pictureBitmap ??= Preview?.Picture?.ToBitmap(96 * Preview.Density);
+    public Bitmap SvgBitmap => _svgBitmap ??= Preview?.Svg?.ToBitmap(96 * Preview.Density);
 
     partial void OnPreviewChanged(SvgCelPreview value) => (_gameBitmap, _pictureBitmap, _svgBitmap) = (null, null, null);
 
@@ -270,10 +322,65 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
     partial void OnSupersampleChanged(bool value) => SchedulePreview();
     partial void OnToleranceChanged(double value) => SchedulePreview();
     partial void OnInkChanged(bool value) => SchedulePreview();
+    partial void OnContourChanged(bool value)
+    {
+        OnPropertyChanged(nameof(UsesCoverage));
+        SchedulePreview();
+    }
+    partial void OnSmoothChanged(double value) => SchedulePreview();
+    partial void OnBlendChanged(double value) => SchedulePreview();
+    partial void OnRampWidthChanged(decimal? value) => SchedulePreview();
     partial void OnInkDarknessChanged(double value) => SchedulePreview();
     partial void OnInkJoinChanged(double value) => SchedulePreview();
     partial void OnInkSmoothChanged(double value) => SchedulePreview();
-    partial void OnZoomChanged(double value) => SchedulePreview();
+    partial void OnInkByWidthChanged(bool value) => SchedulePreview();
+    partial void OnInkWidestChanged(double value) => SchedulePreview();
+    partial void OnShowPointsChanged(bool value)
+    {
+        Remember();
+        ScheduleRender();
+    }
+    partial void OnZoomChanged(double value)
+    {
+        Remember();
+        ScheduleRender();
+    }
+
+    /// <summary>
+    /// The screen's pixels per unit of the window (its scaling, set by the window): the preview is drawn at the zoom in the
+    /// screen's own pixels, so it isn't stretched again, and blurred or stepped, on a scaled display.
+    /// </summary>
+    public double PixelDensity
+    {
+        get => _pixelDensity;
+        set
+        {
+            value = Math.Clamp(value, 0.5, 4);
+            if (Math.Abs(value - _pixelDensity) < 1e-6) return;
+            _pixelDensity = value;
+            ScheduleRender();
+        }
+    }
+
+    private double _pixelDensity = 1;
+
+    /// <summary>The cels last read and traced, which a zoom draws again without tracing them.</summary>
+    private Traced _shown;
+    private CancellationTokenSource _renderCts;
+
+    /// <summary>Draws what's shown again at the zoom as it is (a trace in progress draws at it when it ends).</summary>
+    private void ScheduleRender()
+    {
+        if (!_ready || _shown is not { } shown || IsPreviewing) return;
+        _renderCts?.Cancel();
+        var cts = _renderCts = new CancellationTokenSource();
+        double zoom = Math.Clamp(Zoom, 1, 16), density = _pixelDensity;
+        bool points = ShowPoints;
+        _ = Task.Run(() => Render(shown, zoom, density, points), cts.Token).ContinueWith(t =>
+        {
+            if (!cts.IsCancellationRequested && t.IsCompletedSuccessfully) Preview = t.Result;
+        }, TaskScheduler.FromCurrentSynchronizationContext());
+    }
 
     partial void OnSourceChanged(CelSourceItem value)
     {
@@ -292,6 +399,7 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
     private void SchedulePreview()
     {
         if (!_ready || _root == null) return;
+        Remember();
         _ = RefreshAsync(delay: 150);
     }
 
@@ -317,13 +425,18 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
                 PreviewStatus = settings.Frame == null ? "Reading the cel…" : "Reading the cels…";
                 var game = await Task.Run(() => GameOnly(settings, cts.Token), cts.Token);
                 if (cts.IsCancellationRequested) return;
-                Preview = game;
+                _shown = game;
+                Preview = await RenderAsync(game, cts.Token);
+                if (cts.IsCancellationRequested) return;
                 bool esrgan = NeuralFor(settings.Source) is not null;
                 PreviewStatus = esrgan ? $"Upscaling with {NeuralFor(settings.Source).Title}…" : "Upscaling…";
                 if (esrgan && EsrganDelay > 0) await Task.Delay(EsrganDelay, cts.Token);
             }
             else PreviewStatus = "Tracing…";
-            var preview = await Task.Run(() => Trace(settings, cts.Token), cts.Token);
+            var traced = await Task.Run(() => Trace(settings, cts.Token), cts.Token);
+            if (cts.IsCancellationRequested) return;
+            _shown = traced;
+            var preview = await RenderAsync(traced, cts.Token);
             if (cts.IsCancellationRequested) return;
             Preview = preview;
             PreviewStatus = null;
@@ -341,12 +454,22 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
         }
     }
 
+    /// <summary>What's shown drawn at the zoom as it is now.</summary>
+    private Task<SvgCelPreview> RenderAsync(Traced traced, CancellationToken cancel)
+    {
+        _renderCts?.Cancel();
+        double zoom = Math.Clamp(Zoom, 1, 16), density = _pixelDensity;
+        bool points = ShowPoints;
+        return Task.Run(() => Render(traced, zoom, density, points), cancel);
+    }
+
     /// <summary>The settings a trace reads, taken on the UI thread.</summary>
     private sealed record Settings(int Costume, int Cel, CelSource Source, int Scale, string ModFolder, string Program, string Model,
-                                   CelTracer.Options Options, double Zoom, IReadOnlyList<AkosPlacedCel> Frame = null)
+                                   CelTracer.Options Options, IReadOnlyList<AkosPlacedCel> Frame = null)
     {
         public string PictureKey => PictureKeyOf(Cel);
-        public string PictureKeyOf(int cel) => $"{Costume}/{cel}/{Source}/{Scale}/{ModFolder}/{Model}/{Options.DropThinShadow}";
+        public string PictureKeyOf(int cel) => $"{Costume}/{cel}/{Source}/{Scale}/{ModFolder}/{Model}/{Options.DropThinShadow}" +
+                                               (Source == CelSource.Coverage ? $"/{Options.Blend}/{Options.RampWidth}" : "");
     }
 
     /// <summary>The cels previewed and where each goes, in game pixels: the frame's, or the one cel at 0,0.</summary>
@@ -357,13 +480,13 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
     {
         int scale = Source?.Source switch
         {
-            CelSource.Esrgan or CelSource.Cugan => Neural.Scale,
+            CelSource.Esrgan or CelSource.Cugan or CelSource.Waifu2x => Neural.Scale,
             CelSource.Mod => Directory.Exists(ModFolder ?? "") ? Upscaler.ModScale(ModFolder) ?? 0 : 0,
             CelSource.Game => 1,
             _ => (int)(Scale ?? 4),
         };
         return new Settings((int)(Costume ?? 0), (int)(Cel ?? 0), Source?.Source ?? CelSource.Game, scale, ModFolder, Neural?.Program,
-                            Neural?.Model?.Name, new CelTracer.Options((int)(Merge ?? 0), Clip, Tolerance, DropThinShadow, Supersample, Ink, InkDarkness, InkJoin, InkSmooth), Math.Clamp(Zoom, 1, 16), Frame);
+                            Neural?.Model?.Name, new CelTracer.Options((int)(Merge ?? 0), Clip, Tolerance, DropThinShadow, Supersample, Ink, InkDarkness, InkJoin, InkSmooth, Contour, Smooth, Blend, (int)(RampWidth ?? 5), InkByWidth, InkWidest), Frame);
     }
 
 
@@ -378,7 +501,7 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
         var parts = Parts(s).Where(p => !HasPicture(s.PictureKeyOf(p.Cel))).ToList();
         if (parts.Count == 0) return true;
         if (NeuralFor(s.Source) is null || s.Program == null || s.Model == null) return false;
-        var upscaler = s.Source == CelSource.Cugan ? NeuralUpscaler.Cugan : NeuralUpscaler.Esrgan;
+        var upscaler = CostumeTracing.NeuralOf(s.Source);
         var costume = OpenCostume(s.Costume);
         return parts.All(p => costume.Cel(p.Cel, s.Options) is not { } cel || costume.IsUpscaled(upscaler, s.Program, cel, s.Model, s.Scale));
     }
@@ -411,7 +534,7 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
         uint[] picture;
         switch (s.Source)
         {
-            case CelSource.Esrgan or CelSource.Cugan:
+            case CelSource.Esrgan or CelSource.Cugan or CelSource.Waifu2x:
                 picture = UpscaleNeural(s, costume, [cel], cancel)[0];
                 break;
             case CelSource.Mod:
@@ -425,7 +548,7 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
                 picture = png.ToArgb();
                 break;
             default:
-                picture = CostumeTracing.Upscale(costume.Argb(cel), cel.Width, cel.Height, s.Source, s.Scale);
+                picture = CostumeTracing.Upscale(costume.Argb(cel), cel.Width, cel.Height, s.Source, s.Scale, s.Options);
                 break;
         }
         return picture;
@@ -434,7 +557,7 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
     /// <summary>Cels upscaled by the neural upscaler <paramref name="s"/> names, in one run.</summary>
     private static List<uint[]> UpscaleNeural(Settings s, CostumeTracing costume, IReadOnlyList<IndexedSurface> cels, CancellationToken cancel)
     {
-        var upscaler = s.Source == CelSource.Cugan ? NeuralUpscaler.Cugan : NeuralUpscaler.Esrgan;
+        var upscaler = CostumeTracing.NeuralOf(s.Source);
         if (s.Program == null) throw new InvalidOperationException($"{upscaler.Title} isn't installed: Install it below, or choose its program.");
         if (s.Model == null) throw new InvalidOperationException($"{upscaler.Title} has no models beside its program.");
         return costume.UpscaleWith(upscaler, s.Program, cels, s.Model, s.Scale, cancel);
@@ -480,28 +603,37 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
     private static SKRect Place(Part p, int l, int t, double zoom) =>
         SKRect.Create((float)((p.X - l) * zoom), (float)((p.Y - t) * zoom), (float)(p.Cel.Width * zoom), (float)(p.Cel.Height * zoom));
 
-    /// <summary>The game's pixels at the zoom alone, while the pictures are upscaled.</summary>
-    private SvgCelPreview GameOnly(Settings s, CancellationToken cancel)
+    /// <summary>Cels read (and traced, unless only the game's pixels are ready), with what's said of them; drawn at a zoom by <see cref="Render"/>.</summary>
+    private sealed record Traced(Settings S, CostumeTracing Costume, List<Part> Parts, string Stats);
+
+    /// <summary>The game's pixels alone, while the pictures are upscaled.</summary>
+    private Traced GameOnly(Settings s, CancellationToken cancel)
     {
         var costume = OpenCostume(s.Costume);
         var parts = Read(s, costume, gameOnly: true, cancel);
-        var (l, t, width, height, w, h) = Layout(parts, s.Zoom);
-        var game = Draw(w, h, canvas => { foreach (var p in parts) DrawArgb(canvas, costume.Argb(p.Original), p.Cel.Width, p.Cel.Height, Place(p, l, t, s.Zoom), nearest: true); });
-        string what = s.Frame == null ? $"Cel {s.Cel}" : $"Frame of cel{(parts.Count == 1 ? "" : "s")} {string.Join(", ", parts.Select(p => p.Number))}";
-        return new SvgCelPreview(game, null, null, $"{what}, {width}×{height}.");
+        var (_, _, width, height, _, _) = Layout(parts, 1);
+        return new Traced(s, costume, parts, $"{What(s, parts)}, {width}×{height}.");
     }
 
-    private SvgCelPreview Trace(Settings s, CancellationToken cancel)
+    private static string What(Settings s, List<Part> parts) =>
+        s.Frame == null ? $"Cel {s.Cel}" : $"Frame of cel{(parts.Count == 1 ? "" : "s")} {string.Join(", ", parts.Select(p => p.Number))}";
+
+    private Traced Trace(Settings s, CancellationToken cancel)
     {
         var costume = OpenCostume(s.Costume);
-        // The game's pixels as they are, shown; traced and measured as the options make them ready.
         var traceTime = new Stopwatch();
         var parts = Read(s, costume, gameOnly: false, cancel, traceTime);
-        int paths = 0, bytes = 0, differ = 0, opaque = 0;
+        int paths = 0, bytes = 0, differ = 0, opaque = 0, anchors = 0, curves = 0;
         double driftSum = 0;
         foreach (var p in parts)
         {
             paths += p.Svg.Fills.Count;
+            foreach (var f in p.Svg.Fills)
+                foreach (var seg in f.Path)
+                {
+                    if (seg.Op != SvgCel.Op.Close) anchors++;
+                    if (seg.Op is SvgCel.Op.Quad or SvgCel.Op.Cubic) curves++;
+                }
             bytes += System.Text.Encoding.UTF8.GetByteCount(costume.Write(p.Svg, Math.Max(2, s.Scale)));
             var (d, o) = costume.Compare(p.Svg, p.Cel);
             (differ, opaque) = (differ + d, opaque + o);
@@ -509,33 +641,113 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
             cancel.ThrowIfCancellationRequested();
         }
         double drift = driftSum / Math.Max(1, opaque);
+        var (_, _, width, height, _, _) = Layout(parts, 1);
+        string traced = parts.All(p => p.Cached) ? "from the cache" : $"traced in {traceTime.Elapsed.TotalMilliseconds:0} ms";
+        string stats = $"{What(s, parts)}, {width}×{height}: {paths} paths, {anchors:N0} points ({curves:N0} curves), {bytes:N0} bytes of SVG, {traced}. " +
+                       $"Back at the game's size {differ} of {opaque} pixels differ ({100.0 * differ / Math.Max(1, opaque):0.00}%); " +
+                       $"outlines sit {drift:0.000} px from the pixels' edges on average.";
+        return new Traced(s, costume, parts, stats);
+    }
 
-        var (l, t, width, height, w, h) = Layout(parts, s.Zoom);
-        var game = Draw(w, h, canvas => { foreach (var p in parts) DrawArgb(canvas, costume.Argb(p.Original), p.Cel.Width, p.Cel.Height, Place(p, l, t, s.Zoom), nearest: true); });
+    /// <summary>
+    /// Draws <paramref name="t"/> at <paramref name="zoom"/> screen pixels a game pixel times <paramref name="density"/> (the
+    /// screen's pixels per window unit, which the bitmaps say, so they show at the zoom pixel for pixel).
+    /// </summary>
+    private static SvgCelPreview Render(Traced t, double zoom, double density, bool points = false)
+    {
+        var (s, costume, parts) = (t.S, t.Costume, t.Parts);
+        double px = zoom * density;
+        var (l, tp, _, _, w, h) = Layout(parts, px);
+        var game = Draw(w, h, canvas => { foreach (var p in parts) DrawArgb(canvas, costume.Argb(p.Original), p.Cel.Width, p.Cel.Height, Place(p, l, tp, px), nearest: true); });
         var shown = parts.All(p => p.Picture == null) ? null : Draw(w, h, canvas =>
         {
             foreach (var p in parts)
-                if (p.Picture != null) DrawArgb(canvas, p.Picture, p.Cel.Width * s.Scale, p.Cel.Height * s.Scale, Place(p, l, t, s.Zoom), nearest: s.Zoom >= s.Scale);
+                if (p.Picture != null) DrawArgb(canvas, p.Picture, p.Cel.Width * s.Scale, p.Cel.Height * s.Scale, Place(p, l, tp, px), nearest: px >= s.Scale);
         });
         // Filled as the game view fills it, by costume colour, its shadow the game's 40% black like the game's pixels beside
         // it (drawn plainly, a shadow fill is its raw palette colour).
-        float zoom = (float)(s.Zoom / Math.Max(1, s.Scale));
-        var drawn = Draw(w, h, canvas =>
+        float zoomed = (float)(px / Math.Max(1, s.Scale));
+        var drawn = parts.All(p => p.Svg == null) ? null : Draw(w, h, canvas =>
         {
             foreach (var p in parts)
             {
-                var at = Place(p, l, t, s.Zoom);
+                if (p.Svg == null) continue;
+                var at = Place(p, l, tp, px);
                 var art = new SvgCelArt(p.Svg, Math.Max(1, s.Scale));
-                art.DrawFills(canvas, SKMatrix.CreateScaleTranslation(zoom, zoom, at.Left, at.Top), i =>
+                art.DrawFills(canvas, SKMatrix.CreateScaleTranslation(zoomed, zoomed, at.Left, at.Top), i =>
                     i < 0 || costume.IsShadow((byte)i) ? new SKColor(0, 0, 0, 0x66) : new SKColor(0xFF000000u | costume.Rgb((byte)i)));
             }
+            if (points)
+                foreach (var p in parts)
+                    if (p.Svg != null)
+                    {
+                        var at = Place(p, l, tp, px);
+                        DrawPoints(canvas, p.Svg, (float)px, at.Left - (float)(p.Svg.X * px), at.Top - (float)(p.Svg.Y * px), (float)density);
+                    }
         });
-        string what = s.Frame == null ? $"Cel {s.Cel}" : $"Frame of cel{(parts.Count == 1 ? "" : "s")} {string.Join(", ", parts.Select(p => p.Number))}";
-        string traced = parts.All(p => p.Cached) ? "from the cache" : $"traced in {traceTime.Elapsed.TotalMilliseconds:0} ms";
-        string stats = $"{what}, {width}×{height}: {paths} paths, {bytes:N0} bytes of SVG, {traced}. " +
-                       $"Back at the game's size {differ} of {opaque} pixels differ ({100.0 * differ / Math.Max(1, opaque):0.00}%); " +
-                       $"outlines sit {drift:0.000} px from the pixels' edges on average.";
-        return new SvgCelPreview(game, shown, drawn, stats);
+        return new SvgCelPreview(game, shown, drawn, t.Stats, density);
+    }
+
+    private static readonly SKColor PathColour = new(0x00, 0xA8, 0xFF), HandleColour = new(0xFF, 0x40, 0xC0);
+
+    /// <summary>
+    /// <paramref name="svg"/>'s paths as an editor shows them: each outline a thin line, each anchor (where a segment ends) a
+    /// small square, each curve's control points dots joined to their anchors. <paramref name="k"/> screen pixels a viewBox
+    /// unit, offset by <paramref name="dx"/>, <paramref name="dy"/>; <paramref name="density"/> sizes the marks.
+    /// </summary>
+    private static void DrawPoints(SKCanvas canvas, SvgCel svg, float k, float dx, float dy, float density)
+    {
+        SKPoint P(double x, double y) => new((float)(x * k + dx), (float)(y * k + dy));
+        using var line = new SKPaint { Color = PathColour, Style = SKPaintStyle.Stroke, StrokeWidth = density, IsAntialias = true };
+        using var handle = new SKPaint { Color = HandleColour.WithAlpha(0xB0), Style = SKPaintStyle.Stroke, StrokeWidth = density * 0.75f, IsAntialias = true };
+        using var dot = new SKPaint { Color = HandleColour, Style = SKPaintStyle.Fill, IsAntialias = true };
+        using var anchorFill = new SKPaint { Color = SKColors.White, Style = SKPaintStyle.Fill };
+        using var anchorEdge = new SKPaint { Color = PathColour, Style = SKPaintStyle.Stroke, StrokeWidth = density };
+        float half = 1.75f * density, r = 1.4f * density;
+        foreach (var fill in svg.Fills)
+        {
+            using var path = new SKPath();
+            var anchors = new List<SKPoint>();
+            var handles = new List<(SKPoint From, SKPoint To)>();
+            SKPoint last = default;
+            foreach (var s in fill.Path)
+                switch (s.Op)
+                {
+                    case SvgCel.Op.Move: last = P(s.X1, s.Y1); path.MoveTo(last); anchors.Add(last); break;
+                    case SvgCel.Op.Line: last = P(s.X1, s.Y1); path.LineTo(last); anchors.Add(last); break;
+                    case SvgCel.Op.Quad:
+                    {
+                        var (c, e) = (P(s.X1, s.Y1), P(s.X2, s.Y2));
+                        path.QuadTo(c, e);
+                        handles.Add((last, c));
+                        handles.Add((e, c));
+                        anchors.Add(last = e);
+                        break;
+                    }
+                    case SvgCel.Op.Cubic:
+                    {
+                        var (c1, c2, e) = (P(s.X1, s.Y1), P(s.X2, s.Y2), P(s.X3, s.Y3));
+                        path.CubicTo(c1, c2, e);
+                        handles.Add((last, c1));
+                        handles.Add((e, c2));
+                        anchors.Add(last = e);
+                        break;
+                    }
+                    case SvgCel.Op.Close: path.Close(); break;
+                }
+            canvas.DrawPath(path, line);
+            foreach (var (from, to) in handles)
+            {
+                canvas.DrawLine(from, to, handle);
+                canvas.DrawCircle(to, r, dot);
+            }
+            foreach (var a in anchors)
+            {
+                var box = new SKRect(a.X - half, a.Y - half, a.X + half, a.Y + half);
+                canvas.DrawRect(box, anchorFill);
+                canvas.DrawRect(box, anchorEdge);
+            }
+        }
     }
 
     /// <summary>Draws <paramref name="argb"/> (<paramref name="w"/>×<paramref name="h"/>) into <paramref name="at"/> on the canvas.</summary>
@@ -557,15 +769,21 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
         return new RgbaImage(w, h, rgba).ToSkImage();
     }
 
+    /// <summary>
+    /// Draws on a premultiplied canvas (Skia blends antialiased edges only in one) and reads it back straight, as
+    /// <see cref="RgbaImage"/> holds it.
+    /// </summary>
     private static RgbaImage Draw(int w, int h, Action<SKCanvas> draw)
     {
-        using var bitmap = new SKBitmap(new SKImageInfo(w, h, SKColorType.Rgba8888, SKAlphaType.Unpremul));
-        using (var canvas = new SKCanvas(bitmap))
-        {
-            canvas.Clear(SKColors.Transparent);
-            draw(canvas);
-        }
-        return new RgbaImage(w, h, bitmap.Bytes);
+        using var surface = SKSurface.Create(new SKImageInfo(w, h, SKColorType.Rgba8888, SKAlphaType.Premul))
+                            ?? throw new InvalidOperationException($"Can't draw a {w}×{h} preview.");
+        surface.Canvas.Clear(SKColors.Transparent);
+        draw(surface.Canvas);
+        var bytes = new byte[w * h * 4];
+        var handle = System.Runtime.InteropServices.GCHandle.Alloc(bytes, System.Runtime.InteropServices.GCHandleType.Pinned);
+        try { surface.ReadPixels(new SKImageInfo(w, h, SKColorType.Rgba8888, SKAlphaType.Unpremul), handle.AddrOfPinnedObject(), w * 4, 0, 0); }
+        finally { handle.Free(); }
+        return new RgbaImage(w, h, bytes);
     }
 
     /// <summary>Uses a program the user picked for the neural upscaler the picture comes from (its models beside it).</summary>
@@ -599,6 +817,7 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
         OnPropertyChanged(nameof(CanWrite));
         Esrgan.BusyChanged();
         Cugan.BusyChanged();
+        Waifu2x.BusyChanged();
     }
 
     [RelayCommand]
@@ -656,9 +875,9 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
                     string what = numbers.Count == 1 ? "" : $"Costume {number} ({k + 1} of {numbers.Count}): ";
                     // A neural upscaler does a costume's cels in one go (it loads its model each run).
                     Dictionary<int, uint[]> upscaled = null;
-                    if (s.Source is CelSource.Esrgan or CelSource.Cugan)
+                    if (CostumeTracing.NeuralOf(s.Source) is { } upscaling)
                     {
-                        report.Report((0, list.Count, $"{what}upscaling {list.Count} cels with {(s.Source == CelSource.Cugan ? "Real-CUGAN" : "Real-ESRGAN")}"));
+                        report.Report((0, list.Count, $"{what}upscaling {list.Count} cels with {upscaling.Title}"));
                         var pictures = UpscaleNeural(s, costume, [.. list.Select(c => c.Surface)], cts.Token);
                         upscaled = list.Select((c, i) => (c.Cel, pictures[i])).ToDictionary(x => x.Cel, x => x.Item2);
                     }

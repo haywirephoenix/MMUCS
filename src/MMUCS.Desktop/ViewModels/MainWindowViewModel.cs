@@ -133,10 +133,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Costume.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName is nameof(AkosViewModel.SelectedCel) or nameof(AkosViewModel.Akos)) UpdatePosition();
+            if (e.PropertyName == nameof(AkosViewModel.SelectedCel)) RememberCel();
             // The move tool is on the cel in place only while the cel is what's shown, not a step or a chore.
             if (e.PropertyName == nameof(AkosViewModel.ShowsCel)) Room.MoveLiveCostume = _positionIsModCel && Costume.ShowsCel;
         };
         // The Room viewer's move tool drags the mod image, or the mod cel in place, the Position shows.
+        Costume.InitialCel = block => _selectionKey != null && Settings.LastCel != null && Settings.LastCel.TryGetValue(_selectionKey, out var last)
+                                      && last.LastIndexOf('#') is int hash and > 0 && last[..hash] == PathOf(block)
+                                      && int.TryParse(last[(hash + 1)..], out int cel) ? cel : null;
         Room.MoveRequested += (dx, dy) => { if (Room.MovableObject != null || Room.MoveLiveCostume) Inspector.Position.MoveBy(dx, dy); };
         Room.ObjectStateShown += obj => { if (ReferenceEquals(obj, Room.SelectedObject)) UpdatePosition(); };
         DockFactory = new MmucsDockFactory(this);
@@ -722,6 +726,25 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
 
         Settings.LastRoom[_selectionKey] = path;
+        ScheduleSettingsSave();
+    }
+
+    /// <summary>Remembers the Costume viewer's selected cel, for the next time this game is opened and its costume shown.</summary>
+    private void RememberCel()
+    {
+        if (_selectionKey == null || Costume.Block is not { } block || Costume.SelectedCel is not { } cel)
+        {
+            return;
+        }
+
+        Settings.LastCel ??= [];
+        string value = $"{PathOf(block)}#{cel.Index}";
+        if (Settings.LastCel.TryGetValue(_selectionKey, out var old) && old == value)
+        {
+            return;
+        }
+
+        Settings.LastCel[_selectionKey] = value;
         ScheduleSettingsSave();
     }
 

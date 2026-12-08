@@ -56,6 +56,8 @@ public sealed class AppSettings
     public System.Collections.Generic.Dictionary<string, string> LastSelection { get; set; } = [];
     /// <summary>Per opened game: the room the Room viewer showed (its LFLF, as child indices from the root).</summary>
     public System.Collections.Generic.Dictionary<string, string> LastRoom { get; set; } = [];
+    /// <summary>Per opened game: the Costume viewer's selected cel, as its costume's path from the root, '#' and its index.</summary>
+    public System.Collections.Generic.Dictionary<string, string> LastCel { get; set; } = [];
     /// <summary>Manual object → costume links ("room/object name" → costume number, 0 = none).</summary>
     public System.Collections.Generic.Dictionary<string, int> CostumeLinks { get; set; } = [];
 
@@ -77,6 +79,10 @@ public sealed class AppSettings
     public string ModdingEsrganModel { get; set; }
     public string ModdingCuganProgram { get; set; }
     public string ModdingCuganModel { get; set; }
+    public string ModdingWaifu2xProgram { get; set; }
+    public string ModdingWaifu2xModel { get; set; }
+    /// <summary>Modding tools: the SVG cels tool's other settings as they were last left (null: its defaults).</summary>
+    public SvgCelsSettings ModdingSvg { get; set; }
 
     // Export wizard
     public string LastExportFolder { get; set; }
@@ -205,4 +211,29 @@ public sealed class RoomViewOptions
     public bool ShowUnused { get; set; }
     /// <summary>Show the mods' object images (_mods/&lt;mod&gt;/rooms/…) in place of the game's.</summary>
     public bool ShowModImages { get; set; } = true;
+}
+
+/// <summary>The SVG cels tool's settings, kept between runs (each as its control shows it).</summary>
+public sealed class SvgCelsSettings
+{
+    public int Costume { get; set; } = 2;
+    public int Cel { get; set; } = 687;
+    public int Scale { get; set; } = 4;
+    public int Merge { get; set; }
+    public bool Clip { get; set; }
+    public bool DropThinShadow { get; set; }
+    public bool Supersample { get; set; }
+    public double Tolerance { get; set; } = 1;
+    public double Smooth { get; set; }
+    public bool Contour { get; set; }
+    public double Blend { get; set; } = 10;
+    public int RampWidth { get; set; } = 5;
+    public bool Ink { get; set; }
+    public double InkDarkness { get; set; } = 0.5;
+    public double InkJoin { get; set; } = 2;
+    public double InkSmooth { get; set; } = 0.3;
+    public double Zoom { get; set; } = 4;
+    public bool InkByWidth { get; set; }
+    public double InkWidest { get; set; } = 2.5;
+    public bool ShowPoints { get; set; }
 }

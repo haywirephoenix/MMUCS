@@ -209,6 +209,9 @@ public sealed partial class AkosViewModel : ObservableObject
         }
     }
 
+    /// <summary>The cel to select when a costume loads (the one last selected in it), or null for its first.</summary>
+    public Func<ScummBlock, int?> InitialCel { get; set; }
+
     public async Task LoadAsync(ScummBlock akosBlock)
     {
         if (akosBlock == null || ReferenceEquals(akosBlock, Block))
@@ -268,7 +271,7 @@ public sealed partial class AkosViewModel : ObservableObject
             }
 
             BuildChoreTree(data);
-            var foundCel = Cels.FirstOrDefault();
+            var foundCel = InitialCel?.Invoke(akosBlock) is int last && last >= 0 && last < Cels.Count ? Cels[last] : Cels.FirstOrDefault();
             if (foundCel != null)
             {
                 SelectedCel = foundCel;

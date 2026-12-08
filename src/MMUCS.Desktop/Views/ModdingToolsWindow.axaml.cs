@@ -11,7 +11,19 @@ namespace MMUCS.Desktop.Views;
 /// <summary>Window ▸ Modding tools: see <see cref="ModdingToolsViewModel"/>. The pickers and launchers need the TopLevel, so they're here.</summary>
 public partial class ModdingToolsWindow : Window
 {
-    public ModdingToolsWindow() => InitializeComponent();
+    public ModdingToolsWindow()
+    {
+        InitializeComponent();
+        // The SVG cels preview draws in the screen's own pixels.
+        Opened += (_, _) => TellScaling();
+        ScalingChanged += (_, _) => TellScaling();
+        DataContextChanged += (_, _) => TellScaling();
+    }
+
+    private void TellScaling()
+    {
+        if (DataContext is ModdingToolsViewModel { Svg: { } svg }) svg.PixelDensity = RenderScaling;
+    }
 
     private ModdingToolsViewModel Vm => (ModdingToolsViewModel)DataContext;
 
