@@ -13,7 +13,7 @@ using MMUCS.Player.Rooms;
 using SkiaSharp;
 
 /// <summary>
-/// <c>mprobe trace COSTUME [ANIM…] [--cels N,N…] [--merge N] [--clip] [--no-thin-shadow] [--supersample] [--ink] [--ink-dark 0-1] [--ink-join PX] [--ink-smooth PX] [--ink-by-width] [--ink-widest PX] [--from xbrz|trace|coverage|nearest|esrgan|cugan|waifu2x|MOD] [--model NAME] [--tolerance PX] [--contour] [--smooth PX] [--blend LEVELS] [--ramp-width N] [--cached] [--out MOD] [--scale N] [--png] [--svg-only] [--bench]</c>:
+/// <c>mprobe trace COSTUME [ANIM…] [--cels N,N…] [--merge N] [--clip] [--no-thin-shadow] [--supersample] [--ink] [--ink-dark 0-1] [--ink-join PX] [--ink-smooth PX] [--ink-by-width] [--ink-widest PX] [--clean-up PX] [--corner-angle DEG] [--absorb] [--absorb-area PX²] [--absorb-mix LEVELS] [--from xbrz|trace|coverage|nearest|esrgan|cugan|waifu2x|MOD] [--model NAME] [--tolerance PX] [--contour] [--smooth PX] [--blend LEVELS] [--ramp-width N] [--cached] [--out MOD] [--scale N] [--png] [--svg-only] [--bench]</c>:
 /// traces a costume's game cels
 /// into SVG cels (<see cref="CelTracer"/>, the subset <see cref="SvgCel"/> reads), their fills naming the costume's colours.
 /// With ANIM, only the cels those animations draw (every direction); with <c>--cels</c>, those; else every cel. Prints each
@@ -53,6 +53,9 @@ internal static class TraceCommand
         string smoothText = takeOption(a, "--smooth"), blendText = takeOption(a, "--blend"), rampText = takeOption(a, "--ramp-width");
         string inkDarkText = takeOption(a, "--ink-dark"), inkJoinText = takeOption(a, "--ink-join"), inkSmoothText = takeOption(a, "--ink-smooth");
         string inkWidestText = takeOption(a, "--ink-widest");
+        string cleanText = takeOption(a, "--clean-up"), cornerText = takeOption(a, "--corner-angle");
+        string absorbAreaText = takeOption(a, "--absorb-area"), absorbMixText = takeOption(a, "--absorb-mix");
+        bool absorb = a.Remove("--absorb") | absorbAreaText != null | absorbMixText != null;
         bool inkByWidth = a.Remove("--ink-by-width");
         bool ink = a.Remove("--ink") | inkDarkText != null | inkJoinText != null | inkSmoothText != null | inkWidestText != null | inkByWidth;
         double Number(string text, string name, double fallback) => text == null ? fallback
@@ -68,7 +71,9 @@ internal static class TraceCommand
         var options = new CelTracer.Options(merge, clip, tolerance, dropThinShadow, supersample, ink,
             Number(inkDarkText, "--ink-dark", defaults.InkDarkness), Number(inkJoinText, "--ink-join", defaults.InkJoin), Number(inkSmoothText, "--ink-smooth", defaults.InkSmooth), contour,
             Number(smoothText, "--smooth", 0), Number(blendText, "--blend", defaults.Blend), (int)Number(rampText, "--ramp-width", defaults.RampWidth),
-            inkByWidth, Number(inkWidestText, "--ink-widest", defaults.InkWidest));
+            inkByWidth, Number(inkWidestText, "--ink-widest", defaults.InkWidest),
+            Number(cleanText, "--clean-up", 0), Number(cornerText, "--corner-angle", defaults.CornerAngle),
+            absorb, Number(absorbAreaText, "--absorb-area", defaults.AbsorbArea), Number(absorbMixText, "--absorb-mix", defaults.AbsorbMix));
         var from = fromText?.ToLowerInvariant() switch
         {
             null => CelSource.Game,
@@ -216,7 +221,7 @@ internal static class TraceCommand
         return 0;
     }
 
-    private const string Usage = "trace COSTUME [ANIM…] [--cels N,N…] [--merge N] [--clip] [--no-thin-shadow] [--supersample] [--ink] [--ink-dark 0-1] [--ink-join PX] [--ink-smooth PX] [--ink-by-width] [--ink-widest PX] [--from xbrz|trace|coverage|nearest|esrgan|cugan|waifu2x|MOD] [--model NAME] [--tolerance PX] [--contour] [--smooth PX] [--blend LEVELS] [--ramp-width N] [--cached] [--out MOD] [--scale N] [--png] [--svg-only] [--bench]";
+    private const string Usage = "trace COSTUME [ANIM…] [--cels N,N…] [--merge N] [--clip] [--no-thin-shadow] [--supersample] [--ink] [--ink-dark 0-1] [--ink-join PX] [--ink-smooth PX] [--ink-by-width] [--ink-widest PX] [--clean-up PX] [--corner-angle DEG] [--absorb] [--absorb-area PX²] [--absorb-mix LEVELS] [--from xbrz|trace|coverage|nearest|esrgan|cugan|waifu2x|MOD] [--model NAME] [--tolerance PX] [--contour] [--smooth PX] [--blend LEVELS] [--ramp-width N] [--cached] [--out MOD] [--scale N] [--png] [--svg-only] [--bench]";
 
     private static byte[] Png(uint[] argb, int w, int h)
     {
