@@ -31,6 +31,60 @@ public abstract class NeuralUpscaler
     /// <summary>Real-CUGAN (realcugan-ncnn-vulkan).</summary>
     public static readonly NeuralUpscaler Cugan = new RealCuganUpscaler();
 
+    /// <summary>waifu2x (waifu2x-ncnn-vulkan): cleans up and doubles drawings, flat colours with clean edges.</summary>
+    public static readonly NeuralUpscaler Waifu2x = new Waifu2xUpscaler();
+
+    /// <summary>
+    /// Models that can be fetched one at a time into the program's models folder, ready to run as they are (already ncnn
+    /// files, nothing to convert); none for most.
+    /// </summary>
+    public virtual IReadOnlyList<ExtraModel> ExtraModels => [];
+
+    /// <summary>Where <see cref="ExtraModels"/> go for <paramref name="program"/>, or null when it takes none.</summary>
+    protected virtual string ExtraModelsFolder(string program) => null;
+
+    /// <summary>Whether <paramref name="model"/> is already beside <paramref name="program"/>.</summary>
+    public bool HasModel(string program, ExtraModel model) =>
+        ExtraModelsFolder(program) is { } dir && File.Exists(Path.Combine(dir, model.Name + ".param")) && File.Exists(Path.Combine(dir, model.Name + ".bin"));
+
+    /// <summary>Fetches <paramref name="model"/>'s two files into <paramref name="program"/>'s models folder (written whole, or not at all).</summary>
+    public async Task InstallModelAsync(HttpClient http, string program, ExtraModel model, IProgress<(long Done, long? Total)> progress = null,
+                                        CancellationToken cancel = default)
+    {
+        string dir = ExtraModelsFolder(program) ?? throw new InvalidOperationException($"{Title} takes no other models");
+        Directory.CreateDirectory(dir);
+        long before = 0;
+        foreach (string ext in new[] { ".param", ".bin" })
+        {
+            string file = Path.Combine(dir, model.Name + ext), part = file + ".part";
+            try
+            {
+                using (var response = await http.GetAsync(new Uri(model.Url + ext), HttpCompletionOption.ResponseHeadersRead, cancel))
+                {
+                    response.EnsureSuccessStatusCode();
+                    long? total = response.Content.Headers.ContentLength;
+                    await using var from = await response.Content.ReadAsStreamAsync(cancel);
+                    await using var to = File.Create(part);
+                    var buffer = new byte[1 << 16];
+                    long done = 0;
+                    int n;
+                    while ((n = await from.ReadAsync(buffer, cancel)) > 0)
+                    {
+                        await to.WriteAsync(buffer.AsMemory(0, n), cancel);
+                        done += n;
+                        progress?.Report((before + done, total is long t ? before + t : null));
+                    }
+                    before += done;
+                }
+                File.Move(part, file, overwrite: true);
+            }
+            finally
+            {
+                try { File.Delete(part); } catch (IOException) { }
+            }
+        }
+    }
+
     /// <summary>Its name, for messages ("Real-ESRGAN").</summary>
     public abstract string Title { get; }
 
@@ -342,6 +396,12 @@ public abstract class NeuralUpscaler
 }
 
 /// <summary>A model an upscaler can run, and the scales it runs at.</summary>
+/// <summary>A model <see cref="NeuralUpscaler.InstallModelAsync"/> fetches: its name (its files' names), what it's for, and where its files are (without .param or .bin).</summary>
+public sealed record ExtraModel(string Name, string About, string Size, string Url)
+{
+    public override string ToString() => $"{Name}: {About} ({Size})";
+}
+
 public sealed record UpscaleModel(string Name, IReadOnlyList<int> Scales)
 {
     public override string ToString() => $"{Name} (×{string.Join(", ×", Scales)})";
@@ -383,6 +443,25 @@ internal sealed class RealEsrganUpscaler : NeuralUpscaler
         }
         return [.. scales.Select(kv => new UpscaleModel(kv.Key, [.. kv.Value]))];
     }
+
+    private const string CustomModels = "https://raw.githubusercontent.com/upscayl/custom-models/main/models/";
+
+    /// <summary>
+    /// Upscayl's custom models (github.com/upscayl/custom-models), already ncnn files Real-ESRGAN's program runs as they
+    /// are: the ones for drawings and clean-up. Each is its author's, under their own licence.
+    /// </summary>
+    public override IReadOnlyList<ExtraModel> ExtraModels { get; } =
+    [
+        new("4xHFA2k", "anime and hand-drawn art", "33 MB", CustomModels + "4xHFA2k"),
+        new("RealESRGAN_General_WDN_x4_v3", "general, with denoise", "2.4 MB", CustomModels + "RealESRGAN_General_WDN_x4_v3"),
+        new("RealESRGAN_General_x4_v3", "general, small", "2.4 MB", CustomModels + "RealESRGAN_General_x4_v3"),
+        new("uniscale_restore", "restores damaged pictures", "33 MB", CustomModels + "uniscale_restore"),
+        new("4xNomos8kSC", "sharp, keeps fine detail", "33 MB", CustomModels + "4xNomos8kSC"),
+        new("4xLSDIRCompactC3", "compact, light clean-up", "1.2 MB", CustomModels + "4xLSDIRCompactC3"),
+        new("4x_NMKD-Siax_200k", "sharp, strong clean-up", "67 MB", CustomModels + "4x_NMKD-Siax_200k"),
+    ];
+
+    protected override string ExtraModelsFolder(string program) => program == null ? null : Path.Combine(FolderOf(program), "models");
 
     private static string ModelsFolder(string program)
     {
@@ -458,6 +537,53 @@ internal sealed class RealCuganUpscaler : NeuralUpscaler
         yield return Path.Combine(FolderOf(program), "models-" + parts[0]);
         yield return "-n";
         yield return level.ToString();
+        yield return "-s";
+        yield return scale.ToString();
+    }
+}
+
+/// <summary>
+/// waifu2x: its models in folders beside the program (models-cunet, models-upconv_7_anime_style_art_rgb,
+/// models-upconv_7_photo), each at a denoise level (-1 none to 3 strong). A model here is a folder and a level
+/// ("cunet denoise1x", "cunet no-denoise"), at ×2 or ×4 (two passes).
+/// </summary>
+internal sealed class Waifu2xUpscaler : NeuralUpscaler
+{
+    public override string Title => "waifu2x";
+    public override string Release => "20250915";
+    public override string DownloadSize => "about 35 MB";
+    protected override string Program => "waifu2x-ncnn-vulkan";
+    protected override string FolderName => "waifu2x";
+
+    protected override Uri Download(string platform) =>
+        new($"https://github.com/nihui/waifu2x-ncnn-vulkan/releases/download/{Release}/waifu2x-ncnn-vulkan-{Release}-{(platform == "ubuntu" ? "linux" : platform)}.zip");
+
+    public override List<UpscaleModel> Models(string program)
+    {
+        if (program == null) return [];
+        string dir = FolderOf(program);
+        if (!Directory.Exists(dir)) return [];
+        var models = new List<UpscaleModel>();
+        foreach (string set in Directory.EnumerateDirectories(dir, "models-*").Order(StringComparer.Ordinal))
+        {
+            string name = Path.GetFileName(set)["models-".Length..];
+            if (File.Exists(Path.Combine(set, "scale2.0x_model.param"))) models.Add(new UpscaleModel($"{name} no-denoise", [2, 4]));
+            for (int level = 0; level <= 3; level++)
+                if (File.Exists(Path.Combine(set, $"noise{level}_scale2.0x_model.param"))) models.Add(new UpscaleModel($"{name} denoise{level}x", [2, 4]));
+        }
+        return models;
+    }
+
+    protected override IEnumerable<string> ModelArguments(string program, string model, int scale)
+    {
+        int split = (model ?? "").LastIndexOf(' ');
+        string level = split > 0 ? model[(split + 1)..] : "";
+        int? noise = level == "no-denoise" ? -1 : Regex.Match(level, @"^denoise(\d)x$") is { Success: true } m ? int.Parse(m.Groups[1].Value) : null;
+        if (noise is not int n) throw new ArgumentException($"\"{model}\" isn't one of waifu2x's models");
+        yield return "-m";
+        yield return Path.Combine(FolderOf(program), "models-" + model[..split]);
+        yield return "-n";
+        yield return n.ToString();
         yield return "-s";
         yield return scale.ToString();
     }
