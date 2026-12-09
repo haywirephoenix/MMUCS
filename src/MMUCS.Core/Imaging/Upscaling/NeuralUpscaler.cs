@@ -189,17 +189,18 @@ public abstract class NeuralUpscaler
     /// <paramref name="model"/>: all of them in two runs of the program (colours, then alpha), so the model is loaded twice
     /// however many there are. Returns them in order, each <paramref name="scale"/> times the size. Throws when the
     /// program fails, with what it printed. A picture upscaled before (the same pixels, program, model and scale) comes
-    /// from <see cref="WorkCache"/> instead, and the program runs only on the rest.
+    /// from <see cref="WorkCache"/> instead, and the program runs only on the rest. With <paramref name="flat"/>, the
+    /// see-through goes in as one flat grey (<see cref="Flatten"/>) rather than bled from the edges (<see cref="Bleed"/>).
     /// </summary>
     public List<uint[]> Upscale(string program, IReadOnlyList<(uint[] Argb, int Width, int Height)> pictures, string model, int scale,
-                                CancellationToken cancel = default)
+                                CancellationToken cancel = default, bool flat = false)
     {
         var result = new uint[pictures.Count][];
         var keys = new string[pictures.Count];
         var missing = new List<int>();
         for (int i = 0; i < pictures.Count; i++)
         {
-            keys[i] = CacheKey(program, pictures[i], model, scale);
+            keys[i] = CacheKey(program, pictures[i], model, scale, flat);
             if (WorkCache.Find(CacheKind, keys[i], ".png") is { } file)
                 try
                 {
@@ -211,7 +212,7 @@ public abstract class NeuralUpscaler
         }
         if (missing.Count > 0)
         {
-            var made = Run(program, [.. missing.Select(i => pictures[i])], model, scale, cancel);
+            var made = Run(program, [.. missing.Select(i => pictures[i])], model, scale, flat, cancel);
             for (int k = 0; k < missing.Count; k++)
             {
                 int i = missing[k];
@@ -227,26 +228,26 @@ public abstract class NeuralUpscaler
     private const string CacheKind = "upscaled";
 
     /// <summary>Whether <paramref name="picture"/> has been upscaled so before (<see cref="Upscale"/> would take it from the cache).</summary>
-    public bool IsCached(string program, (uint[] Argb, int Width, int Height) picture, string model, int scale)
+    public bool IsCached(string program, (uint[] Argb, int Width, int Height) picture, string model, int scale, bool flat = false)
     {
         if (WorkCache.Root == null) return false;
-        string key = CacheKey(program, picture, model, scale);
+        string key = CacheKey(program, picture, model, scale, flat);
         return File.Exists(Path.Combine(WorkCache.Root, CacheKind, key[..2], key + ".png"));
     }
 
-    /// <summary>What an upscaled picture is made from: the upscaler and its program (by name and size), the model, the scale, and the pixels.</summary>
-    private string CacheKey(string program, (uint[] Argb, int Width, int Height) picture, string model, int scale)
+    /// <summary>What an upscaled picture is made from: the upscaler and its program (by name and size), the model, the scale, how its see-through went in, and the pixels.</summary>
+    private string CacheKey(string program, (uint[] Argb, int Width, int Height) picture, string model, int scale, bool flat)
     {
         using var h = new WorkCache.Hasher();
         long length = File.Exists(program) ? new FileInfo(program).Length : 0;
         // "2": how a picture goes in and comes back (Bleed, AlphaAsGrey, Combine); change it when they change. waifu2x's
         // pictures from before its input left out alpha were scrambled, so they're keyed apart ("rgb").
-        return h.Add("2").Add(this is Waifu2xUpscaler ? "rgb" : "").Add(Title).Add(Path.GetFileName(program)).Add(length).Add(model).Add(scale)
+        return h.Add("2").Add(this is Waifu2xUpscaler ? "rgb" : "").Add(flat ? "flat" : "").Add(Title).Add(Path.GetFileName(program)).Add(length).Add(model).Add(scale)
                 .Add(picture.Width).Add(picture.Height).Add(picture.Argb).Finish();
     }
 
     private List<uint[]> Run(string program, IReadOnlyList<(uint[] Argb, int Width, int Height)> pictures, string model, int scale,
-                             CancellationToken cancel)
+                             bool flat, CancellationToken cancel)
     {
         string dir = Path.Combine(Path.GetTempPath(), $"mmucs-{FolderName}-" + Guid.NewGuid().ToString("N"));
         string colourIn = Path.Combine(dir, "colour"), alphaIn = Path.Combine(dir, "alpha");
@@ -258,7 +259,7 @@ public abstract class NeuralUpscaler
             {
                 var (argb, w, h) = pictures[i];
                 // Colour only: the alpha goes in as its own grey picture (and waifu2x scrambles a big picture with alpha).
-                WriteRgbPng(Path.Combine(colourIn, $"{i:D5}.png"), Bleed(argb, w, h), w, h);
+                WriteRgbPng(Path.Combine(colourIn, $"{i:D5}.png"), flat ? Flatten(argb) : Bleed(argb, w, h), w, h);
                 WriteRgbPng(Path.Combine(alphaIn, $"{i:D5}.png"), AlphaAsGrey(argb), w, h);
             }
             Run(program, colourIn, colourOut, model, scale, cancel);
@@ -342,6 +343,18 @@ public abstract class NeuralUpscaler
             ring = next;
         }
         for (int i = 0; i < colour.Length; i++) colour[i] |= 0xFF000000u;
+        return colour;
+    }
+
+    /// <summary>
+    /// The picture's colours, opaque, on one flat grey: an enlarged picture's bled edges (<see cref="Bleed"/>) come out as
+    /// blocks the model keeps as shapes, where against a flat colour it draws the silhouette's edge as a clean line.
+    /// </summary>
+    public static uint[] Flatten(uint[] argb, uint background = 0x808080)
+    {
+        var colour = new uint[argb.Length];
+        for (int i = 0; i < argb.Length; i++)
+            colour[i] = 0xFF000000u | (argb[i] >> 24 == 0 ? background : argb[i] & 0xFFFFFF);
         return colour;
     }
 

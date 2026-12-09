@@ -80,6 +80,11 @@ public static class CelTracer
     /// it takes the place of <paramref name="Ink"/> and <paramref name="Outline"/>, and uses the ink's darkness, widest, join and smooth.
     /// <paramref name="Smooth"/> (game pixels) smooths every boundary before it's fitted, as far as that, so a staircase
     /// becomes a curve; where three colours meet stays put, and each boundary is still one curve for both shapes.
+    /// <paramref name="Tracer"/> picks what makes the shapes: MMUCS's own tracer, or <see cref="Vector.VTracer"/> (the program
+    /// <paramref name="VtProgram"/>, not part of the key), which traces the same reading in the cel's colours with its own curve
+    /// fitting (<paramref name="VtMode"/>: spline, polygon or pixel), patches under <paramref name="VtSpeckle"/> pixels square
+    /// dropped and, over 0, its curves simplified within <paramref name="VtSimplify"/> pixels (the reading's). With VTracer only
+    /// the reading's options count (drop thin shadow, supersample, pin details); the game's pixels are traced repeated 4×.
     /// </summary>
     /// <remarks>
     /// <paramref name="Tolerance"/> is how far a fitted side may pass from the boundary's points, in the traced picture's
@@ -95,10 +100,13 @@ public static class CelTracer
                                  double DetailSize = 0, double DetailKeep = 0.25,
                                  bool Outline = false, double OutlineWidth = 0,
                                  bool Pin = false, int PinSize = 1,
-                                 bool LineArt = false, double LineWidth = 0)
+                                 bool LineArt = false, double LineWidth = 0,
+                                 TracerEngine Tracer = TracerEngine.Mmucs, string VtMode = "spline", int VtSpeckle = 2, double VtSimplify = 0,
+                                 string VtProgram = null)
     {
         public override string ToString() =>
-            (Merge > 0 && Clip ? $"merge {Merge} + clip" : Merge > 0 ? $"merge {Merge}" : Clip ? "clip" : "exact")
+            (Tracer == TracerEngine.VTracer ? $"VTracer {VtMode}, speckle {VtSpeckle}{(VtSimplify > 0 ? $", simplify {VtSimplify:0.##}" : "")}; " : "")
+            + (Merge > 0 && Clip ? $"merge {Merge} + clip" : Merge > 0 ? $"merge {Merge}" : Clip ? "clip" : "exact")
             + (Tolerance != CelTracer.Tolerance ? $", tolerance {Tolerance:0.##}" : "")
             + (DropThinShadow ? ", no thin shadow" : "")
             + (Supersample ? ", supersampled" : "")
@@ -115,7 +123,9 @@ public static class CelTracer
 
         /// <summary>Every setting, as text that's the same from run to run (for a cache's key).</summary>
         public string Key => string.Create(System.Globalization.CultureInfo.InvariantCulture,
-            $"{Merge}|{Clip}|{Tolerance:R}|{DropThinShadow}|{Supersample}|{Ink}|{InkDarkness:R}|{InkJoin:R}|{InkSmooth:R}|{Contour}|{Smooth:R}|{Blend:R}|{RampWidth}|{InkByWidth}|{InkWidest:R}|{CleanUp:R}|{CornerAngle:R}|{Absorb}|{AbsorbArea:R}|{AbsorbMix:R}|{DetailSize:R}|{DetailKeep:R}|{Outline}|{OutlineWidth:R}|{Pin}|{PinSize}|{LineArt}|{LineWidth:R}");
+            $"{Merge}|{Clip}|{Tolerance:R}|{DropThinShadow}|{Supersample}|{Ink}|{InkDarkness:R}|{InkJoin:R}|{InkSmooth:R}|{Contour}|{Smooth:R}|{Blend:R}|{RampWidth}|{InkByWidth}|{InkWidest:R}|{CleanUp:R}|{CornerAngle:R}|{Absorb}|{AbsorbArea:R}|{AbsorbMix:R}|{DetailSize:R}|{DetailKeep:R}|{Outline}|{OutlineWidth:R}|{Pin}|{PinSize}|{LineArt}|{LineWidth:R}")
+            + (Tracer == TracerEngine.VTracer
+                ? string.Create(System.Globalization.CultureInfo.InvariantCulture, $"|vtracer {VTracer.Release}|{VtMode}|{VtSpeckle}|{VtSimplify:R}") : "");
     }
 
     /// <summary>
