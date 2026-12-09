@@ -10,8 +10,15 @@
     <NoWarn>$(NoWarn);CS1998;CS0168;CS0219;CS0414;CS0649;CS0169</NoWarn>
   </PropertyGroup>
   <ItemGroup>
+    <!-- ONNX Runtime runs the ONNX upscaler's models in-process (Imaging/Upscaling/OnnxUpscaler.cs): with DirectML on the
+         GPU on Windows, on the CPU elsewhere. Both packages are the same managed API. -->
+    <PackageReference Include="Microsoft.ML.OnnxRuntime.DirectML" Version="1.24.4" Condition="$([MSBuild]::IsOSPlatform('Windows'))" />
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.24.4" Condition="!$([MSBuild]::IsOSPlatform('Windows'))" />
+  </ItemGroup>
+  <ItemGroup>
     <InternalsVisibleTo Include="MMUCS.Desktop.Tests" />
     <InternalsVisibleTo Include="MMUCS.Runtime.Tests" />
+    <InternalsVisibleTo Include="MMUCS.Player.Tests" />
   </ItemGroup>
   <ItemGroup>
     <!-- Names for the game's script variables (contributed over time; see the README). -->

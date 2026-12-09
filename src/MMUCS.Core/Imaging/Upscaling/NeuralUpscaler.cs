@@ -16,7 +16,8 @@ namespace MMUCS.Core.Imaging.Upscaling;
 /// fetched from its GitHub release into MMUCS's own folder (<see cref="InstallFolder"/>) or found on the PATH, and run on
 /// a batch of pictures. It isn't part of MMUCS: a separate program the user installs from the Modding Tools, used to make
 /// upscaled pictures for tracing (<see cref="Vector.CelTracer.TraceUpscaled"/>). <see cref="Esrgan"/> is Real-ESRGAN,
-/// <see cref="Cugan"/> Real-CUGAN (trained on anime drawings: cleaner lines and flat fills).
+/// <see cref="Cugan"/> Real-CUGAN (trained on anime drawings: cleaner lines and flat fills). <see cref="Onnx"/> isn't a
+/// program but ONNX models MMUCS runs itself (<see cref="OnnxUpscaler"/>), for models published only as PyTorch/ONNX.
 /// </summary>
 /// <remarks>
 /// The program's own handling of see-through pixels isn't relied on: each picture goes in twice, once with its colours
@@ -34,6 +35,9 @@ public abstract class NeuralUpscaler
     /// <summary>waifu2x (waifu2x-ncnn-vulkan): cleans up and doubles drawings, flat colours with clean edges.</summary>
     public static readonly NeuralUpscaler Waifu2x = new Waifu2xUpscaler();
 
+    /// <summary>ONNX models run in-process with ONNX Runtime (<see cref="OnnxUpscaler"/>).</summary>
+    public static readonly NeuralUpscaler Onnx = new OnnxUpscaler();
+
     /// <summary>
     /// Models that can be fetched one at a time into the program's models folder, ready to run as they are (already ncnn
     /// files, nothing to convert); none for most.
@@ -43,18 +47,21 @@ public abstract class NeuralUpscaler
     /// <summary>Where <see cref="ExtraModels"/> go for <paramref name="program"/>, or null when it takes none.</summary>
     protected virtual string ExtraModelsFolder(string program) => null;
 
+    /// <summary>The extensions of a model's files (an ncnn model's .param and .bin), each fetched from its URL with the extension added.</summary>
+    protected virtual IReadOnlyList<string> ModelFiles => [".param", ".bin"];
+
     /// <summary>Whether <paramref name="model"/> is already beside <paramref name="program"/>.</summary>
     public bool HasModel(string program, ExtraModel model) =>
-        ExtraModelsFolder(program) is { } dir && File.Exists(Path.Combine(dir, model.Name + ".param")) && File.Exists(Path.Combine(dir, model.Name + ".bin"));
+        ExtraModelsFolder(program) is { } dir && ModelFiles.All(ext => File.Exists(Path.Combine(dir, model.Name + ext)));
 
-    /// <summary>Fetches <paramref name="model"/>'s two files into <paramref name="program"/>'s models folder (written whole, or not at all).</summary>
+    /// <summary>Fetches <paramref name="model"/>'s files into <paramref name="program"/>'s models folder (written whole, or not at all).</summary>
     public async Task InstallModelAsync(HttpClient http, string program, ExtraModel model, IProgress<(long Done, long? Total)> progress = null,
                                         CancellationToken cancel = default)
     {
         string dir = ExtraModelsFolder(program) ?? throw new InvalidOperationException($"{Title} takes no other models");
         Directory.CreateDirectory(dir);
         long before = 0;
-        foreach (string ext in new[] { ".param", ".bin" })
+        foreach (string ext in ModelFiles)
         {
             string file = Path.Combine(dir, model.Name + ext), part = file + ".part";
             try
@@ -110,7 +117,14 @@ public abstract class NeuralUpscaler
     protected abstract IEnumerable<string> ModelArguments(string program, string model, int scale);
 
     /// <summary>The program's file name on this system.</summary>
-    public string ProgramName => OperatingSystem.IsWindows() ? Program + ".exe" : Program;
+    public virtual string ProgramName => OperatingSystem.IsWindows() ? Program + ".exe" : Program;
+
+    /// <summary>What "Choose program…" picks, for its dialog's title.</summary>
+    public virtual string ProgramDescription => $"{ProgramName}, its models beside it";
+
+    /// <summary>What Install does, for the note shown while it isn't installed.</summary>
+    public virtual string InstallNote =>
+        $"Not installed. Install fetches its portable build ({Release}, {DownloadSize}, from its GitHub release) into {InstallFolder}. It runs on the GPU through Vulkan.";
 
     /// <summary>Where <see cref="InstallAsync"/> puts it: MMUCS's folder/tools/&lt;its folder&gt;.</summary>
     public string InstallFolder => Path.Combine(CorePaths.Root, "tools", FolderName);
@@ -125,7 +139,7 @@ public abstract class NeuralUpscaler
     /// The program: <paramref name="chosen"/> when it's a file, else the installed copy (anywhere under
     /// <see cref="InstallFolder"/>), else one on the PATH; null when there's none.
     /// </summary>
-    public string Find(string chosen = null)
+    public virtual string Find(string chosen = null)
     {
         if (!string.IsNullOrWhiteSpace(chosen) && File.Exists(chosen)) return chosen;
         if (Directory.Exists(InstallFolder))
@@ -147,7 +161,7 @@ public abstract class NeuralUpscaler
     /// there), the program made runnable; returns the program. <paramref name="progress"/> gets the bytes fetched and the
     /// total when the server gives it.
     /// </summary>
-    public async Task<string> InstallAsync(HttpClient http, IProgress<(long Done, long? Total)> progress = null, CancellationToken cancel = default)
+    public virtual async Task<string> InstallAsync(HttpClient http, IProgress<(long Done, long? Total)> progress = null, CancellationToken cancel = default)
     {
         var url = DownloadUrl() ?? throw new PlatformNotSupportedException($"{Title}'s release has builds for Windows, Linux and macOS only");
         string zip = Path.Combine(Path.GetTempPath(), $"mmucs-{FolderName}-{Guid.NewGuid():N}.zip");
@@ -242,9 +256,12 @@ public abstract class NeuralUpscaler
         long length = File.Exists(program) ? new FileInfo(program).Length : 0;
         // "2": how a picture goes in and comes back (Bleed, AlphaAsGrey, Combine); change it when they change. waifu2x's
         // pictures from before its input left out alpha were scrambled, so they're keyed apart ("rgb").
-        return h.Add("2").Add(this is Waifu2xUpscaler ? "rgb" : "").Add(flat ? "flat" : "").Add(Title).Add(Path.GetFileName(program)).Add(length).Add(model).Add(scale)
+        return h.Add("2").Add(this is Waifu2xUpscaler ? "rgb" : "").Add(flat ? "flat" : "").Add(Title).Add(Path.GetFileName(program)).Add(length).Add(model).Add(ModelStamp(program, model)).Add(scale)
                 .Add(picture.Width).Add(picture.Height).Add(picture.Argb).Finish();
     }
+
+    /// <summary>Something that changes when <paramref name="model"/>'s own file does, for the cache; "" where the program's size stands for it.</summary>
+    protected virtual string ModelStamp(string program, string model) => "";
 
     private List<uint[]> Run(string program, IReadOnlyList<(uint[] Argb, int Width, int Height)> pictures, string model, int scale,
                              bool flat, CancellationToken cancel)
@@ -262,8 +279,8 @@ public abstract class NeuralUpscaler
                 WriteRgbPng(Path.Combine(colourIn, $"{i:D5}.png"), flat ? Flatten(argb) : Bleed(argb, w, h), w, h);
                 WriteRgbPng(Path.Combine(alphaIn, $"{i:D5}.png"), AlphaAsGrey(argb), w, h);
             }
-            Run(program, colourIn, colourOut, model, scale, cancel);
-            Run(program, alphaIn, alphaOut, model, scale, cancel);
+            RunFolder(program, colourIn, colourOut, model, scale, cancel);
+            RunFolder(program, alphaIn, alphaOut, model, scale, cancel);
             var result = new List<uint[]>(pictures.Count);
             for (int i = 0; i < pictures.Count; i++)
             {
@@ -280,7 +297,8 @@ public abstract class NeuralUpscaler
         }
     }
 
-    private void Run(string program, string input, string output, string model, int scale, CancellationToken cancel)
+    /// <summary>Upscales every PNG in <paramref name="input"/> into a PNG of the same name in <paramref name="output"/>: the program run on the folder.</summary>
+    protected virtual void RunFolder(string program, string input, string output, string model, int scale, CancellationToken cancel)
     {
         var start = new ProcessStartInfo(program)
         {

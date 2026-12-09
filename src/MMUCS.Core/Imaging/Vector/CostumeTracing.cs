@@ -32,6 +32,8 @@ public enum CelSource
     Depixelize,
     /// <summary><see cref="SoftScaler"/>: bicubic, no hard steps; a prepass only, so a neural upscaler sees a soft picture to sharpen.</summary>
     Soft,
+    /// <summary>An ONNX model run by MMUCS itself (<see cref="NeuralUpscaler.Onnx"/>): RealPLKSR and others with no ncnn build.</summary>
+    Onnx,
 }
 
 /// <summary>
@@ -82,6 +84,7 @@ public sealed class CostumeTracing
         CelSource.Esrgan => NeuralUpscaler.Esrgan,
         CelSource.Cugan => NeuralUpscaler.Cugan,
         CelSource.Waifu2x => NeuralUpscaler.Waifu2x,
+        CelSource.Onnx => NeuralUpscaler.Onnx,
         _ => null,
     };
 
