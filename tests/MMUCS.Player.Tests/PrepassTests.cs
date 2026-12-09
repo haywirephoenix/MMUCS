@@ -1,5 +1,6 @@
 using MMUCS.Core;
 using MMUCS.Core.Scumm;
+using MMUCS.Core.Imaging.Upscaling;
 using MMUCS.Core.Imaging.Vector;
 using Xunit;
 
@@ -118,6 +119,7 @@ public class PrepassTests
     [InlineData("coverage", CelSource.Coverage, 2)]
     [InlineData("depixel:3", CelSource.Depixelize, 3)]
     [InlineData("Depixelize", CelSource.Depixelize, 2)]
+    [InlineData("soft:4", CelSource.Soft, 4)]
     public void A_prepass_is_read_as_mprobe_takes_it(string text, CelSource source, int scale) =>
         Assert.Equal(new Prepass(source, scale), Prepass.Parse(text));
 
@@ -136,4 +138,41 @@ public class PrepassTests
 
     [Fact]
     public void A_prepass_of_1_enlarges_nothing() => Assert.False(new Prepass(CelSource.Xbrz, 1).Enlarges);
+
+    [Fact]
+    public void Soft_blends_a_lone_pixel_into_a_soft_dot_with_no_hard_step()
+    {
+        // A black pixel in the middle of white, ×4: darkest at its middle, lighter step by step outward, never a block.
+        uint white = 0xFFFFFFFF, black = 0xFF000000;
+        var cel = new uint[25];
+        Array.Fill(cel, white);
+        cel[12] = black;
+        var big = SoftScaler.Scale(cel, 5, 5, 4);
+        int Grey(int x, int y) => (int)(big[y * 20 + x] & 0xFF);
+        Assert.True(Grey(9, 9) < 64 && Grey(10, 10) < 64);
+        int[] row = [.. Enumerable.Range(10, 8).Select(x => Grey(x, 10))];
+        for (int i = 1; i < row.Length; i++) Assert.True(row[i] >= row[i - 1], $"grey {row[i - 1]} then {row[i]}");
+        Assert.True(row[1] > row[0] && row[3] > row[1], "it fades, not a step");
+        Assert.Equal(white, big[0]);
+    }
+
+    [Fact]
+    public void Soft_keeps_a_flat_colour_and_its_see_through_exactly()
+    {
+        uint red = 0xFFC02020;
+        uint[] cel = [red, red, 0, red, red, 0, 0, 0, 0];
+        var big = SoftScaler.Scale(cel, 3, 3, 2);
+        Assert.Equal(red, big[0]);
+        Assert.True(big[5 * 6 + 5] >> 24 < 16, "far from the colour, (nearly) see-through");
+        // At the edge the colour isn't darkened by the see-through beside it, only made less opaque.
+        uint edge = big[1 * 6 + 4];
+        Assert.Equal(red & 0xFFFFFF, edge & 0xFFFFFF);
+    }
+
+    [Fact]
+    public void Flatten_puts_the_see_through_on_flat_grey()
+    {
+        uint[] argb = [0xFF102030, 0, 0x80405060];
+        Assert.Equal([0xFF102030u, 0xFF808080u, 0xFF405060u], NeuralUpscaler.Flatten(argb));
+    }
 }
