@@ -13,7 +13,7 @@ using MMUCS.Player.Rooms;
 using SkiaSharp;
 
 /// <summary>
-/// <c>mprobe trace COSTUME [ANIM…] [--cels N,N…] [--merge N] [--clip] [--no-thin-shadow] [--supersample] [--ink] [--ink-dark 0-1] [--ink-join PX] [--ink-smooth PX] [--ink-by-width] [--ink-widest PX] [--clean-up PX] [--corner-angle DEG] [--absorb] [--absorb-area PX²] [--absorb-mix LEVELS] [--detail-size PX] [--detail-keep 0-1] [--outline] [--outline-width PX] [--line-art] [--line-width PX] [--widths] [--render DIR] [--from xbrz|trace|coverage|depixel|nearest|esrgan|cugan|waifu2x|MOD] [--model NAME] [--prepass nearest|xbrz|trace|coverage|depixel[:N]] [--pin] [--pin-size PX] [--tolerance PX] [--contour] [--smooth PX] [--blend LEVELS] [--ramp-width N] [--cached] [--out MOD] [--scale N] [--png] [--svg-only] [--bench]</c>:
+/// <c>mprobe trace COSTUME [ANIM…] [--cels N,N…] [--merge N] [--clip] [--no-thin-shadow] [--supersample] [--ink] [--ink-dark 0-1] [--ink-join PX] [--ink-smooth PX] [--ink-by-width] [--ink-widest PX] [--clean-up PX] [--corner-angle DEG] [--absorb] [--absorb-area PX²] [--absorb-mix LEVELS] [--detail-size PX] [--detail-keep 0-1] [--outline] [--outline-width PX] [--line-art] [--line-width PX] [--tracer mmucs|vtracer] [--vt-mode spline|polygon|pixel] [--vt-speckle PX] [--vt-simplify PX] [--widths] [--render DIR] [--from xbrz|trace|coverage|depixel|nearest|esrgan|cugan|waifu2x|MOD] [--model NAME] [--prepass nearest|soft|xbrz|trace|coverage|depixel[:N]] [--pin] [--pin-size PX] [--flat|--bleed] [--tolerance PX] [--contour] [--smooth PX] [--blend LEVELS] [--ramp-width N] [--cached] [--out MOD] [--scale N] [--png] [--svg-only] [--bench]</c>:
 /// traces a costume's game cels
 /// into SVG cels (<see cref="CelTracer"/>, the subset <see cref="SvgCel"/> reads), their fills naming the costume's colours.
 /// With ANIM, only the cels those animations draw (every direction); with <c>--cels</c>, those; else every cel. Prints each
@@ -55,6 +55,7 @@ internal static class TraceCommand
         string mergeText = takeOption(a, "--merge"), fromText = takeOption(a, "--from"), toleranceText = takeOption(a, "--tolerance");
         string modelText = takeOption(a, "--model"), prepassText = takeOption(a, "--prepass"), pinText = takeOption(a, "--pin-size");
         bool pin = a.Remove("--pin") | pinText != null;
+        bool? flat = a.Remove("--flat") ? true : a.Remove("--bleed") ? false : null;
         string smoothText = takeOption(a, "--smooth"), blendText = takeOption(a, "--blend"), rampText = takeOption(a, "--ramp-width");
         string inkDarkText = takeOption(a, "--ink-dark"), inkJoinText = takeOption(a, "--ink-join"), inkSmoothText = takeOption(a, "--ink-smooth");
         string inkWidestText = takeOption(a, "--ink-widest");
@@ -65,6 +66,8 @@ internal static class TraceCommand
         string outlineWidthText = takeOption(a, "--outline-width");
         bool outline = a.Remove("--outline") | outlineWidthText != null;
         string lineWidthText = takeOption(a, "--line-width"), renderDir = takeOption(a, "--render");
+        string tracerText = takeOption(a, "--tracer"), vtModeText = takeOption(a, "--vt-mode");
+        string vtSpeckleText = takeOption(a, "--vt-speckle"), vtSimplifyText = takeOption(a, "--vt-simplify");
         bool lineArt = a.Remove("--line-art") | lineWidthText != null, widths = a.Remove("--widths") | lineArt;
         bool inkByWidth = a.Remove("--ink-by-width");
         bool ink = a.Remove("--ink") | inkDarkText != null | inkJoinText != null | inkSmoothText != null | inkWidestText != null | inkByWidth;
@@ -88,6 +91,23 @@ internal static class TraceCommand
             outline, Number(outlineWidthText, "--outline-width", 0),
             pin, pinText == null ? 1 : int.TryParse(pinText, out int ps) && ps >= 1 ? ps : throw new UsageException($"--pin-size {pinText}: a number of game pixels, 1 or over"),
             lineArt, Number(lineWidthText, "--line-width", 0));
+        // Any of VTracer's own settings picks it.
+        tracerText ??= vtModeText != null || vtSpeckleText != null || vtSimplifyText != null ? "vtracer" : null;
+        if (tracerText?.ToLowerInvariant() is { } tracer)
+        {
+            if (tracer == "vtracer")
+            {
+                string vt = VTracer.Find() ?? throw new UsageException($"--tracer vtracer: no {VTracer.ProgramName} in {VTracer.InstallFolder} or on the PATH (install it from the Modding Tools' SVG cels)");
+                string mode = vtModeText ?? "spline";
+                if (!VTracer.Modes.Contains(mode)) throw new UsageException($"--vt-mode {mode}: {string.Join(", ", VTracer.Modes)}");
+                options = options with
+                {
+                    Tracer = TracerEngine.VTracer, VtProgram = vt, VtMode = mode,
+                    VtSpeckle = (int)Number(vtSpeckleText, "--vt-speckle", defaults.VtSpeckle), VtSimplify = Number(vtSimplifyText, "--vt-simplify", 0),
+                };
+            }
+            else if (tracer != "mmucs") throw new UsageException($"--tracer {tracerText}: mmucs or vtracer");
+        }
         var from = fromText?.ToLowerInvariant() switch
         {
             null => CelSource.Game,
@@ -137,7 +157,7 @@ internal static class TraceCommand
             var list = cels.Select(c => (Cel: c, Surface: costume.Cel(c, options))).Where(c => c.Surface != null).ToList();
             Console.WriteLine($"upscaling {list.Count} cels with {neural.Title} ({modelText}, ×{scale}{(prepass != null ? $", after {prepass}" : "")})…");
             var sw = Stopwatch.StartNew();
-            var pictures = costume.UpscaleWith(neural, esrgan, [.. list.Select(c => c.Surface)], modelText, scale, default, prepass);
+            var pictures = costume.UpscaleWith(neural, esrgan, [.. list.Select(c => c.Surface)], modelText, scale, default, prepass, flat);
             upscaled = list.Select((c, i) => (c.Cel, pictures[i])).ToDictionary(x => x.Cel, x => x.Item2);
             Console.WriteLine($"upscaled in {sw.Elapsed.TotalSeconds:0.0} s");
         }
@@ -268,7 +288,7 @@ internal static class TraceCommand
         return 0;
     }
 
-    private const string Usage = "trace COSTUME [ANIM…] [--cels N,N…] [--merge N] [--clip] [--no-thin-shadow] [--supersample] [--ink] [--ink-dark 0-1] [--ink-join PX] [--ink-smooth PX] [--ink-by-width] [--ink-widest PX] [--clean-up PX] [--corner-angle DEG] [--absorb] [--absorb-area PX²] [--absorb-mix LEVELS] [--detail-size PX] [--detail-keep 0-1] [--outline] [--outline-width PX] [--line-art] [--line-width PX] [--widths] [--render DIR] [--from xbrz|trace|coverage|depixel|nearest|esrgan|cugan|waifu2x|MOD] [--model NAME] [--prepass nearest|xbrz|trace|coverage|depixel[:N]] [--pin] [--pin-size PX] [--tolerance PX] [--contour] [--smooth PX] [--blend LEVELS] [--ramp-width N] [--cached] [--out MOD] [--scale N] [--png] [--svg-only] [--bench]";
+    private const string Usage = "trace COSTUME [ANIM…] [--cels N,N…] [--merge N] [--clip] [--no-thin-shadow] [--supersample] [--ink] [--ink-dark 0-1] [--ink-join PX] [--ink-smooth PX] [--ink-by-width] [--ink-widest PX] [--clean-up PX] [--corner-angle DEG] [--absorb] [--absorb-area PX²] [--absorb-mix LEVELS] [--detail-size PX] [--detail-keep 0-1] [--outline] [--outline-width PX] [--line-art] [--line-width PX] [--tracer mmucs|vtracer] [--vt-mode spline|polygon|pixel] [--vt-speckle PX] [--vt-simplify PX] [--widths] [--render DIR] [--from xbrz|trace|coverage|depixel|nearest|esrgan|cugan|waifu2x|MOD] [--model NAME] [--prepass nearest|soft|xbrz|trace|coverage|depixel[:N]] [--pin] [--pin-size PX] [--flat|--bleed] [--tolerance PX] [--contour] [--smooth PX] [--blend LEVELS] [--ramp-width N] [--cached] [--out MOD] [--scale N] [--png] [--svg-only] [--bench]";
 
     private static byte[] Png(uint[] argb, int w, int h)
     {
