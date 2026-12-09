@@ -28,6 +28,24 @@ public class PanelLayoutTests
     }
 
     [Fact]
+    public void A_shortcut_brings_a_tab_forward_then_hides_it_and_toggles_the_inspector()
+    {
+        var layout = new PanelLayout();
+        layout.ToggleFront(PanelLayout.ScriptId); // behind Room: comes forward
+        Assert.True(layout.IsFront(PanelLayout.ScriptId));
+        layout.ToggleFront(PanelLayout.ScriptId); // in front: hidden, Room comes back
+        Assert.False(layout.IsShown(PanelLayout.ScriptId));
+        Assert.True(layout.IsFront(PanelLayout.RoomId));
+        layout.ToggleFront(PanelLayout.ScriptId); // hidden: shown in front
+        Assert.True(layout.IsFront(PanelLayout.ScriptId));
+
+        layout.ToggleFront(PanelLayout.InspectorId);
+        Assert.False(layout.IsRightShown);
+        layout.ToggleFront(PanelLayout.InspectorId);
+        Assert.True(layout.IsRightShown);
+    }
+
+    [Fact]
     public void Inspector_sections_and_unknown_ids_are_not_panels()
     {
         var layout = new PanelLayout();

@@ -261,6 +261,11 @@ public abstract class SkiaViewport : Avalonia.Controls.Control
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
+        if ((e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Meta | KeyModifiers.Alt)) != 0)
+        {
+            return; // the window's shortcuts (Ctrl+1 shows a panel, Ctrl+F the filter)
+        }
+
         switch (e.Key)
         {
             case Key.Space: _spaceHeld = true; e.Handled = true; break;

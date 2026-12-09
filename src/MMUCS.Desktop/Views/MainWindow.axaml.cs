@@ -19,6 +19,8 @@ public partial class MainWindow : Window
 {
     private NativeMenu _recentMenu;
     private readonly System.Collections.Generic.List<(NativeMenuItem Item, Func<bool> IsOpen)> _toggleItems = [];
+    /// <summary>The Window menu's Ctrl+1…0 and Ctrl+- shortcuts, by key (number-pad keys are mapped to these).</summary>
+    private readonly System.Collections.Generic.Dictionary<Key, Action> _panelShortcuts = [];
     private PixelPoint _normalPosition;
     private Size _normalSize;
     private bool _placementApplied;
@@ -249,30 +251,36 @@ public partial class MainWindow : Window
             });
             _toggleItems.Add((item, isOpen));
             window.Items.Add(item);
-            if (key is { } gesture && !OperatingSystem.IsMacOS())
+            if (key is { } digit)
             {
-                KeyBindings.Add(new KeyBinding { Gesture = Shortcut(gesture), Command = new RelayCommand(shortcut) });
+                // Caught in OnPreviewKeyDown, before a focused control can take the key (the room
+                // canvas zooms on 1, for one); on macOS the system menu handles its key equivalents.
+                _panelShortcuts[digit] = shortcut;
             }
         }
-        // A panel's shortcut shows it (it doesn't hide one that's already open); a section's folds it too.
-        void PanelItem(string id, string title, Key? key = null) =>
-            Toggle(title, () => Vm.TogglePanel(id), () => Vm.IsPanelOpen(id), key, () => Vm.ShowPanel(id));
-        void SectionItem(string section, string title, Key? key = null) =>
+        // A tab's shortcut brings it forward, or hides it if it's already in front; the Inspector, Blocks and
+        // the Inspector's sections toggle like their menu items.
+        void PanelItem(string id, string title, Key key) =>
+            Toggle(title, () => Vm.TogglePanel(id), () => Vm.IsPanelOpen(id), key, () => Vm.Panels.ToggleFront(id));
+        void SectionItem(string section, string title, Key key) =>
             Toggle(title, () => Vm.ToggleSection(section), () => Vm.IsSectionOpen(section), key, () => Vm.ToggleSection(section));
         PanelItem(PanelLayout.RoomId, "Room", Key.D1);
-        PanelItem(PanelLayout.ScriptId, "Script", Key.D3);
-        PanelItem(PanelLayout.InspectorId, "Inspector", Key.D5);
-        PanelItem(PanelLayout.BlocksId, "Blocks");
+        PanelItem(PanelLayout.ScriptId, "Script", Key.D2);
+        PanelItem(PanelLayout.BlocksId, "Blocks", Key.D3);
+        PanelItem(PanelLayout.InspectorId, "Inspector", Key.D4);
         window.Items.Add(new NativeMenuItemSeparator());
-        SectionItem(MainWindowViewModel.CostumeSection, "Costume", Key.D2);
-        SectionItem(MainWindowViewModel.ObjectSection, "Object", Key.D4);
-        SectionItem(MainWindowViewModel.MetadataSection, "Metadata");
-        SectionItem(MainWindowViewModel.HexSection, "Hex");
+        SectionItem(MainWindowViewModel.CostumeSection, "Costume", Key.D5);
+        SectionItem(MainWindowViewModel.ObjectSection, "Object", Key.D6);
+        SectionItem(MainWindowViewModel.MetadataSection, "Metadata", Key.D7);
+        SectionItem(MainWindowViewModel.HexSection, "Hex", Key.D8);
         window.Items.Add(new NativeMenuItemSeparator());
-        window.Items.Add(Item("Media player", new RelayCommand(ShowMediaPlayer), Shortcut(Key.M)));
-        window.Items.Add(Item("Game", new RelayCommand(ShowGameWindow), Shortcut(Key.G)));
-        _moddingToolsItem = Item("Modding tools", new RelayCommand(ShowModdingTools));
+        window.Items.Add(Item("Media player", new RelayCommand(ShowMediaPlayer), Shortcut(Key.D9)));
+        window.Items.Add(Item("Game", new RelayCommand(ShowGameWindow), Shortcut(Key.D0)));
+        _moddingToolsItem = Item("Modding tools", new RelayCommand(ShowModdingTools), Shortcut(Key.OemMinus));
         window.Items.Add(_moddingToolsItem);
+        _panelShortcuts[Key.D9] = ShowMediaPlayer;
+        _panelShortcuts[Key.D0] = ShowGameWindow;
+        _panelShortcuts[Key.OemMinus] = ShowModdingTools;
         window.Opening += (_, _) => UpdatePanelItems();
 
         var layout = new NativeMenu();
@@ -363,6 +371,20 @@ public partial class MainWindow : Window
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
         bool cmd = e.KeyModifiers.HasFlag(OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control);
+        if (cmd && !OperatingSystem.IsMacOS() && (e.KeyModifiers & (KeyModifiers.Shift | KeyModifiers.Alt)) == 0
+            && _panelShortcuts.TryGetValue(e.Key switch
+            {
+                >= Key.NumPad0 and <= Key.NumPad9 => Key.D0 + (e.Key - Key.NumPad0),
+                Key.Subtract => Key.OemMinus,
+                _ => e.Key,
+            }, out var shortcut)
+            // The Script view's own Ctrl+0 / Ctrl+- (reset and shrink its font) win while it has focus.
+            && !(e.Key is Key.D0 or Key.NumPad0 or Key.OemMinus or Key.Subtract && e.Source is Controls.CodeView))
+        {
+            shortcut();
+            e.Handled = true;
+            return;
+        }
         if (e.Key == Key.F && cmd)
         {
             Vm.ShowPanel(PanelLayout.BlocksId);

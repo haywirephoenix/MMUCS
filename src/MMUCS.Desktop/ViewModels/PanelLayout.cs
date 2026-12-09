@@ -138,6 +138,19 @@ public sealed partial class PanelLayout : ObservableObject
         }
     }
 
+    /// <summary>A panel's shortcut: hides it when it's in front, otherwise shows it and brings it forward.</summary>
+    public void ToggleFront(string id)
+    {
+        if (IsFront(id))
+        {
+            Hide(id);
+        }
+        else
+        {
+            Show(id);
+        }
+    }
+
     /// <summary>Brings a shown panel's tab to the front (no-op when hidden).</summary>
     public void Activate(string id)
     {
