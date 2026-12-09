@@ -13,7 +13,7 @@ using MMUCS.Player.Rooms;
 using SkiaSharp;
 
 /// <summary>
-/// <c>mprobe trace COSTUME [ANIM…] [--cels N,N…] [--merge N] [--clip] [--no-thin-shadow] [--supersample] [--ink] [--ink-dark 0-1] [--ink-join PX] [--ink-smooth PX] [--ink-by-width] [--ink-widest PX] [--clean-up PX] [--corner-angle DEG] [--absorb] [--absorb-area PX²] [--absorb-mix LEVELS] [--detail-size PX] [--detail-keep 0-1] [--outline] [--outline-width PX] [--line-art] [--line-width PX] [--tracer mmucs|vtracer] [--vt-mode spline|polygon|pixel] [--vt-speckle PX] [--vt-simplify PX] [--widths] [--render DIR] [--from xbrz|trace|coverage|depixel|nearest|esrgan|cugan|waifu2x|MOD] [--model NAME] [--prepass nearest|soft|xbrz|trace|coverage|depixel[:N]] [--pin] [--pin-size PX] [--flat|--bleed] [--tolerance PX] [--contour] [--smooth PX] [--blend LEVELS] [--ramp-width N] [--cached] [--out MOD] [--scale N] [--png] [--svg-only] [--bench]</c>:
+/// <c>mprobe trace COSTUME [ANIM…] [--cels N,N…] [--merge N] [--clip] [--no-thin-shadow] [--supersample] [--ink] [--ink-dark 0-1] [--ink-join PX] [--ink-smooth PX] [--ink-by-width] [--ink-widest PX] [--clean-up PX] [--corner-angle DEG] [--absorb] [--absorb-area PX²] [--absorb-mix LEVELS] [--detail-size PX] [--detail-keep 0-1] [--outline] [--outline-width PX] [--line-art] [--line-width PX] [--tracer mmucs|vtracer] [--vt-mode spline|polygon|pixel] [--vt-speckle PX] [--vt-simplify PX] [--widths] [--render DIR] [--from xbrz|trace|coverage|depixel|nearest|esrgan|cugan|waifu2x|onnx|MOD] [--model NAME] [--prepass nearest|soft|xbrz|trace|coverage|depixel[:N]] [--pin] [--pin-size PX] [--flat|--bleed] [--tolerance PX] [--contour] [--smooth PX] [--blend LEVELS] [--ramp-width N] [--cached] [--out MOD] [--scale N] [--png] [--svg-only] [--bench]</c>:
 /// traces a costume's game cels
 /// into SVG cels (<see cref="CelTracer"/>, the subset <see cref="SvgCel"/> reads), their fills naming the costume's colours.
 /// With ANIM, only the cels those animations draw (every direction); with <c>--cels</c>, those; else every cel. Prints each
@@ -119,7 +119,8 @@ internal static class TraceCommand
             "esrgan" => CelSource.Esrgan,
             "cugan" => CelSource.Cugan,
             "waifu2x" => CelSource.Waifu2x,
-            _ => Directory.Exists(fromText) ? CelSource.Mod : throw new UsageException($"--from {fromText}: xbrz, trace, coverage, depixel, nearest, esrgan, cugan, waifu2x, or a hi-res mod's folder"),
+            "onnx" => CelSource.Onnx,
+            _ => Directory.Exists(fromText) ? CelSource.Mod : throw new UsageException($"--from {fromText}: xbrz, trace, coverage, depixel, nearest, esrgan, cugan, waifu2x, onnx, or a hi-res mod's folder"),
         };
         if (from == CelSource.Mod && scaleText == null) scaleText = (Upscaler.ModScale(fromText) ?? 0).ToString();
         if (svgOnly && writePng) throw new UsageException("--png needs the PNGs --svg-only leaves out");
@@ -129,14 +130,14 @@ internal static class TraceCommand
         if (neural != null)
         {
             esrgan = neural.Find() ?? throw new UsageException($"--from {fromText}: no {neural.ProgramName} in {neural.InstallFolder} or on the PATH (install it from the Modding Tools' SVG cels)");
-            modelText ??= from switch { CelSource.Cugan => "se conservative", CelSource.Waifu2x => "cunet denoise1x", _ => "realesrgan-x4plus-anime" };
+            modelText ??= from switch { CelSource.Cugan => "se conservative", CelSource.Waifu2x => "cunet denoise1x", CelSource.Onnx => "4xHFA2k_ludvae_realplksr_dysample", _ => "realesrgan-x4plus-anime" };
             if (!neural.Models(esrgan).Any(m => m.Name == modelText))
                 throw new UsageException($"--model {modelText}: {neural.Title} has {string.Join(", ", neural.Models(esrgan))}");
         }
         Prepass prepass;
         try { prepass = Prepass.Parse(prepassText); }
         catch (ArgumentException ex) { throw new UsageException($"--prepass {prepassText}: {ex.Message}"); }
-        if (prepass != null && neural == null) throw new UsageException("--prepass enlarges a cel before a neural upscaler: use it with --from esrgan, cugan or waifu2x");
+        if (prepass != null && neural == null) throw new UsageException("--prepass enlarges a cel before a neural upscaler: use it with --from esrgan, cugan, waifu2x or onnx");
         var positional = a.Where(x => !x.StartsWith("--")).ToList();
         if (positional.Count < 2 || !int.TryParse(positional[1], out int number)) throw new UsageException(Usage);
         var costume = CostumeTracing.Open(root, number) ?? throw new UsageException($"no costume {number}");
@@ -172,7 +173,7 @@ internal static class TraceCommand
             else GameMods.SetScale(outDir, scale);
         }
 
-        string fromName = from switch { CelSource.Game => "", CelSource.Esrgan or CelSource.Cugan or CelSource.Waifu2x => $", from {neural.Title} {modelText} at {scale}×", _ => $", from {fromText} at {scale}×" };
+        string fromName = from switch { CelSource.Game => "", CelSource.Esrgan or CelSource.Cugan or CelSource.Waifu2x or CelSource.Onnx => $", from {neural.Title} {modelText} at {scale}×", _ => $", from {fromText} at {scale}×" };
         Console.WriteLine($"costume {number} ({folder.Replace('\\', '/')}): {cels.Count} cels, traced to SVG ({options}{fromName}){(svgOnly ? "" : $" and to {scale}× PNG")}");
         Console.WriteLine($"{"cel",-8}{"size",9}{"paths",6}{"svg B",8}{"png B",9}{"off px",8}{"sil px",7}{"drift",7}{"trace ms",9}{(widths ? $"{"width",7}{"w iqr",7}{"w 10-90",8}{"game w",8}{"g iqr",7}{"g 10-90",8}" : "")}");
         var celWidths = new List<double>();
@@ -201,7 +202,7 @@ internal static class TraceCommand
                     case CelSource.Nearest or CelSource.Xbrz or CelSource.PixelTracer or CelSource.Coverage or CelSource.Depixelize:
                         source = CostumeTracing.Upscale(argb, surface.Width, surface.Height, from, scale, options);
                         break;
-                    case CelSource.Esrgan or CelSource.Cugan or CelSource.Waifu2x:
+                    case CelSource.Esrgan or CelSource.Cugan or CelSource.Waifu2x or CelSource.Onnx:
                         source = upscaled[cel];
                         break;
                     case CelSource.Mod:
@@ -288,7 +289,7 @@ internal static class TraceCommand
         return 0;
     }
 
-    private const string Usage = "trace COSTUME [ANIM…] [--cels N,N…] [--merge N] [--clip] [--no-thin-shadow] [--supersample] [--ink] [--ink-dark 0-1] [--ink-join PX] [--ink-smooth PX] [--ink-by-width] [--ink-widest PX] [--clean-up PX] [--corner-angle DEG] [--absorb] [--absorb-area PX²] [--absorb-mix LEVELS] [--detail-size PX] [--detail-keep 0-1] [--outline] [--outline-width PX] [--line-art] [--line-width PX] [--tracer mmucs|vtracer] [--vt-mode spline|polygon|pixel] [--vt-speckle PX] [--vt-simplify PX] [--widths] [--render DIR] [--from xbrz|trace|coverage|depixel|nearest|esrgan|cugan|waifu2x|MOD] [--model NAME] [--prepass nearest|soft|xbrz|trace|coverage|depixel[:N]] [--pin] [--pin-size PX] [--flat|--bleed] [--tolerance PX] [--contour] [--smooth PX] [--blend LEVELS] [--ramp-width N] [--cached] [--out MOD] [--scale N] [--png] [--svg-only] [--bench]";
+    private const string Usage = "trace COSTUME [ANIM…] [--cels N,N…] [--merge N] [--clip] [--no-thin-shadow] [--supersample] [--ink] [--ink-dark 0-1] [--ink-join PX] [--ink-smooth PX] [--ink-by-width] [--ink-widest PX] [--clean-up PX] [--corner-angle DEG] [--absorb] [--absorb-area PX²] [--absorb-mix LEVELS] [--detail-size PX] [--detail-keep 0-1] [--outline] [--outline-width PX] [--line-art] [--line-width PX] [--tracer mmucs|vtracer] [--vt-mode spline|polygon|pixel] [--vt-speckle PX] [--vt-simplify PX] [--widths] [--render DIR] [--from xbrz|trace|coverage|depixel|nearest|esrgan|cugan|waifu2x|onnx|MOD] [--model NAME] [--prepass nearest|soft|xbrz|trace|coverage|depixel[:N]] [--pin] [--pin-size PX] [--flat|--bleed] [--tolerance PX] [--contour] [--smooth PX] [--blend LEVELS] [--ramp-width N] [--cached] [--out MOD] [--scale N] [--png] [--svg-only] [--bench]";
 
     private static byte[] Png(uint[] argb, int w, int h)
     {
