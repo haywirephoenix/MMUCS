@@ -44,6 +44,7 @@ public sealed partial class GameViewModel : ObservableObject, IDisposable
         Scripted.SmoothWalk = SmoothWalk = settings?.SmoothWalk ?? true;
         ScriptedView.FullSizeActors = SmoothScaling = settings?.SmoothScaling ?? true;
         Mods = new ModsViewModel(gameFile, settings, this);
+        Console = new GameConsoleViewModel(new DebugConsole(Scripted), Scripted);
         ShowInfo = settings?.ShowInfo ?? true;
         Fonts.Changed += () => { ApplyFont(); Refresh(); };
         Game.Changed += OnChanged;
@@ -77,6 +78,7 @@ public sealed partial class GameViewModel : ObservableObject, IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        Console.Dispose();
         Scripted.Dispose();
         _sound?.Dispose();
         Frame = null;
@@ -125,6 +127,13 @@ public sealed partial class GameViewModel : ObservableObject, IDisposable
         if (IsPlaying) Pause();
         Mods.Shown();
     }
+
+    /// <summary>The debug console (F12): ScummVM-named commands that read and change the running game, over the app's log.</summary>
+    public GameConsoleViewModel Console { get; }
+
+    /// <summary>Whether the debug console is shown over the game (F12). The game goes on meanwhile (its pause command stops it).</summary>
+    [ObservableProperty]
+    public partial bool ShowConsole { get; set; }
 
     /// <summary>Reads the mods beside the game again (one was installed, updated or switched), so the game shows them now.</summary>
     public void ReloadMods()

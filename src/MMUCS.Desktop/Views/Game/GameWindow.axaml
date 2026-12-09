@@ -121,6 +121,10 @@
                 Background="{DynamicResource OverlayBackgroundBrush}" CornerRadius="3">
           <TextBlock Text="{Binding Hint}" Margin="10,5" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" />
         </Border>
+        <!-- The debug console over the top of the game while F12 has it open; it takes the keys meanwhile. -->
+        <Grid RowDefinitions="3*,2*" IsVisible="{Binding ShowConsole}">
+          <g:GameConsoleView x:Name="ConsoleView" Grid.Row="0" DataContext="{Binding Console}" />
+        </Grid>
         <!-- Over the game while the Mods button is on; it takes the clicks and keys meanwhile. -->
         <Panel IsVisible="{Binding ShowMods}">
           <g:ModsView DataContext="{Binding Mods}" />

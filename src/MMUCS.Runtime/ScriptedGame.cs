@@ -266,6 +266,9 @@ public sealed class ScriptedGame : IDisposable
     public int Faults { get; private set; }
     public string LastFault { get; private set; }
 
+    /// <summary>A script faulted in a way it hadn't before (each fault once, however often it repeats): the debug console shows it.</summary>
+    public event Action<string> Faulted;
+
     /// <summary>The cursor in game units on the canvas.</summary>
     public GamePoint CursorPosition { get; private set; } = new(GameState.CanvasWidth / 2, GameState.CanvasHeight / 2);
 
@@ -449,7 +452,9 @@ public sealed class ScriptedGame : IDisposable
         {
             Faults++;
             LastFault = f.ToString();
-            if (Verbose && _tracedFaults.Add(LastFault)) Trace($"FAULT {LastFault}"); // each one once: some repeat every frame
+            if (!_tracedFaults.Add(LastFault)) return; // each one once: some repeat every frame
+            Trace($"FAULT {LastFault}");
+            Faulted?.Invoke(LastFault);
         };
         // start-video: the engine thread waits here while the host plays it.
         Vm.PlayVideo = name =>
@@ -1024,6 +1029,35 @@ public sealed class ScriptedGame : IDisposable
         Recorder?.SkipVideo(Loop.Jiffies);
         Trace($"VIDEO {VideoName} skipped");
         EndVideo(skipped: true);
+    }
+
+    /// <summary>
+    /// The debug console's change to the engine (<see cref="DebugConsole"/>): run on the engine thread between frames,
+    /// so a script it starts runs as one the game started (a video it plays parks, and plays when the game goes on).
+    /// Not while a frame is parked in a video or a system message. What the work throws comes back here, and the game
+    /// carries on; what it returns is said in the console.
+    /// </summary>
+    public string RunDebug(Func<string> work)
+    {
+        if (Vm == null) return "No game is loaded yet.";
+        if (_engine.IsParked) return "The engine is in the middle of a frame (a video or a system message): try again after it.";
+        string said = null;
+        Exception failed = null;
+        try
+        {
+            if (!_engine.Run(() =>
+                {
+                    try { said = work(); }
+                    catch (Exception ex) { failed = ex; }
+                }))
+                Parked();
+        }
+        catch (Exception ex) { failed = ex; }
+        _viewRoom = -1; // a room change or camera move shows at once, not eased into
+        SlideCamera(false);
+        Changed?.Invoke();
+        if (failed != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failed).Throw();
+        return said;
     }
 
     /// <summary>Runs a step on the engine thread; one that parks has started a video.</summary>

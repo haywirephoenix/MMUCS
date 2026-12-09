@@ -1,0 +1,23 @@
+<!-- The game window's debug console (ViewModels/GameConsoleViewModel.cs): over the top of the game while F12 has it open. -->
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:MMUCS.Desktop.ViewModels"
+             x:Class="MMUCS.Desktop.Views.Game.GameConsoleView"
+             x:DataType="vm:GameConsoleViewModel">
+
+  <Border Background="#D8101010" BorderBrush="#60FFFFFF" BorderThickness="0,0,0,1" Padding="8,6">
+    <Grid RowDefinitions="*,Auto">
+      <ScrollViewer x:Name="OutputScroll" Grid.Row="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <SelectableTextBlock Text="{Binding Output}" TextWrapping="Wrap"
+                             FontFamily="{DynamicResource MonoFont}" FontSize="12" Foreground="#E0E0E0" />
+      </ScrollViewer>
+      <Grid Grid.Row="1" ColumnDefinitions="Auto,*" Margin="0,4,0,0">
+        <TextBlock Grid.Column="0" Text="&gt;" VerticalAlignment="Center" Margin="0,0,6,0"
+                   FontFamily="{DynamicResource MonoFont}" FontSize="12" Foreground="#80FF80" />
+        <TextBox x:Name="InputBox" Grid.Column="1" Text="{Binding Input}"
+                 FontFamily="{DynamicResource MonoFont}" FontSize="12"
+                 PlaceholderText="help lists the commands" />
+      </Grid>
+    </Grid>
+  </Border>
+</UserControl>

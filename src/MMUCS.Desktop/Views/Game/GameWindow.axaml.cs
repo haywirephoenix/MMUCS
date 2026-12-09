@@ -29,7 +29,7 @@ public partial class GameWindow : Window
     private readonly System.Diagnostics.Stopwatch _clock = new();
     private long _jiffies;
     private GameViewModel _vm;
-    private bool _recaptureOnResume;
+    private bool _recaptureOnResume, _recaptureAfterConsole;
     private WindowState _stateBeforeFullScreen = WindowState.Normal;
 
     public GameWindow()
@@ -40,6 +40,7 @@ public partial class GameWindow : Window
         Canvas.PointerExited += OnCanvasExited;
         Canvas.PointerReleased += OnCanvasReleased;
         Canvas.Uploaded += () => _vm?.Recapture();
+        ConsoleView.CloseRequested += () => { if (_vm != null) _vm.ShowConsole = false; };
         // Game time runs in jiffies (1/60 s), counted from a clock so a late timer doesn't slow the game down. The
         // window's animation frames run it and draw, so each picture shows the game at the moment it's drawn; the
         // timer keeps it going when there are none (a hidden window).
@@ -90,11 +91,39 @@ public partial class GameWindow : Window
     {
         // Stop (or anything else) ending the capture puts the system cursor back.
         if (e.PropertyName == nameof(GameViewModel.IsFullScreen)) ApplyFullScreen();
+        if (e.PropertyName == nameof(GameViewModel.ShowConsole)) ShowOrHideConsole();
         if (e.PropertyName is nameof(GameViewModel.IsMouseCaptured) or nameof(GameViewModel.IsPlaying)
             && _vm is { IsMouseCaptured: false })
         {
             _confinement.Release();
             Canvas.Cursor = null;
+        }
+    }
+
+    /// <summary>
+    /// The console opened (it has the mouse and keys: the game's capture ends, though the game goes on) or closed (the
+    /// canvas has the keys back, and the mouse if the console took it and the game is still playing).
+    /// </summary>
+    private void ShowOrHideConsole()
+    {
+        if (_vm == null) return;
+        if (_vm.ShowConsole)
+        {
+            _recaptureAfterConsole = _vm.IsMouseCaptured;
+            _chord.Reset();
+            _vm.ReleaseKeys();
+            ReleaseMouse("the debug console opened");
+            ConsoleView.FocusInput();
+        }
+        else if (_recaptureAfterConsole && _vm.IsPlaying)
+        {
+            _recaptureAfterConsole = false;
+            Capture();
+        }
+        else
+        {
+            _recaptureAfterConsole = false;
+            Canvas.Focus();
         }
     }
 
@@ -216,7 +245,8 @@ public partial class GameWindow : Window
     /// goes to the scripts like any other key, where it skips the cutscene on (the THX screen, the intro). Ctrl+T
     /// goes through the voice modes; the game's pause key (space) pauses it, keeping no hold on the mouse, and space
     /// carries on, taking the mouse back if the pause let it go. Debug keys: Ctrl+F shows the frame overlay and logs frame
-    /// stats, Ctrl+H holds the actors' animation frames; Ctrl+U switches Smooth scaling.
+    /// stats, Ctrl+H holds the actors' animation frames; Ctrl+U switches Smooth scaling; F12 opens and closes the debug console,
+    /// which has the keys while it's open.
     /// </summary>
     private void OnKeyDown(object sender, KeyEventArgs e)
     {
@@ -226,6 +256,13 @@ public partial class GameWindow : Window
             e.Handled = true;
             return;
         }
+        if (e.Key == Key.F12 && e.KeyModifiers == KeyModifiers.None && _vm != null)
+        {
+            _vm.ShowConsole = !_vm.ShowConsole;
+            e.Handled = true;
+            return;
+        }
+        if (_vm is { ShowConsole: true }) return; // keys are the debug console's while it's open
         if (_vm is { ShowMods: true }) return; // keys are the Mods view's (its search box) while it's over the game
         if (ReleaseChord.IsPart(e.Key))
         {
