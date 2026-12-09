@@ -16,7 +16,7 @@ public partial class CostumePreviewView : UserControl
     {
         InitializeComponent();
         // DataContextChanged += (_, _) => Subscribe();
-        // Docking the panel elsewhere unloads and reloads the view with the same DataContext.
+        // Switching tabs unloads and reloads the view with the same DataContext.
         // Loaded += (_, _) => Subscribe();
         // Unloaded += (_, _) => Unsubscribe();
     }

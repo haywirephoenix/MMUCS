@@ -28,13 +28,14 @@ public partial class InspectorView : UserControl
 
     private void OnVmChanged(object sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(InspectorViewModel.IsMetadataExpanded) or nameof(InspectorViewModel.IsViewerExpanded) or nameof(InspectorViewModel.Content))
+        if (e.PropertyName is nameof(InspectorViewModel.IsMetadataExpanded) or nameof(InspectorViewModel.IsViewerExpanded)
+            or nameof(InspectorViewModel.IsHexExpanded) or nameof(InspectorViewModel.Content))
         {
             SizeSections();
         }
     }
 
-    /// <summary>The viewer takes the height when it's open; otherwise the Metadata rows do.</summary>
+    /// <summary>The viewer and Hex share the height when open; with neither open the Metadata rows take it.</summary>
     private void SizeSections()
     {
         if (_vm == null)
@@ -43,9 +44,12 @@ public partial class InspectorView : UserControl
         }
 
         bool viewerOpen = !_vm.IsEmpty && _vm.IsViewerExpanded;
-        bool metadataFills = _vm.IsMetadataExpanded && !viewerOpen;
+        bool hexOpen = _vm.IsHexExpanded;
+        bool metadataFills = _vm.IsMetadataExpanded && !viewerOpen && !hexOpen;
         Sections.RowDefinitions[1].Height = metadataFills ? GridLength.Star : GridLength.Auto;
-        Sections.RowDefinitions[5].Height = metadataFills ? GridLength.Auto : GridLength.Star;
-        MetadataSection.MaxHeight = viewerOpen ? MetadataHeightOverViewer : double.PositiveInfinity;
+        // With nothing open, the empty viewer row takes the leftover space, so the headers stay at the top.
+        Sections.RowDefinitions[5].Height = viewerOpen || (!metadataFills && !hexOpen) ? GridLength.Star : GridLength.Auto;
+        Sections.RowDefinitions[7].Height = hexOpen ? GridLength.Star : GridLength.Auto;
+        MetadataSection.MaxHeight = viewerOpen || hexOpen ? MetadataHeightOverViewer : double.PositiveInfinity;
     }
 }

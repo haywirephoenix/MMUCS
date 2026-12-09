@@ -116,21 +116,17 @@
       <SolidColorBrush x:Key="RoomZPlane6Brush" Color="#6E00FFFF" />
       <SolidColorBrush x:Key="RoomZPlane7Brush" Color="#6EFFFFFF" />
 
-      <!-- ── Dock theme overrides ───────────────────────────────────────────────── -->
-      <!-- These keys replace the Dock theme's own (app resources win). Tabs use neutral greys
-           instead of the theme's blue; drop targets and splitter hover keep the blue accent. -->
-      <SolidColorBrush x:Key="DockTabHoverBackgroundBrush" Color="#3A3A3F" />
-      <SolidColorBrush x:Key="DockTabActiveBackgroundBrush" Color="#4A4A50" />
-      <SolidColorBrush x:Key="DockTabActiveIndicatorBrush" Color="#707078" />
-      <SolidColorBrush x:Key="DockTabSelectedForegroundBrush" Color="#F0F0F0" />
-      <SolidColorBrush x:Key="DockTabCloseHoverBackgroundBrush" Color="#5A5A62" />
+      <!-- ── Panel tabs and splitters ───────────────────────────────────────────── -->
+      <!-- Tabs use neutral greys instead of the theme's blue. -->
+      <SolidColorBrush x:Key="TabHoverBackgroundBrush" Color="#3A3A3F" />
+      <SolidColorBrush x:Key="TabActiveBackgroundBrush" Color="#4A4A50" />
+      <SolidColorBrush x:Key="TabActiveIndicatorBrush" Color="#707078" />
+      <SolidColorBrush x:Key="TabSelectedForegroundBrush" Color="#F0F0F0" />
       <!-- No outlines around panels: the only lines are the splitters, where panels can be resized. -->
-      <SolidColorBrush x:Key="DockBorderSubtleBrush" Color="Transparent" />
-      <SolidColorBrush x:Key="DockBorderStrongBrush" Color="Transparent" />
-      <SolidColorBrush x:Key="DockDocumentContentBorderBrush" Color="Transparent" />
-      <SolidColorBrush x:Key="DockSplitterIdleBrush" Color="#2E2E33" />
-      <SolidColorBrush x:Key="DockSeparatorBrush" Color="Transparent" />
-      
+      <SolidColorBrush x:Key="SubtleBorderBrush" Color="Transparent" />
+      <SolidColorBrush x:Key="SplitterIdleBrush" Color="#2E2E33" />
+      <SolidColorBrush x:Key="SplitterHoverBrush" Color="#3D7CC9" />
+
       <!-- Visible Eye Toggle -->
       
       <SolidColorBrush x:Key="EyeToggleDefaultBrush" Color="Gray" />

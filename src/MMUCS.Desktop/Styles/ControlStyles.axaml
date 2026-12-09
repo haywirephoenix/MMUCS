@@ -1,10 +1,9 @@
-<!-- App-wide control styles. Loaded after FluentTheme and DockFluentTheme (see App.axaml), so these
-     override the themes. Resource keys come from AppResources.axaml and Colors.axaml; they are DynamicResource because
+<!-- App-wide control styles. Loaded after FluentTheme (see App.axaml), so these
+     override the theme. Resource keys come from AppResources.axaml and Colors.axaml; they are DynamicResource because
      this file is compiled on its own and can't see App's resources at compile time. -->
 <Styles xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:dockCtl="using:Dock.Avalonia.Controls"
-        xmlns:dockCore="using:Dock.Model.Core"
+        xmlns:vm="using:MMUCS.Desktop.ViewModels"
         xmlns:controls="using:MMUCS.Desktop.Controls">
 
   <!-- Compact input controls. -->
@@ -33,52 +32,50 @@
     <Setter Property="SelectionForegroundBrush" Value="{DynamicResource TextSelectionForegroundBrush}" />
   </Style>
 
-  <!-- Splitters (the theme leaves them transparent) show as thin lines: the only lines between
-       panels, marking where they can be resized. -->
-  <Style Selector="ProportionalStackPanelSplitter">
-    <Setter Property="Background" Value="{DynamicResource DockSplitterIdleBrush}" />
+  <!-- Splitters show as thin lines: the only lines between panels, marking where they can be resized. -->
+  <Style Selector="GridSplitter">
+    <Setter Property="Background" Value="{DynamicResource SplitterIdleBrush}" />
+    <Setter Property="MinWidth" Value="4" />
+    <Setter Property="MinHeight" Value="4" />
   </Style>
-  <Style Selector="ProportionalStackPanelSplitter:pointerover">
-    <Setter Property="Background" Value="{DynamicResource DockSplitterHoverBrush}" />
-  </Style>
-  <!-- Held for the whole drag: the pointer slips off the thin handle while it catches up, which
-       would otherwise flicker the hover colour. -->
-  <Style Selector="ProportionalStackPanelSplitter:pressed">
-    <Setter Property="Background" Value="{DynamicResource DockSplitterHoverBrush}" />
+  <Style Selector="GridSplitter:pointerover">
+    <Setter Property="Background" Value="{DynamicResource SplitterHoverBrush}" />
   </Style>
 
-  <!-- A tab whose panel got new content while hidden shows a white dot (Dock's "modified"
-       indicator, a * by default); bringing the tab forward clears it. -->
-  <Style Selector="dockCtl|DocumentControl">
-    <Setter Property="ModifiedTemplate">
-      <DataTemplate DataType="dockCore:IDockable">
-        <Ellipse Width="6" Height="6" Fill="{DynamicResource TabModifiedDotBrush}" VerticalAlignment="Center" Margin="2,0,4,0" />
-      </DataTemplate>
-    </Setter>
-  </Style>
-  <Style Selector="dockCtl|ToolControl">
-    <Setter Property="ModifiedTemplate">
-      <DataTemplate DataType="dockCore:IDockable">
-        <Ellipse Width="6" Height="6" Fill="{DynamicResource TabModifiedDotBrush}" VerticalAlignment="Center" Margin="2,0,4,0" />
-      </DataTemplate>
-    </Setter>
-  </Style>
-
-  <!-- Floating panel windows use the app icon. -->
-  <Style Selector="dockCtl|HostWindow">
-    <Setter Property="Icon" Value="/Assets/mmucs.ico" />
-  </Style>
-  <!-- In a floating window a viewer's tab strip is the title bar (see Controls/FloatingHostWindow.cs). -->
-  <Style Selector="dockCtl|HostWindow dockCtl|DocumentTabStrip">
-    <Setter Property="EnableWindowDrag" Value="True" />
-  </Style>
-  <!-- Docked panels close from their header menu; the close button is for floating windows. -->
-  <!-- (Its visibility is set in the template, which a style can't override, so it's shrunk away.) -->
-  <Style Selector="dockCtl|ToolChromeControl:not(:floating) /template/ Button#PART_CloseButton">
-    <Setter Property="MaxWidth" Value="0" />
-    <Setter Property="Margin" Value="0" />
+  <!-- Panel tabs (the main window's columns, the Costume viewer's lists): compact headers. -->
+  <Style Selector="TabControl.panels">
     <Setter Property="Padding" Value="0" />
-    <Setter Property="IsHitTestVisible" Value="False" />
+  </Style>
+  <Style Selector="TabControl.panels > TabItem">
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="MinHeight" Value="26" />
+    <Setter Property="Padding" Value="10,0" />
+    <Setter Property="Margin" Value="0" />
+    <Setter Property="Foreground" Value="{DynamicResource SubtleTextBrush}" />
+  </Style>
+  <Style Selector="TabControl.panels > TabItem:pointerover /template/ Border#PART_LayoutRoot">
+    <Setter Property="Background" Value="{DynamicResource TabHoverBackgroundBrush}" />
+  </Style>
+  <Style Selector="TabControl.panels > TabItem:selected /template/ Border#PART_LayoutRoot">
+    <Setter Property="Background" Value="{DynamicResource TabActiveBackgroundBrush}" />
+  </Style>
+  <Style Selector="TabControl.panels > TabItem:selected">
+    <Setter Property="Foreground" Value="{DynamicResource TabSelectedForegroundBrush}" />
+  </Style>
+  <Style Selector="TabControl.panels > TabItem /template/ Border#PART_SelectedPipe">
+    <Setter Property="Background" Value="{DynamicResource TabActiveIndicatorBrush}" />
+  </Style>
+  <!-- A main window panel's tab: its title, and a white dot while it got new content behind another tab. -->
+  <Style Selector="TabControl.main > TabItem">
+    <Setter Property="HeaderTemplate">
+      <DataTemplate DataType="vm:PanelItem">
+        <StackPanel Orientation="Horizontal" Spacing="5">
+          <TextBlock Text="{Binding Title}" VerticalAlignment="Center" />
+          <Ellipse Width="6" Height="6" Fill="{DynamicResource TabModifiedDotBrush}" VerticalAlignment="Center"
+                   IsVisible="{Binding IsUpdated}" />
+        </StackPanel>
+      </DataTemplate>
+    </Setter>
   </Style>
 
   <!-- Panel chrome. -->

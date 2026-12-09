@@ -13,11 +13,6 @@ public partial class App : Application
     public override void Initialize()
     {
         AvaloniaXamlLoader.Load(this);
-        Controls.DockCollapseBehavior.Install();
-        Controls.ToolTabPlacement.Install();
-        // A floating viewer dragged by its tab strip can dock anywhere in the main window, like a floating
-        // tool panel (Dock's default only offers other tab strips and title bars).
-        Dock.Settings.DockSettings.DocumentWindowDragScope = Dock.Settings.WindowDragDockScope.FullWindow;
     // #if DEBUG
     //     this.AttachDeveloperTools();
     // #endif
@@ -33,7 +28,7 @@ public partial class App : Application
         {
             var vm = new MainWindowViewModel();
             desktop.MainWindow = new MainWindow { DataContext = vm };
-            // Without this, open floating panel windows would keep the process alive after the
+            // Without this, open tool windows (media player, game) would keep the process alive after the
             // main window closes.
             desktop.ShutdownMode = ShutdownMode.OnMainWindowClose;
 

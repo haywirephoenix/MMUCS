@@ -1,8 +1,5 @@
 <Application xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:dockTheme="using:Dock.Avalonia.Themes.Fluent"
-             xmlns:local="using:MMUCS.Desktop"
-             xmlns:views="using:MMUCS.Desktop.Views"
              x:Class="MMUCS.Desktop.App"
              RequestedThemeVariant="Dark">
   <Application.Resources>
@@ -13,18 +10,9 @@
     </ResourceDictionary>
   </Application.Resources>
 
-  <!-- Panel content for each dockable. App-level so floating (host) windows resolve them too. -->
-  <Application.DataTemplates>
-    <!-- One long-lived view each for the Costume, Object and Room viewers, which host their own docking areas (see ViewerViewTemplate). -->
-    <views:ViewerViewTemplate />
-    <!-- Every other panel (see ViewLocator). -->
-    <local:ViewLocator />
-  </Application.DataTemplates>
-
   <Application.Styles>
     <FluentTheme DensityStyle="Compact" />
-    <dockTheme:DockFluentTheme />
-    <!-- After the themes, so these override them. -->
+    <!-- After the theme, so these override it. -->
     <StyleInclude Source="/Styles/ControlStyles.axaml" />
   </Application.Styles>
 </Application>

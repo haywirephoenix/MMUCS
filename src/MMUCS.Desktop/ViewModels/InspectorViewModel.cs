@@ -1,6 +1,5 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
-using MMUCS.Desktop.ViewModels.Docking;
 
 namespace MMUCS.Desktop.ViewModels;
 
@@ -30,20 +29,31 @@ public sealed partial class InspectorViewModel : ObservableObject
     /// <summary>Viewer section open (saved).</summary>
     [ObservableProperty] public partial bool IsViewerExpanded { get; set; } = true;
 
-    /// <summary>The viewer shown (Costume or Object); null when the selection has nothing to view.</summary>
-    [ObservableProperty] public partial ViewerDock Content { get; set; }
+    /// <summary>Hex section open (saved).</summary>
+    [ObservableProperty] public partial bool IsHexExpanded { get; set; }
+
+    /// <summary>What the Hex section shows: the selected block's bytes, from the main view model.</summary>
+    public MainWindowViewModel HexSource { get; init; }
+
+    /// <summary>The viewer shown (the Costume or Object viewer's view model); null when the selection has nothing to view.</summary>
+    [ObservableProperty] public partial object Content { get; set; }
 
     public bool IsEmpty => Content == null;
 
     /// <summary>The viewer section's title: "Costume" or "Object".</summary>
-    public string ContentTitle => Content?.Factory.Name;
+    public string ContentTitle => Content switch
+    {
+        AkosViewModel => "Costume",
+        ObjectImageViewModel => "Object",
+        _ => null,
+    };
 
     /// <summary>What the empty viewer area says.</summary>
     public string Hint => Metadata.Count == 0
         ? "Pick a costume or an object to inspect it here."
         : "Nothing to preview for this block.";
 
-    partial void OnContentChanged(ViewerDock value)
+    partial void OnContentChanged(object value)
     {
         OnPropertyChanged(nameof(IsEmpty));
         OnPropertyChanged(nameof(ContentTitle));

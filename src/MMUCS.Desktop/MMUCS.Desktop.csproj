@@ -16,8 +16,6 @@
 
   <ItemGroup>
     <AvaloniaResource Include="Assets\**" />
-    <!-- The default panel layout (Layout > Reset, first run). -->
-    <EmbeddedResource Include="Layouts\layout.default.json" LogicalName="layout.default.json" />
     <!-- Typefaces offered in the media player for trying other fonts on cutscene text (with their licences). -->
     <None Include="..\..\assets\fonts\**" LinkBase="fonts" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
@@ -29,9 +27,6 @@
     <PackageReference Include="Avalonia.Fonts.Inter" Version="12.1.6" />
     <PackageReference Include="AvaloniaUI.DiagnosticsSupport" Version="2.2.3" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
-    <PackageReference Include="Dock.Avalonia" Version="12.1.5" />
-    <PackageReference Include="Dock.Avalonia.Themes.Fluent" Version="12.1.5" />
-    <PackageReference Include="Dock.Model.Mvvm" Version="12.1.5" />
   </ItemGroup>
 
   <ItemGroup>

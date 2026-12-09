@@ -12,14 +12,13 @@ using CommunityToolkit.Mvvm.Input;
 using MMUCS.Core.Diagnostics;
 using MMUCS.Core.Scumm;
 using MMUCS.Desktop.ViewModels;
-using MMUCS.Desktop.ViewModels.Docking;
 
 namespace MMUCS.Desktop.Views;
 
 public partial class MainWindow : Window
 {
     private NativeMenu _recentMenu;
-    private readonly System.Collections.Generic.Dictionary<string, NativeMenuItem> _panelItems = [];
+    private readonly System.Collections.Generic.List<(NativeMenuItem Item, Func<bool> IsOpen)> _toggleItems = [];
     private PixelPoint _normalPosition;
     private Size _normalSize;
     private bool _placementApplied;
@@ -39,6 +38,7 @@ public partial class MainWindow : Window
         Closing += (_, _) =>
         {
             _autosave?.Stop();
+            RememberColumnWidths();
             Vm?.SaveLayout(CurrentPlacement());
         };
     }
@@ -115,29 +115,53 @@ public partial class MainWindow : Window
         _autosave = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
         _autosave.Tick += (_, _) => Vm?.SaveLayout(CurrentPlacement());
         _autosave.Start();
+    }
 
-        // Floating panel windows restored onto a monitor that's no longer attached come back over
-        // the main window instead.
-        if (Vm?.Layout?.Windows == null)
+    // ── Columns ──────────────────────────────────────────────────────────────
+
+    /// <summary>Sizes the side columns from the layout; a column with no panel shown folds away with its splitter.</summary>
+    private void ApplyColumns()
+    {
+        var panels = Vm?.Panels;
+        if (panels == null)
         {
             return;
         }
 
-        int offset = 0;
-        foreach (var w in Vm.Layout.Windows)
+        var cols = Columns.ColumnDefinitions;
+        cols[0].Width = panels.IsLeftShown ? new GridLength(panels.LeftWidth) : new GridLength(0);
+        cols[4].Width = panels.IsRightShown ? new GridLength(panels.RightWidth) : new GridLength(0);
+        LeftColumn.IsVisible = LeftSplitter.IsVisible = panels.IsLeftShown;
+        RightColumn.IsVisible = RightSplitter.IsVisible = panels.IsRightShown;
+    }
+
+    /// <summary>Keeps the side columns' widths after a splitter drag (saved with the layout).</summary>
+    private void RememberColumnWidths()
+    {
+        var panels = Vm?.Panels;
+        if (panels == null)
         {
-            if (w.Host is not Window host)
-            {
-                continue;
-            }
+            return;
+        }
 
-            if (IsOnScreen(host.Position))
-            {
-                continue;
-            }
+        var cols = Columns.ColumnDefinitions;
+        if (panels.IsLeftShown && cols[0].ActualWidth > 0)
+        {
+            panels.LeftWidth = cols[0].ActualWidth;
+        }
 
-            offset += 30;
-            host.Position = new PixelPoint(Position.X + 80 + offset, Position.Y + 80 + offset);
+        if (panels.IsRightShown && cols[4].ActualWidth > 0)
+        {
+            panels.RightWidth = cols[4].ActualWidth;
+        }
+    }
+
+    private void OnPanelsChanged(object sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(PanelLayout.IsLeftShown) or nameof(PanelLayout.IsRightShown)
+            or nameof(PanelLayout.LeftWidth) or nameof(PanelLayout.RightWidth))
+        {
+            ApplyColumns();
         }
     }
 
@@ -152,6 +176,10 @@ public partial class MainWindow : Window
         }
 
         ApplyPlacement(vm.SavedMainWindow);
+        vm.Panels.PropertyChanged += OnPanelsChanged;
+        LeftSplitter.DragCompleted += (_, _) => RememberColumnWidths();
+        RightSplitter.DragCompleted += (_, _) => RememberColumnWidths();
+        ApplyColumns();
         BuildMenu();
         vm.RecentFiles.CollectionChanged += (_, _) => RebuildRecentMenu();
         vm.PropertyChanged += OnVmPropertyChanged;
@@ -204,10 +232,10 @@ public partial class MainWindow : Window
             file.Items.Add(Item("Exit", new RelayCommand(Close)));
         }
 
-        // Window: a checkbox per panel, ticked while it is placed (docked or floating). Unticking
-        // hides it; ticking brings it back, e.g. after closing a floating panel's window.
+        // Window: a checkbox per panel, ticked while it is shown. Unticking hides it; ticking brings it back.
+        // Costume, Object, Metadata and Hex are Inspector sections: they fold and unfold there.
         var window = new NativeMenu();
-        void PanelItem(string id, string title, Key? key = null)
+        void Toggle(string title, Action toggle, Func<bool> isOpen, Key? key, Action shortcut)
         {
             var item = new NativeMenuItem(title)
             {
@@ -216,26 +244,30 @@ public partial class MainWindow : Window
             };
             item.Command = new RelayCommand(() =>
             {
-                Vm.TogglePanel(id);
-                item.IsChecked = Vm.IsPanelOpen(id);
+                toggle();
+                item.IsChecked = isOpen();
             });
-            _panelItems[id] = item;
+            _toggleItems.Add((item, isOpen));
             window.Items.Add(item);
-            // The shortcut shows a viewer (it doesn't hide one that's already open).
             if (key is { } gesture && !OperatingSystem.IsMacOS())
             {
-                KeyBindings.Add(new KeyBinding { Gesture = Shortcut(gesture), Command = new RelayCommand(() => Vm.ShowPanel(id)) });
+                KeyBindings.Add(new KeyBinding { Gesture = Shortcut(gesture), Command = new RelayCommand(shortcut) });
             }
         }
-        PanelItem(MmucsDockFactory.RoomId, "Room", Key.D1);
-        PanelItem(MmucsDockFactory.CostumeId, "Costume", Key.D2);
-        PanelItem(MmucsDockFactory.ObjectId, "Object", Key.D4);
-        PanelItem(MmucsDockFactory.ScriptId, "Script", Key.D3);
-        PanelItem(MmucsDockFactory.InspectorId, "Inspector", Key.D5);
+        // A panel's shortcut shows it (it doesn't hide one that's already open); a section's folds it too.
+        void PanelItem(string id, string title, Key? key = null) =>
+            Toggle(title, () => Vm.TogglePanel(id), () => Vm.IsPanelOpen(id), key, () => Vm.ShowPanel(id));
+        void SectionItem(string section, string title, Key? key = null) =>
+            Toggle(title, () => Vm.ToggleSection(section), () => Vm.IsSectionOpen(section), key, () => Vm.ToggleSection(section));
+        PanelItem(PanelLayout.RoomId, "Room", Key.D1);
+        PanelItem(PanelLayout.ScriptId, "Script", Key.D3);
+        PanelItem(PanelLayout.InspectorId, "Inspector", Key.D5);
+        PanelItem(PanelLayout.BlocksId, "Blocks");
         window.Items.Add(new NativeMenuItemSeparator());
-        PanelItem(MmucsDockFactory.BlocksId, "Blocks");
-        PanelItem(MmucsDockFactory.MetadataId, "Metadata");
-        PanelItem(MmucsDockFactory.HexId, "Hex");
+        SectionItem(MainWindowViewModel.CostumeSection, "Costume", Key.D2);
+        SectionItem(MainWindowViewModel.ObjectSection, "Object", Key.D4);
+        SectionItem(MainWindowViewModel.MetadataSection, "Metadata");
+        SectionItem(MainWindowViewModel.HexSection, "Hex");
         window.Items.Add(new NativeMenuItemSeparator());
         window.Items.Add(Item("Media player", new RelayCommand(ShowMediaPlayer), Shortcut(Key.M)));
         window.Items.Add(Item("Game", new RelayCommand(ShowGameWindow), Shortcut(Key.G)));
@@ -243,22 +275,8 @@ public partial class MainWindow : Window
         window.Items.Add(_moddingToolsItem);
         window.Opening += (_, _) => UpdatePanelItems();
 
-        // Layout templates will join this menu later.
         var layout = new NativeMenu();
         layout.Items.Add(Item("Reset to default", new RelayCommand(Vm.ResetLayout)));
-        layout.Items.Add(new NativeMenuItemSeparator());
-        var headers = new NativeMenuItem("Show viewer panel headers")
-        {
-            ToggleType = MenuItemToggleType.CheckBox,
-            IsChecked = Vm.ShowViewerPanelHeaders,
-            ToolTip = "Title bars and Preview tabs inside the Room, Costume and Object viewers: show them to drag those panels around",
-        };
-        headers.Command = new RelayCommand(() =>
-        {
-            Vm.ShowViewerPanelHeaders = !Vm.ShowViewerPanelHeaders;
-            headers.IsChecked = Vm.ShowViewerPanelHeaders;
-        });
-        layout.Items.Add(headers);
 
         var menu = new NativeMenu();
         menu.Items.Add(new NativeMenuItem("File") { Menu = file });
@@ -317,12 +335,12 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>Ticks the Window menu's panels that are placed (a closed floating window unticks its panel).</summary>
+    /// <summary>Ticks the Window menu's panels that are shown and Inspector sections that are open.</summary>
     private void UpdatePanelItems()
     {
-        foreach (var (id, item) in _panelItems)
+        foreach (var (item, isOpen) in _toggleItems)
         {
-            item.IsChecked = Vm.IsPanelOpen(id);
+            item.IsChecked = isOpen();
         }
     }
 
@@ -347,7 +365,7 @@ public partial class MainWindow : Window
         bool cmd = e.KeyModifiers.HasFlag(OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control);
         if (e.Key == Key.F && cmd)
         {
-            Vm.ShowPanel(MmucsDockFactory.BlocksId);
+            Vm.ShowPanel(PanelLayout.BlocksId);
             Vm.RequestFilterFocus();
             e.Handled = true;
         }

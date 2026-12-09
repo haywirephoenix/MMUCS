@@ -1,19 +1,12 @@
-<!-- App-wide resources. App resources take precedence over the Dock theme's, so keys here (and in
-     Colors.axaml) that match Dock's replace its defaults. -->
+<!-- App-wide resources. -->
 <ResourceDictionary xmlns="https://github.com/avaloniaui"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
   <ResourceDictionary.MergedDictionaries>
     <!-- Every colour, by name. -->
     <ResourceInclude Source="/Styles/Colors.axaml" />
-    <!-- Drop targets as invisible edge zones instead of icons. -->
-    <ResourceInclude Source="/Styles/DockTargets.axaml" />
     <!-- The viewers' shared preview panel (toolbar, canvas, overlay, footer). -->
     <ResourceInclude Source="/Styles/ViewerPreview.axaml" />
   </ResourceDictionary.MergedDictionaries>
 
   <FontFamily x:Key="MonoFont">Cascadia Mono, Consolas, Menlo, DejaVu Sans Mono, monospace</FontFamily>
-
-  <!-- Dock layout overrides (colours for these are in Colors.axaml). -->
-  <Thickness x:Key="DockDocumentContentBorderThickness">0</Thickness>
-  <x:Boolean x:Key="DockDocumentTabStripSeparatorVisible">False</x:Boolean>
 </ResourceDictionary>

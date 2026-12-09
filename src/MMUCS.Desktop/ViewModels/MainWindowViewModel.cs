@@ -10,9 +10,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using MMUCS.Core.Diagnostics;
 using MMUCS.Core.Scumm;
-using Dock.Model.Controls;
 using MMUCS.Desktop.Services;
-using MMUCS.Desktop.ViewModels.Docking;
 
 namespace MMUCS.Desktop.ViewModels;
 
@@ -65,18 +63,16 @@ public sealed partial class MainWindowViewModel : ObservableObject
     /// <summary>The selected block's metadata, over the viewer for it (a costume or an object image).</summary>
     public InspectorViewModel Inspector { get; }
 
-    /// <summary>Docking layout: panels are views over this view model (see Docking/DockLayout.cs).</summary>
-    public MmucsDockFactory DockFactory { get; }
-    [ObservableProperty] public partial IRootDock Layout { get; set; }
+    /// <summary>Which panels are shown, which tab is in front, and the splitter positions.</summary>
+    public PanelLayout Panels { get; } = new();
 
     /// <summary>Main window position/size from the last run (null on first run).</summary>
     public WindowPlacement SavedMainWindow { get; }
 
-    /// <summary>Persists the panel layout, floating windows and main window placement.</summary>
-    public void SaveLayout(WindowPlacement mainWindow) => DockLayoutStore.Save(Layout, mainWindow, DockFactory.HiddenIn,
-        Costume.ViewerLayout, Room.ViewerLayout, ObjectImage.ViewerLayout);
+    /// <summary>Persists the panel layout and main window placement.</summary>
+    public void SaveLayout(WindowPlacement mainWindow) => Panels.Save(mainWindow);
 
-    /// <summary>Raised by Ctrl+F; the Blocks panel focuses its filter box wherever it is docked.</summary>
+    /// <summary>Raised by Ctrl+F; the Blocks panel focuses its filter box.</summary>
     public event Action FocusFilterRequested;
     public void RequestFilterFocus() => FocusFilterRequested?.Invoke();
 
@@ -100,21 +96,24 @@ public sealed partial class MainWindowViewModel : ObservableObject
         TreeOptions.ColorizeTags = Settings.ColorizeTags;
         TreeOptions.PropertyChanged += (_, e) => OnTreeOptionChanged(e.PropertyName);
 
-        ViewerDock.ShowHeaders = Settings.ShowViewerPanelHeaders;
         Inspector = new InspectorViewModel(Metadata)
         {
             IsMetadataExpanded = Settings.InspectorMetadataExpanded,
             IsViewerExpanded = Settings.InspectorViewerExpanded,
+            IsHexExpanded = Settings.InspectorHexExpanded,
+            HexSource = this,
         };
         Inspector.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName is not (nameof(InspectorViewModel.IsMetadataExpanded) or nameof(InspectorViewModel.IsViewerExpanded)))
+            if (e.PropertyName is not (nameof(InspectorViewModel.IsMetadataExpanded) or nameof(InspectorViewModel.IsViewerExpanded)
+                or nameof(InspectorViewModel.IsHexExpanded)))
             {
                 return;
             }
 
             Settings.InspectorMetadataExpanded = Inspector.IsMetadataExpanded;
             Settings.InspectorViewerExpanded = Inspector.IsViewerExpanded;
+            Settings.InspectorHexExpanded = Inspector.IsHexExpanded;
             Settings.Save();
         };
         Inspector.Position.IsExpanded = Settings.InspectorPositionExpanded;
@@ -139,22 +138,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
         // The Room viewer's move tool drags the mod image, or the mod cel in place, the Position shows.
         Room.MoveRequested += (dx, dy) => { if (Room.MovableObject != null || Room.MoveLiveCostume) Inspector.Position.MoveBy(dx, dy); };
         Room.ObjectStateShown += obj => { if (ReferenceEquals(obj, Room.SelectedObject)) UpdatePosition(); };
-        DockFactory = new MmucsDockFactory(this);
-        var saved = DockLayoutStore.Read();
+        PanelLayout.Current = Panels;
+        var saved = PanelLayout.Read();
         SavedMainWindow = saved?.MainWindow;
-        Layout = DockLayoutStore.TryRestore(DockFactory, saved) ?? DockFactory.CreateLayout();
-        Costume.ViewerLayout.Restore(saved?.Costume);
-        Room.ViewerLayout.Restore(saved?.Room);
-        ObjectImage.ViewerLayout.Restore(saved?.Object);
-        DockFactory.InitLayout(Layout);
-        DockFactory.PlaceNewPanel(MmucsDockFactory.ObjectId, MmucsDockFactory.CostumeId, Layout);
-        DockFactory.AdoptInspector(Layout);
+        Panels.Apply(saved);
 
-        DockFactory.ActiveDockableChanged += (_, e) => { if (e.Dockable is { IsModified: true } d) { d.IsModified = false; } };
         Room.BlockFocusRequested += RevealFromViewer;
         // The Object viewer follows the room's selection, and the Inspector shows what the selection is:
-        // a costume or an object image. (Where the Costume and Object panels are open and share a dock,
-        // they still swap places.)
+        // a costume or an object image. (Where the Costume and Object tabs are shown, they still swap places.)
         Room.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(RoomViewModel.SelectedObjectItem) && Room.SelectedObjectItem != null)
@@ -233,15 +224,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
         };
     }
 
-    partial void OnSelectedViewerIndexChanged(int value) => DockFactory.Activate(
+    partial void OnSelectedViewerIndexChanged(int value) => Panels.Activate(
         (ViewerTab)value switch
         {
-            ViewerTab.Costume => MmucsDockFactory.CostumeId,
-            ViewerTab.Script => MmucsDockFactory.ScriptId,
-            _ => MmucsDockFactory.RoomId,
-        }, Layout);
+            ViewerTab.Costume => null, // shown in the Inspector
+            ViewerTab.Script => PanelLayout.ScriptId,
+            _ => PanelLayout.RoomId,
+        });
 
-    /// <summary>Brings a panel (by dock id) to the front.</summary>
     /// <summary>
     /// Brings a viewer forward. The index alone isn't enough: a tab clicked by hand doesn't change
     /// it, so setting the same value again wouldn't switch back.
@@ -258,59 +248,63 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
     }
 
-    /// <summary>Brings a panel to the front, putting it back first if it was hidden or its window closed.</summary>
-    public void ShowPanel(string id) => DockFactory.ShowPanel(id, Layout);
+    /// <summary>Shows a panel (if hidden) and brings its tab to the front.</summary>
+    public void ShowPanel(string id) => Panels.Show(id);
 
-    public bool IsPanelOpen(string id) => MmucsDockFactory.IsPanelOpen(id, Layout);
+    public bool IsPanelOpen(string id) => Panels.IsShown(id);
 
-    /// <summary>Hides a placed panel, or puts a hidden one back.</summary>
-    public void TogglePanel(string id)
+    /// <summary>Hides a shown panel, or shows a hidden one.</summary>
+    public void TogglePanel(string id) => Panels.Toggle(id);
+
+    // ── Inspector sections (Window menu) ──
+
+    public const string CostumeSection = "Costume", ObjectSection = "Object", MetadataSection = "Metadata", HexSection = "Hex";
+
+    /// <summary>Whether an Inspector section is on screen: the Inspector shown and the section open (Costume / Object: showing that viewer).</summary>
+    public bool IsSectionOpen(string section) => Panels.IsShown(PanelLayout.InspectorId) && section switch
     {
-        if (IsPanelOpen(id))
+        MetadataSection => Inspector.IsMetadataExpanded,
+        HexSection => Inspector.IsHexExpanded,
+        CostumeSection => Inspector.IsViewerExpanded && ReferenceEquals(Inspector.Content, Costume),
+        ObjectSection => Inspector.IsViewerExpanded && ReferenceEquals(Inspector.Content, ObjectImage),
+        _ => false,
+    };
+
+    /// <summary>
+    /// Folds an Inspector section that's on screen, or opens it (showing the Inspector if it's hidden). Costume
+    /// and Object share the viewer section: opening one shows its viewer there, if it has something loaded.
+    /// </summary>
+    public void ToggleSection(string section)
+    {
+        bool open = !IsSectionOpen(section);
+        if (open)
         {
-            DockFactory.HidePanel(id, Layout);
+            Panels.Show(PanelLayout.InspectorId);
         }
-        else
+
+        switch (section)
         {
-            ShowPanel(id);
+            case MetadataSection:
+                Inspector.IsMetadataExpanded = open;
+                break;
+            case HexSection:
+                Inspector.IsHexExpanded = open;
+                break;
+            case CostumeSection or ObjectSection:
+                if (open)
+                {
+                    if (section == CostumeSection && Costume.HasCostume) Inspect(Costume);
+                    else if (section == ObjectSection && ObjectImage.Object != null) Inspect(ObjectImage);
+                }
+                Inspector.IsViewerExpanded = open;
+                break;
         }
     }
 
-    /// <summary>Shows or hides the title bars and Preview tabs inside the viewers (saved).</summary>
-    public bool ShowViewerPanelHeaders
-    {
-        get => ViewerDock.ShowHeaders;
-        set
-        {
-            if (ViewerDock.ShowHeaders == value)
-            {
-                return;
-            }
-
-            ViewerDock.ShowHeaders = value;
-            Settings.ShowViewerPanelHeaders = value;
-            Settings.Save();
-            OnPropertyChanged();
-        }
-    }
-
-    /// <summary>Closes floating windows and rebuilds the default arrangement.</summary>
+    /// <summary>Back to the default panels and sizes.</summary>
     public void ResetLayout()
     {
-        if (Layout?.Windows != null)
-        {
-            foreach (var w in Layout.Windows.ToList())
-            {
-                w.Exit();
-            }
-        }
-
-        var layout = DockFactory.CreateLayout();
-        DockFactory.InitLayout(layout);
-        Layout = layout;
-        Costume.ViewerLayout.Reset();
-        Room.ViewerLayout.Reset();
-        ObjectImage.ViewerLayout.Reset();
+        Panels.Reset();
         OnSelectedViewerIndexChanged(SelectedViewerIndex);
     }
 
@@ -763,7 +757,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Room.MovableObject = null;
         Room.MoveLiveCostume = _positionIsModCel = false;
 
-        if (ReferenceEquals(Inspector.Content, Costume.ViewerLayout) && Costume.Akos != null && Costume.SelectedCel is { } cel)
+        if (ReferenceEquals(Inspector.Content, Costume) && Costume.Akos != null && Costume.SelectedCel is { } cel)
         {
             int number = cel.Index;
             var costume = Costume.Akos; // a change put back after another costume loaded leaves that one alone
@@ -792,7 +786,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             return;
         }
 
-        if (ReferenceEquals(Inspector.Content, ObjectImage.ViewerLayout) && Room.SelectedObject is { ImageCount: > 0 } obj)
+        if (ReferenceEquals(Inspector.Content, ObjectImage) && Room.SelectedObject is { ImageCount: > 0 } obj)
         {
             if (Room.ModImageOf(obj) is { } image)
             {
@@ -822,7 +816,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     /// Shows a viewer in the Inspector, or none for a selection with nothing to view (without taking
     /// focus; its tab gets a dot when it's behind another).
     /// </summary>
-    private void Inspect(ViewerDock viewer)
+    private void Inspect(object viewer)
     {
         if (ReferenceEquals(Inspector.Content, viewer))
         {
@@ -832,7 +826,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Inspector.Content = viewer;
         if (viewer != null)
         {
-            MarkUpdated(MmucsDockFactory.InspectorId);
+            MarkUpdated(PanelLayout.InspectorId);
         }
     }
 
@@ -842,15 +836,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
         var item = Room.SelectedObjectItem;
         if (item?.Costume != null)
         {
-            Inspect(Costume.ViewerLayout);
-            DockFactory.BringForwardOver(MmucsDockFactory.CostumeId, MmucsDockFactory.ObjectId, Layout);
+            Inspect(Costume);
         }
         else if (item?.Object.ImageCount > 0)
         {
             _ = ObjectImage.LoadAsync(item.Object);
-            MarkUpdated(MmucsDockFactory.ObjectId);
-            Inspect(ObjectImage.ViewerLayout);
-            DockFactory.BringForwardOver(MmucsDockFactory.ObjectId, MmucsDockFactory.CostumeId, Layout);
+            Inspect(ObjectImage);
         }
         else
         {
@@ -861,20 +852,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
     // ── Tab update dots ───────────────────────────────────────────────────────
 
     /// <summary>
-    /// Marks a viewer's tab when it was given new content while another tab is in front (Dock draws
-    /// IsModified as a dot on the tab); bringing the tab forward clears it.
+    /// Marks a viewer's tab when it was given new content while another tab is in front (drawn as a
+    /// dot on the tab); bringing the tab forward clears it.
     /// </summary>
     private void MarkUpdated(string panelId)
     {
         // Checked after the routing finishes: the viewer may be brought to the front right after loading.
-        Dispatcher.UIThread.Post(() =>
-        {
-            if (MmucsDockFactory.FindPanel(panelId, Layout) is { } panel && panel.Owner is Dock.Model.Core.IDock owner
-                && !ReferenceEquals(owner.ActiveDockable, panel))
-            {
-                panel.IsModified = true;
-            }
-        }, DispatcherPriority.Background);
+        Dispatcher.UIThread.Post(() => Panels.MarkUpdated(panelId), DispatcherPriority.Background);
     }
 
     partial void OnSelectedNodeChanged(BlockNodeViewModel value)
@@ -919,8 +903,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         if (akos != null)
         {
             _ = Costume.LoadAsync(akos);
-            MarkUpdated(MmucsDockFactory.CostumeId);
-            Inspect(Costume.ViewerLayout);
+            Inspect(Costume);
             return;
         }
         // An object image is inspected through the room's selection (below, or by the Room viewer that
@@ -943,14 +926,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
         if (Script.ShowRoom(b))
         {
-            MarkUpdated(MmucsDockFactory.ScriptId); // the Script viewer lists the selected room's scripts
+            MarkUpdated(PanelLayout.ScriptId); // the Script viewer lists the selected room's scripts
         }
 
         if ((b.Tag == ScummTag.LFLF || b.FindParent(ScummTag.LFLF) != null) && RoomModel.TryCreate(b, out var room))
         {
             if (!ReferenceEquals(_lastRoom, room.Lflf))
             {
-                MarkUpdated(MmucsDockFactory.RoomId);
+                MarkUpdated(PanelLayout.RoomId);
             }
 
             _lastRoom = room.Lflf;

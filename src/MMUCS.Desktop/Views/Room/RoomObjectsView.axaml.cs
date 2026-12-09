@@ -28,7 +28,7 @@ public partial class RoomObjectsView : UserControl
         ObjectList.SelectionChanged += OnObjectListSelectionChanged;
     }
 
-    // Re-docking the panel unloads and reloads the view: listen only while it is on screen.
+    // Switching tabs unloads and reloads the view: listen only while it is on screen.
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);

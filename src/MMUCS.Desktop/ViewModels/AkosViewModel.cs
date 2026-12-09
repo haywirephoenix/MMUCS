@@ -164,10 +164,6 @@ public sealed partial class AkosViewModel : ObservableObject
 
     public ObservableCollection<CelItem> Cels { get; } = [];
 
-    /// <summary>The viewer's own panels (Cels, Preview, Chores, Resolved palette).</summary>
-    public Docking.ViewerDock ViewerLayout { get; }
-
-    public AkosViewModel() => ViewerLayout = new Docking.ViewerDock(new Docking.CostumeDockFactory(this));
     public ObservableCollection<ChoreNode> Chores { get; } = [];
     public IReadOnlyList<CelViewMode> Modes { get; } = Enum.GetValues<CelViewMode>();
 

@@ -5,49 +5,43 @@ using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Templates;
 using Avalonia.VisualTree;
-using Dock.Avalonia.Controls;
-using MMUCS.Desktop.ViewModels.Docking;
+using MMUCS.Desktop.ViewModels;
+using MMUCS.Desktop.Views.Costume;
+using MMUCS.Desktop.Views.ObjectImage;
+using MMUCS.Desktop.Views.Room;
 
 namespace MMUCS.Desktop.Views;
 
 /// <summary>
-/// Shows each viewer that has its own docking area (Costume, Object, Room) with one long-lived
-/// <see cref="ViewerDockView"/>, instead of a new view each time its tab comes forward. The inner layout
-/// can only be shown by one DockControl: a second view of it comes up empty, or
-/// (after Layout ▸ Reset, while the old view still exists) breaks the window's layout. Reusing one view
-/// keeps the inner dock, and the viewer's scroll and zoom, alive across tab switches, re-docking,
-/// floating and layout resets.
+/// Shows the Costume and Object viewers (in their tabs and in the Inspector) with one long-lived view
+/// each, so the viewer's scroll, zoom and tabs are kept when it moves between the two or its tab comes
+/// forward again.
 /// </summary>
 public sealed class ViewerViewTemplate : IDataTemplate
 {
-    private static readonly ConditionalWeakTable<ViewerDock, ViewerDockView> Views = [];
+    private static readonly ConditionalWeakTable<object, Control> Views = [];
 
-    private static ViewerDock DockOf(object data) => data switch
+    private static Control Create(object data) => data switch
     {
-        ViewerDock d => d, // the Inspector shows a viewer directly
-        CostumeDocument d => d.Main.Costume.ViewerLayout,
-        ObjectDocument d => d.Main.ObjectImage.ViewerLayout,
-        RoomDocument d => d.Main.Room.ViewerLayout,
+        AkosViewModel akos => new CostumeViewerView { DataContext = akos },
+        ObjectImageViewModel obj => new ObjectViewerView { DataContext = obj },
+        RoomViewModel room => new RoomViewerView { DataContext = room },
         _ => null,
     };
 
-    public bool Match(object data) => DockOf(data) != null;
+    public bool Match(object data) => data is AkosViewModel or ObjectImageViewModel or RoomViewModel;
 
     /// <summary>A new host each time; the shared view moves into whichever host is on screen.</summary>
-    public Control Build(object param) =>
-        DockOf(param) is { } dock ? new ViewerViewHost(Views.GetValue(dock, d => new ViewerDockView { DataContext = d })) : null;
+    public Control Build(object param) => Match(param) ? new ViewerViewHost(Views.GetValue(param, Create)) : null;
 }
 
 /// <summary>
-/// Holds a viewer's shared view while it's on screen. Dock presents panel content through deferred
-/// presenters, so clearing an old presenter doesn't free the view at once; hosts hand it over between
-/// themselves instead, synchronously, so it's only ever in one tree. A host in Dock's drag preview
-/// leaves it alone, and one in a floating window takes it once the window is open.
+/// Holds a viewer's shared view while it's on screen. A view can only be in one tree, so the host
+/// attached last takes it from the one that had it.
 /// </summary>
-internal sealed class ViewerViewHost(ViewerDockView view) : Decorator
+internal sealed class ViewerViewHost(Control view) : Decorator
 {
-    private readonly ViewerDockView _view = view;
-    private Window _waitingFor;
+    private readonly Control _view = view;
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
@@ -56,39 +50,13 @@ internal sealed class ViewerViewHost(ViewerDockView view) : Decorator
         Avalonia.Threading.Dispatcher.UIThread.Post(TryTake);
     }
 
-    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
-    {
-        StopWaiting();
-        base.OnDetachedFromVisualTree(e);
-    }
-
     private void TryTake()
     {
-        if (ReferenceEquals(Child, _view))
+        if (ReferenceEquals(Child, _view) || TopLevel.GetTopLevel(this) == null)
         {
             return;
         }
 
-        var top = TopLevel.GetTopLevel(this);
-        if (top == null)
-        {
-            return; // no longer on screen
-        }
-        // Dock's own windows (drag preview, adorners) only show a picture of the panel for a moment.
-        if (top is DragPreviewWindow or DockAdornerWindow || this.FindAncestorOfType<DragPreviewControl>() != null)
-        {
-            return;
-        }
-        // A floating window that isn't open yet: take the view once it is.
-        if (top is Window w && !w.IsVisible)
-        {
-            if (_waitingFor == null)
-            {
-                _waitingFor = w;
-                w.Opened += OnWindowOpened;
-            }
-            return;
-        }
         if (_view.GetVisualParent() is ViewerViewHost previous)
         {
             previous.Child = null;
@@ -102,18 +70,5 @@ internal sealed class ViewerViewHost(ViewerDockView view) : Decorator
         {
             Child = _view;
         }
-    }
-
-    private void OnWindowOpened(object sender, EventArgs e)
-    {
-        StopWaiting();
-        Avalonia.Threading.Dispatcher.UIThread.Post(TryTake);
-    }
-
-    private void StopWaiting()
-    {
-        _waitingFor?.Opened -= OnWindowOpened;
-
-        _waitingFor = null;
     }
 }

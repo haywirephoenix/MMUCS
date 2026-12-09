@@ -1,7 +1,9 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:MMUCS.Desktop.ViewModels"
-        xmlns:dock="using:Dock.Avalonia.Controls"
+        xmlns:views="using:MMUCS.Desktop.Views"
+        xmlns:panels="using:MMUCS.Desktop.Views.Panels"
+        xmlns:room="using:MMUCS.Desktop.Views.Room"
         x:Class="MMUCS.Desktop.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
         Title="{Binding Title}"
@@ -23,8 +25,30 @@
       </Grid>
     </Border>
 
-    <!-- Panels: Blocks | Room / Costume / Script | Metadata over Hex. Drag tabs to rearrange
-         or tear them off into their own windows. -->
-    <dock:DockControl Layout="{Binding Layout}" Margin="2,0,2,2" />
+    <!-- Panels: Blocks | Room / Script | Inspector (Metadata, Position, Costume / Object, Hex). The Window
+         menu shows and hides them; a column with nothing shown folds away (widths set in code-behind). -->
+    <Grid x:Name="Columns" ColumnDefinitions="300,Auto,*,Auto,400" Margin="2,0,2,2">
+      <TabControl Grid.Column="0" x:Name="LeftColumn" Classes="panels main" SelectedIndex="{Binding Panels.LeftIndex}">
+        <TabItem Header="{Binding Panels.Blocks}" IsVisible="{Binding Panels.Blocks.IsShown}">
+          <panels:BlockTreeView />
+        </TabItem>
+      </TabControl>
+
+      <GridSplitter Grid.Column="1" x:Name="LeftSplitter" ResizeDirection="Columns" />
+
+      <TabControl Grid.Column="2" Classes="panels main" SelectedIndex="{Binding Panels.CenterIndex}"
+                  IsVisible="{Binding Panels.IsCenterShown}">
+        <TabItem Header="{Binding Panels.Room}" IsVisible="{Binding Panels.Room.IsShown}">
+          <room:RoomViewerView DataContext="{Binding Room}" />
+        </TabItem>
+        <TabItem Header="{Binding Panels.Script}" IsVisible="{Binding Panels.Script.IsShown}">
+          <panels:ScriptView DataContext="{Binding Script}" />
+        </TabItem>
+      </TabControl>
+
+      <GridSplitter Grid.Column="3" x:Name="RightSplitter" ResizeDirection="Columns" />
+
+      <views:InspectorView Grid.Column="4" x:Name="RightColumn" DataContext="{Binding Inspector}" />
+    </Grid>
   </DockPanel>
 </Window>

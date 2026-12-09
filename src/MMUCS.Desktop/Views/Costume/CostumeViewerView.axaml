@@ -1,0 +1,17 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:MMUCS.Desktop.ViewModels"
+             xmlns:costume="using:MMUCS.Desktop.Views.Costume"
+             x:Class="MMUCS.Desktop.Views.Costume.CostumeViewerView"
+             x:DataType="vm:AkosViewModel">
+  <!-- The Costume viewer: Chores, Cels and Resolved palette as tabs over the Preview. -->
+  <Grid x:Name="Split" RowDefinitions="*,Auto,*">
+    <TabControl Grid.Row="0" Classes="panels">
+      <TabItem Header="Chores"><costume:CostumeChoresView /></TabItem>
+      <TabItem Header="Cels"><costume:CostumeCelsView /></TabItem>
+      <TabItem Header="Resolved palette"><costume:CostumePaletteView /></TabItem>
+    </TabControl>
+    <GridSplitter Grid.Row="1" x:Name="Splitter" ResizeDirection="Rows" />
+    <costume:CostumePreviewView Grid.Row="2" />
+  </Grid>
+</UserControl>

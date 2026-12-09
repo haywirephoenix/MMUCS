@@ -42,12 +42,12 @@ public sealed class AppSettings
     public double ScriptFontSize { get; set; } = 12;
     /// <summary>Costume viewer: also play the chore in the Room viewer.</summary>
     public bool CostumePlayInPlace { get; set; } = true;
-    /// <summary>Title bars and the Preview tab inside the viewers (Layout menu; shown to rearrange their panels).</summary>
-    public bool ShowViewerPanelHeaders { get; set; }
     /// <summary>The Inspector's Metadata section is open.</summary>
     public bool InspectorMetadataExpanded { get; set; } = true;
     /// <summary>The Inspector's Costume / Object section is open.</summary>
     public bool InspectorViewerExpanded { get; set; } = true;
+    /// <summary>The Inspector's Hex section is open.</summary>
+    public bool InspectorHexExpanded { get; set; }
     /// <summary>The Inspector's Position section is open.</summary>
     public bool InspectorPositionExpanded { get; set; } = true;
     /// <summary>The Room viewer's View menu and Objects panel toggle.</summary>

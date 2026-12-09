@@ -265,16 +265,9 @@ public sealed partial class RoomViewModel : ObservableObject
     /// <summary>Whether the Objects side panel is shown (toolbar toggle).</summary>
     [ObservableProperty] public partial bool ShowObjectsPanel { get; set; } = true;
 
-    partial void OnShowObjectsPanelChanged(bool value) => ViewerLayout?.SetPanelShown(Docking.RoomDockFactory.ObjectsId, value);
-
-    /// <summary>The viewer's own panels (Preview, Objects). A new layout keeps the Objects toggle's state.</summary>
-    public Docking.ViewerDock ViewerLayout { get; }
-
     public RoomViewModel()
     {
         ShowModImages = true; // the saved choice is applied after
-        ViewerLayout = new Docking.ViewerDock(new Docking.RoomDockFactory(this));
-        ViewerLayout.LayoutReplaced += () => ViewerLayout.SetPanelShown(Docking.RoomDockFactory.ObjectsId, ShowObjectsPanel);
     }
 
     /// <summary>

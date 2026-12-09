@@ -47,7 +47,7 @@
       </ListBox>
     </DockPanel>
 
-    <GridSplitter Grid.Column="1" ResizeDirection="Columns" Background="{DynamicResource DockSeparatorBrush}" />
+    <GridSplitter Grid.Column="1" ResizeDirection="Columns" />
 
     <!-- Player -->
     <DockPanel Grid.Column="2" Margin="10,8,10,4">
@@ -105,7 +105,7 @@
             <TextBlock Text="{Binding HookText}" Classes="hint" VerticalAlignment="Center" Margin="8,0,0,0" />
           </StackPanel>
           <TextBlock DockPanel.Dock="Top" Text="Events (newest first)" Classes="hint" Margin="0,0,0,4" />
-          <Border BorderBrush="{DynamicResource DockBorderSubtleBrush}" BorderThickness="1" CornerRadius="3">
+          <Border BorderBrush="{DynamicResource SubtleBorderBrush}" BorderThickness="1" CornerRadius="3">
             <ListBox ItemsSource="{Binding Events}" FontFamily="monospace" FontSize="12" Background="Transparent" />
           </Border>
         </DockPanel>

@@ -1,0 +1,13 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:MMUCS.Desktop.ViewModels"
+             xmlns:obj="using:MMUCS.Desktop.Views.ObjectImage"
+             x:Class="MMUCS.Desktop.Views.ObjectImage.ObjectViewerView"
+             x:DataType="vm:ObjectImageViewModel">
+  <!-- The Object viewer: States above the Preview. -->
+  <Grid x:Name="Split" RowDefinitions="*,Auto,*">
+    <obj:ObjectStatesView Grid.Row="0" />
+    <GridSplitter Grid.Row="1" x:Name="Splitter" ResizeDirection="Rows" />
+    <obj:ObjectPreviewView Grid.Row="2" />
+  </Grid>
+</UserControl>
