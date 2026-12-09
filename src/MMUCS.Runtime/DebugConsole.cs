@@ -33,7 +33,7 @@ public sealed class DebugConsole
         _vm = vm;
         _game = game;
         Add("help", "help [command]", "Lists the commands, or says what one does.", Never, Help);
-        Add("room", "room [n]", "Shows the current room, or goes to room n with the ego (its entry code runs).", a => a.Length > 0, Room);
+        Add("room", "room [n [k|doors|scummvm]]", "Shows the current room, or goes to room n as the game does (the ego at a door, or left out of a close-up): k picks the k-th way doors lists; scummvm takes the ego along where it stood.", a => a.Length > 0 && !(a.Length > 1 && a[1].Equals("doors", StringComparison.OrdinalIgnoreCase)), Room);
         Add("actor", "actor [n [x y | costume c | show | hide]]", "Lists the actors in the room, shows actor n, or moves it, dresses it, shows or hides it.", a => a.Length > 1, ActorCommand);
         Add("object", "object [n [state s | owner o | pickup]]", "Lists the room's objects, shows object n, or sets its state or owner, or has the ego pick it up.", a => a.Length > 1, ObjectCommand);
         Add("scripts", "scripts", "Lists the running script slots.", Never, Scripts);
@@ -123,13 +123,97 @@ public sealed class DebugConsole
     {
         var vm = Vm;
         if (args.Length == 0) return $"Room {RoomLine(vm.CurrentRoom)}, {vm.RoomObjects.Count} objects, camera at {vm.CameraX}, {vm.CameraY}.";
-        if (args.Length != 1) throw new UsageException();
+        if (args.Length > 2) throw new UsageException();
         int room = Number(args[0]);
         if (room <= 0 || vm.Scripts.RoomSize(room) == null) return $"There's no room {room}.";
-        // ScummVM's room command: the ego goes along, then the scene starts.
-        if (vm.Actors.Find(vm.State[EngineVars.Ego]) is { Number: > 0 } ego) ego.Room = room;
-        vm.StartScene(room);
-        return $"Went to room {RoomLine(room)}.";
+        var ego = vm.Actors.Find(vm.State[EngineVars.Ego]) is { Number: > 0 } e ? e : null;
+        string how = args.Length > 1 ? args[1].ToLowerInvariant() : "";
+        if (how == "scummvm")
+        {
+            // ScummVM's room command: the ego goes along, wherever it stood, then the scene starts.
+            if (ego != null) ego.Room = room;
+            vm.StartScene(room);
+            return $"Went to room {RoomLine(room)} with the ego where it stood (ScummVM's way).";
+        }
+
+        var entrances = Entrances(vm).Of(room);
+        if (how == "doors")
+        {
+            if (entrances.Count == 0) return $"No code enters room {RoomLine(room)} with constants: room {room} scummvm takes the ego along.";
+            var sb = new StringBuilder($"Ways into room {RoomLine(room)} (room {room} k goes in by the k-th):");
+            for (int i = 0; i < entrances.Count; i++) sb.Append($"\n  {i + 1,2}: {EntranceLine(vm, entrances[i])}");
+            return sb.ToString();
+        }
+
+        RoomEntrance way;
+        if (how != "")
+        {
+            int k = Number(how);
+            if (k < 1 || k > entrances.Count) return $"Room {room} has {entrances.Count} ways in: room {room} doors lists them.";
+            way = entrances[k - 1];
+        }
+        else way = entrances.Count > 0 ? entrances[0] : null;
+
+        if (way == null || (way.WithEgo && ego == null))
+        {
+            if (ego != null) ego.Room = room;
+            vm.StartScene(room);
+            return $"Went to room {RoomLine(room)} with the ego where it stood: no code enters it with constants.";
+        }
+        EnterBy(vm, way, ego);
+        return $"Went to room {RoomLine(room)}: {EntranceLine(vm, way)}.";
+    }
+
+    private RoomEntrances _entrances;
+    private ScriptStore _entrancesOf;
+
+    /// <summary>The game's ways into rooms, read from its code the first time they're asked for.</summary>
+    private RoomEntrances Entrances(ScriptVm vm)
+    {
+        if (_entrancesOf != vm.Scripts)
+        {
+            var objects = vm.State.Objects;
+            _entrances = RoomEntrances.Find(vm.Scripts, o => objects.IsObject(o) ? objects.Room(o) : 0);
+            _entrancesOf = vm.Scripts;
+        }
+        return _entrances;
+    }
+
+    /// <summary>Goes into the room as <paramref name="way"/>'s code does.</summary>
+    private static void EnterBy(ScriptVm vm, RoomEntrance way, Actor ego)
+    {
+        switch (way.Kind)
+        {
+            case EntranceKind.Door:
+                vm.ComeOutDoor(way.Object, way.WalkX, way.WalkY);
+                vm.SetCameraFollows(ego);
+                break;
+            case EntranceKind.Spot:
+                vm.Actors.Put(ego, way.X, way.Y, way.Room);
+                vm.Actors.StopMoving(ego);
+                vm.StartScene(way.Room);
+                if (way.WalkX != -1) vm.Actors.StartWalk(ego, way.WalkX, way.WalkY, -1);
+                vm.SetCameraFollows(ego);
+                break;
+            default:
+                // A close-up: the ego stays behind in the room it was in, and the camera stops following it.
+                if (ego != null && ego.Room == way.Room) ego.Room = vm.CurrentRoom == way.Room ? 0 : vm.CurrentRoom;
+                vm.StartScene(way.Room);
+                if (ego != null && vm.CameraFollows == ego.Number) vm.CameraAt(vm.CameraX, vm.CameraY);
+                break;
+        }
+    }
+
+    private string EntranceLine(ScriptVm vm, RoomEntrance e)
+    {
+        string walk = e.WalkX != -1 ? $", walking to {e.WalkX}, {e.WalkY}" : "";
+        string what = e.Kind switch
+        {
+            EntranceKind.Door => $"the ego at door {e.Object}{(vm.Scripts.Object(e.Room, e.Object)?.Name is { Length: > 0 } n ? $" ({n})" : "")}{walk}",
+            EntranceKind.Spot => $"the ego at {e.X}, {e.Y}{walk}",
+            _ => "without the ego",
+        };
+        return $"{what}, as {e.From} does";
     }
 
     private static string ActorLine(Actor a) =>

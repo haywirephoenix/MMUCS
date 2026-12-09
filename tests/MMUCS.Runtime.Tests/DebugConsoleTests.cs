@@ -1,3 +1,4 @@
+using MMUCS.Core.Scumm;
 using MMUCS.Runtime.Scripts;
 using Xunit;
 
@@ -70,12 +71,102 @@ public class DebugConsoleTests
         var (vm, console) = Machine(new Asm().Push(1).Write(100).End().Entry(5));
         vm.State[EngineVars.Ego] = 1;
         vm.CurrentRoom = 6;
-        Assert.Equal("Went to room 5.", console.Execute("room 5"));
+        // No code goes into room 5, so the ego goes along where it stood, as ScummVM's room command does.
+        Assert.Equal("Went to room 5 with the ego where it stood: no code enters it with constants.", console.Execute("room 5"));
         Assert.Equal((5, 1, 5), (vm.CurrentRoom, vm.State[100], vm.Actors[1].Room));
         Assert.StartsWith("Room 5, 0 objects, camera at 320, 240", console.Execute("room"));
         Assert.Equal("There's no room 99.", console.Execute("room 99"));
         Assert.Equal(5, vm.CurrentRoom);
+        Assert.StartsWith("Usage:", console.Execute("room 5 sideways"));
     }
+
+    /// <summary>
+    /// Rooms 5 and 6, door object 7 in room 5 (its hotspot at 130,240), and code going into them: room 6's object
+    /// 20 puts the ego at door 7 and enters room 5, where the ego walks on to 300,250; global 1 puts the ego at
+    /// 50,60 in room 5; global 2 enters room 6 alone (a close-up).
+    /// </summary>
+    private static (ScriptVm Vm, DebugConsole Console) Doors()
+    {
+        var limits = GameLimits.Comi with { IndexObjects = [.. Enumerable.Range(0, 30).Select(i => ((byte)0, (byte)(i == 7 ? 5 : i == 20 ? 6 : 0), 0u))] };
+        var door = new ObjectPlace(1, 7, 0, 0, 100, 200, 50, 80) { ActorDir = 140, Hotspots = [(30, 40)] };
+        var store = ScriptStore.Of([
+                new Asm().Push(1).Push(50).Push(60).Push(5).Op(0xa1).Push(5).Op(0x9d).End().Global(1),
+                new Asm().Push(6).Op(0x9d).End().Global(2)],
+            [Asm.Object(20, 6, (9, new Asm().Push(1).Push(7).Op(0xa2).Push(5).Op(0x9d).Push(1).Push(300).Push(250).Op(0xa0).End()))],
+            new Dictionary<int, (int, int)> { [5] = (1280, 480), [6] = (640, 480) },
+            new Dictionary<int, IReadOnlyList<ObjectPlace>> { [5] = [door] });
+        var vm = new ScriptVm(store, new VmState(limits));
+        vm.Faulted += f => throw new Xunit.Sdk.XunitException(f.ToString());
+        vm.State[EngineVars.Ego] = 1;
+        vm.CurrentRoom = 6;
+        vm.Actors.Put(vm.Actors[1], 400, 400, 6);
+        return (vm, new DebugConsole(vm));
+    }
+
+    [Fact]
+    public void Room_comes_in_at_a_door_as_the_game_s_code_does()
+    {
+        var (vm, console) = Doors();
+        Assert.Equal("Went to room 5: the ego at door 7, walking to 300, 250, as room 6 object 20 does.", console.Execute("room 5"));
+        var ego = vm.Actors[1];
+        Assert.Equal((5, 5, true), (vm.CurrentRoom, ego.Room, ego.Visible));
+        Assert.Equal((130, 240, 315), (ego.X, ego.Y, ego.Facing)); // at the door, facing away from it
+        Assert.Equal((300, 250), (ego.WalkDestX, ego.WalkDestY));
+        Assert.Equal(1, vm.CameraFollows);
+    }
+
+    [Fact]
+    public void Room_lists_the_ways_in_and_picks_one()
+    {
+        var (vm, console) = Doors();
+        Assert.Equal("Ways into room 5 (room 5 k goes in by the k-th):\n"
+            + "   1: the ego at door 7, walking to 300, 250, as room 6 object 20 does\n"
+            + "   2: the ego at 50, 60, as global 1 does", console.Execute("room 5 doors"));
+        Assert.Equal(6, vm.CurrentRoom); // listing goes nowhere
+        Assert.Equal("Went to room 5: the ego at 50, 60, as global 1 does.", console.Execute("room 5 2"));
+        Assert.Equal((5, 50, 60), (vm.Actors[1].Room, vm.Actors[1].X, vm.Actors[1].Y));
+        Assert.Equal("Room 5 has 2 ways in: room 5 doors lists them.", console.Execute("room 5 3"));
+    }
+
+    [Fact]
+    public void Room_leaves_the_ego_out_of_a_close_up()
+    {
+        var (vm, console) = Doors();
+        console.Execute("room 5");
+        Assert.Equal("Went to room 6: without the ego, as global 2 does.", console.Execute("room 6"));
+        Assert.Equal((6, 5), (vm.CurrentRoom, vm.Actors[1].Room));
+        Assert.False(vm.Actors[1].Visible);
+        Assert.Equal(0, vm.CameraFollows);
+    }
+
+    [Fact]
+    public void Room_scummvm_takes_the_ego_along_where_it_stood()
+    {
+        var (vm, console) = Doors();
+        Assert.Equal("Went to room 5 with the ego where it stood (ScummVM's way).", console.Execute("room 5 scummvm"));
+        Assert.Equal((5, 5, 400, 400), (vm.CurrentRoom, vm.Actors[1].Room, vm.Actors[1].X, vm.Actors[1].Y));
+    }
+
+    [Fact]
+    public void Room_entrances_are_found_in_the_game_s_code()
+    {
+        if (Game == null) return;
+        var root = ScummProject.Load(ScummProject.FindRelatedFiles(Game), null);
+        var store = new ScriptStore(root);
+        var objects = new VmState(GameLimits.Read(root)).Objects;
+        var entrances = RoomEntrances.Find(store, o => objects.IsObject(o) ? objects.Room(o) : 0);
+        // Global 145 (from the town) puts Guybrush at clearing-a-town-door and enters room 22, then walks him to 283,301.
+        Assert.Contains(entrances.Of(22), e => e is { Kind: EntranceKind.Door, Object: 582, WalkX: 283, WalkY: 301, From.Kind: ScriptKind.Global, From.Number: 145 });
+        Assert.True(entrances.Of(22)[0].WithEgo);
+        // Global 158 puts him in the chicken shop (16) and has the camera follow him, which starts the room.
+        Assert.Contains(entrances.Of(16), e => e is { Kind: EntranceKind.Spot, X: 460, Y: 334, From.Number: 158 });
+        // The chapter cards are entered without him.
+        Assert.Equal([EntranceKind.NoEgo], entrances.Of(4).Select(e => e.Kind));
+        int rooms = store.RoomNumbers.Count(r => entrances.Of(r).Count > 0), withEgo = store.RoomNumbers.Count(r => entrances.Of(r) is [{ WithEgo: true }, ..]);
+        Assert.True(withEgo > 50, $"{rooms} rooms entered, {withEgo} with the ego");
+    }
+
+    private static string Game => Environment.GetEnvironmentVariable("MMUCS_GAME") is { } g && File.Exists(g) ? g : null;
 
     [Fact]
     public void Actor_lists_the_room_s_actors_and_moves_them()

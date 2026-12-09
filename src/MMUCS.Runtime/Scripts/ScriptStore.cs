@@ -216,7 +216,14 @@ public sealed class ScriptStore
     }
 
     /// <summary>The numbers of the rooms in the game.</summary>
-    public IEnumerable<int> RoomNumbers => _rooms.Keys;
+    public IEnumerable<int> RoomNumbers
+    {
+        get
+        {
+            if (_rooms.Count > 0) return _rooms.Keys;
+            lock (_roomCode) return [.. _roomCode.Keys.Order()]; // a store made with Of: the rooms it was given code for
+        }
+    }
 
     /// <summary>How many global script numbers the directory has (0 is never used).</summary>
     public int GlobalCount => _directory.Count;

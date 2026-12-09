@@ -702,6 +702,12 @@ public sealed partial class ScriptVm
     private void ComeOutDoor(ScriptInstruction ins)
     {
         int y = Pop(), x = Pop(), obj = Pop();
+        ComeOutDoor(obj, x, y);
+    }
+
+    /// <summary><c>come-out-door <paramref name="obj"/> at <paramref name="x"/>,<paramref name="y"/></c>, as a script would run it (x −1: no walk).</summary>
+    public void ComeOutDoor(int obj, int x, int y)
+    {
         int room = State.Objects.IsObject(obj) ? State.Objects.Room(obj) : 0;
         var ego = Actors[State[EngineVars.Ego]];
         Actors.Put(ego, 0, 0, room);
