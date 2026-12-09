@@ -74,6 +74,7 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
         new(CelSource.Cugan, "Real-CUGAN: a neural upscaler for anime drawings (install below)"),
         new(CelSource.Esrgan, "Real-ESRGAN: a neural upscaler, more models to fetch (install below)"),
         new(CelSource.Waifu2x, "waifu2x: cleans up drawings, flat colours and clean edges (install below)"),
+        new(CelSource.Onnx, "ONNX: models with no ncnn build, such as 4xHFA2k RealPLKSR for anime (install below)"),
         new(CelSource.Mod, "A hi-res mod's cel PNGs"),
     ];
 
@@ -133,7 +134,10 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
         Waifu2x = new NeuralUpscalerViewModel(parent, NeuralUpscaler.Waifu2x, "cunet denoise1x",
             (() => settings?.ModdingWaifu2xProgram, v => Save(s => s.ModdingWaifu2xProgram = v)),
             (() => settings?.ModdingWaifu2xModel, v => Save(s => s.ModdingWaifu2xModel = v)));
-        foreach (var neural in new[] { Esrgan, Cugan, Waifu2x })
+        Onnx = new NeuralUpscalerViewModel(parent, NeuralUpscaler.Onnx, "4xHFA2k_ludvae_realplksr_dysample",
+            (() => settings?.ModdingOnnxProgram, v => Save(s => s.ModdingOnnxProgram = v)),
+            (() => settings?.ModdingOnnxModel, v => Save(s => s.ModdingOnnxModel = v)));
+        foreach (var neural in new[] { Esrgan, Cugan, Waifu2x, Onnx })
         {
             neural.Changed += SchedulePreview;
             neural.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(NeuralUpscalerViewModel.IsReady)) OnPropertyChanged(nameof(CanWrite)); };
@@ -274,17 +278,18 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
 
     public bool IsEsrgan => Source?.Source == CelSource.Esrgan;
 
-    /// <summary>Real-ESRGAN and Real-CUGAN, each with its program, models and Install.</summary>
+    /// <summary>Real-ESRGAN, Real-CUGAN, waifu2x and ONNX, each with its program (ONNX's a model), models and Install.</summary>
     public NeuralUpscalerViewModel Esrgan { get; }
     public NeuralUpscalerViewModel Cugan { get; }
     public NeuralUpscalerViewModel Waifu2x { get; }
+    public NeuralUpscalerViewModel Onnx { get; }
 
     /// <summary>The neural upscaler the picture comes from, or null for another picture.</summary>
     public NeuralUpscalerViewModel Neural => NeuralFor(Source?.Source);
 
     public bool IsNeural => Neural != null;
 
-    private NeuralUpscalerViewModel NeuralFor(CelSource? source) => source switch { CelSource.Esrgan => Esrgan, CelSource.Cugan => Cugan, CelSource.Waifu2x => Waifu2x, _ => null };
+    private NeuralUpscalerViewModel NeuralFor(CelSource? source) => source switch { CelSource.Esrgan => Esrgan, CelSource.Cugan => Cugan, CelSource.Waifu2x => Waifu2x, CelSource.Onnx => Onnx, _ => null };
     public bool IsGame => Source?.Source == CelSource.Game;
     public bool IsMod => Source?.Source == CelSource.Mod;
     /// <summary>The scale applies to the upscalers MMUCS runs (a mod has its own, Real-ESRGAN its model's).</summary>
@@ -818,7 +823,7 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
         var prepass = IsNeural && UsesPrepass ? new Prepass(Prepass.Source, (int)(PrepassScale ?? 2)) : null;
         int scale = Source?.Source switch
         {
-            CelSource.Esrgan or CelSource.Cugan or CelSource.Waifu2x => Neural.Scale,
+            CelSource.Esrgan or CelSource.Cugan or CelSource.Waifu2x or CelSource.Onnx => Neural.Scale,
             CelSource.Mod => Directory.Exists(ModFolder ?? "") ? Upscaler.ModScale(ModFolder) ?? 0 : 0,
             CelSource.Game => 1,
             _ => (int)(Scale ?? 4),
@@ -874,7 +879,7 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
         uint[] picture;
         switch (s.Source)
         {
-            case CelSource.Esrgan or CelSource.Cugan or CelSource.Waifu2x:
+            case CelSource.Esrgan or CelSource.Cugan or CelSource.Waifu2x or CelSource.Onnx:
                 picture = UpscaleNeural(s, costume, [cel], cancel)[0];
                 break;
             case CelSource.Mod:
@@ -1209,6 +1214,7 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
         Esrgan.BusyChanged();
         Cugan.BusyChanged();
         Waifu2x.BusyChanged();
+        Onnx.BusyChanged();
     }
 
     [RelayCommand]

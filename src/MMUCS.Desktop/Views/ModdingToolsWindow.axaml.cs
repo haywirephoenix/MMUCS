@@ -75,7 +75,7 @@ public partial class ModdingToolsWindow : Window
     {
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
-            Title = $"{Vm.Svg.Neural?.Title}'s program ({Vm.Svg.Neural?.Upscaler.ProgramName}, its models beside it)",
+            Title = $"{Vm.Svg.Neural?.Title}'s program ({Vm.Svg.Neural?.Upscaler.ProgramDescription})",
             AllowMultiple = false,
         });
         if (files.Count > 0 && files[0].TryGetLocalPath() is { } path) Vm.Svg.ChooseProgram(path);

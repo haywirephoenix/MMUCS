@@ -81,6 +81,8 @@ public sealed class AppSettings
     public string ModdingCuganModel { get; set; }
     public string ModdingWaifu2xProgram { get; set; }
     public string ModdingWaifu2xModel { get; set; }
+    public string ModdingOnnxProgram { get; set; }
+    public string ModdingOnnxModel { get; set; }
     /// <summary>Modding tools: VTracer's program (null: the installed copy or one on the PATH).</summary>
     public string ModdingVTracerProgram { get; set; }
     /// <summary>Modding tools: the SVG cels tool's other settings as they were last left (null: its defaults).</summary>

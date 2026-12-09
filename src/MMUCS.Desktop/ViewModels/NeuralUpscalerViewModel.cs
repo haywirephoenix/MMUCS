@@ -66,7 +66,7 @@ public sealed partial class NeuralUpscalerViewModel : ObservableObject
     public string Status => Program == null
         ? Upscaler.DownloadUrl() == null
             ? $"{Title} has builds for Windows, Linux and macOS only."
-            : $"Not installed. Install fetches its portable build ({Upscaler.Release}, {Upscaler.DownloadSize}, from its GitHub release) into {Upscaler.InstallFolder}. It runs on the GPU through Vulkan."
+            : Upscaler.InstallNote
         : $"Installed: {Program}";
 
     public bool CanInstall => _parent.IsIdle && Upscaler.DownloadUrl() != null;
