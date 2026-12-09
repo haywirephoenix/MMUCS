@@ -27,11 +27,17 @@ public sealed record CelSourceItem(CelSource Source, string Title)
     public override string ToString() => Title;
 }
 
+/// <summary>Which tracer makes the shapes, for the SVG cels tool's list.</summary>
+public sealed record TracerItem(TracerEngine Engine, string Title)
+{
+    public override string ToString() => Title;
+}
+
 /// <summary>
 /// A cel as the SVG cels tool shows it: the game's pixels, the picture traced, and the SVG, at the zoom; and how it traced.
 /// While its picture is still being upscaled only <see cref="Game"/> is there.
 /// </summary>
-public sealed record SvgCelPreview(RgbaImage Game, RgbaImage Picture, RgbaImage Svg, string Stats, double Density = 1);
+public sealed record SvgCelPreview(RgbaImage Game, RgbaImage Picture, RgbaImage Svg, string Stats, double Density = 1, string GameTitle = "Game");
 
 /// <summary>
 /// The Modding Tools window's SVG cels: one costume cel traced into an SVG cel (<see cref="CelTracer"/>) live as the
@@ -76,11 +82,22 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
     [
         new(CelSource.Game, "None: the game's pixels as they are"),
         new(CelSource.Nearest, "Nearest: pixels repeated"),
+        new(CelSource.Soft, "Soft: bicubic, for the model to sharpen"),
         new(CelSource.Xbrz, "xBRZ: rounded edges"),
         new(CelSource.PixelTracer, "PixelTracer: each colour traced smooth"),
         new(CelSource.Coverage, "Coverage: anti-aliasing read as edges"),
         new(CelSource.Depixelize, "Depixelize: pixels reshaped by what they join"),
     ];
+
+    /// <summary>The tracers that can make the shapes.</summary>
+    public IReadOnlyList<TracerItem> Tracers { get; } =
+    [
+        new(TracerEngine.Mmucs, "MMUCS: shared edges, and the options below"),
+        new(TracerEngine.VTracer, "VTracer: visioncortex's vectorizer (install below)"),
+    ];
+
+    /// <summary>VTracer's curve-fitting modes.</summary>
+    public IReadOnlyList<string> VtModes => VTracer.Modes;
 
     internal SvgCelsToolViewModel(ModdingToolsViewModel parent, ScummBlock root, AppSettings settings, AkosViewModel viewer = null)
     {
@@ -102,6 +119,11 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
                                                      Math.Clamp(m.PrepassScale, 2, 4), m.Pin, Math.Clamp(m.PinSize, 1, 6));
         }
         Prepass ??= Prepasses[0];
+        Tracer = Tracers.FirstOrDefault(t => t.Engine.ToString() == settings?.ModdingSvg?.Tracer) ?? Tracers[0];
+        if (settings?.ModdingSvg is { } v)
+            (VtMode, VtSpeckle, VtSimplify) = (VTracer.Modes.Contains(v.VtMode) ? v.VtMode : "spline", Math.Clamp(v.VtSpeckle, 0, 32), Math.Clamp(v.VtSimplify, 0, 4));
+        VtProgram = VTracer.Find(settings?.ModdingVTracerProgram);
+        (AutoPicture, AutoSvg) = (settings?.ModdingSvg?.AutoPicture ?? true, settings?.ModdingSvg?.AutoSvg ?? true);
         Esrgan = new NeuralUpscalerViewModel(parent, NeuralUpscaler.Esrgan, "realesrgan-x4plus-anime",
             (() => settings?.ModdingEsrganProgram, v => Save(s => s.ModdingEsrganProgram = v)),
             (() => settings?.ModdingEsrganModel, v => Save(s => s.ModdingEsrganModel = v)));
@@ -122,6 +144,9 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
             _viewer.PropertyChanged += OnViewerChanged;
             Follow();
         }
+        // Off when last left: what's shown follows the settings as they are now until the next Update.
+        if (!AutoPicture) _frozenPicture = LiveSnapshot();
+        if (!AutoSvg) _frozenSvg = LiveSnapshot().Options;
         _ready = true;
         _ = RefreshCacheTextAsync();
     }
@@ -233,6 +258,8 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
             CleanUp = CleanUp, CornerAngle = CornerAngle, Absorb = Absorb, AbsorbArea = AbsorbArea, AbsorbMix = AbsorbMix,
             DetailSize = DetailSize, DetailKeep = DetailKeep, Outline = Outline, OutlineWidth = OutlineWidth, LineArt = LineArt, LineWidth = LineWidth,
             PrepassSource = Prepass?.Source.ToString() ?? "Game", PrepassScale = (int)(PrepassScale ?? 2), Pin = Pin, PinSize = (int)PinSize,
+            Tracer = Tracer?.Engine.ToString() ?? nameof(TracerEngine.Mmucs), VtMode = VtMode, VtSpeckle = (int)VtSpeckle, VtSimplify = VtSimplify,
+            AutoPicture = AutoPicture, AutoSvg = AutoSvg,
         };
     }
 
@@ -264,6 +291,76 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
     public bool UsesScale => Source?.Source is CelSource.Nearest or CelSource.Xbrz or CelSource.PixelTracer or CelSource.Coverage or CelSource.Depixelize;
 
     [ObservableProperty] public partial decimal? Scale { get; set; } = 4;
+
+    // ── The tracer ──────────────────────────────────────────────────────────
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsVTracer), nameof(IsMmucsTracer), nameof(CanWrite))]
+    public partial TracerItem Tracer { get; set; }
+
+    public bool IsVTracer => Tracer?.Engine == TracerEngine.VTracer;
+    public bool IsMmucsTracer => !IsVTracer;
+
+    [ObservableProperty] public partial string VtMode { get; set; } = "spline";
+    [ObservableProperty] public partial double VtSpeckle { get; set; } = new CelTracer.Options().VtSpeckle;
+    [ObservableProperty] public partial double VtSimplify { get; set; }
+
+    /// <summary>VTracer's program: the one chosen, the installed copy, or one on the PATH; null when there's none.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasVtProgram), nameof(VtStatus), nameof(CanWrite))]
+    public partial string VtProgram { get; set; }
+
+    public bool HasVtProgram => VtProgram != null;
+
+    public string VtStatus => VtProgram == null
+        ? VTracer.DownloadUrl() == null
+            ? "VTracer has builds for Windows, Linux and macOS only."
+            : $"Not installed. Install fetches its program ({VTracer.Release}, {VTracer.DownloadSize}, from its GitHub release) into {VTracer.InstallFolder}."
+        : $"Installed: {VtProgram}";
+
+    public bool CanInstallVTracer => _parent.IsIdle && VTracer.DownloadUrl() != null;
+
+    [ObservableProperty] public partial string VtInstallSummary { get; set; }
+
+    partial void OnTracerChanged(TracerItem value) => SchedulePreview();
+    partial void OnVtModeChanged(string value) => SchedulePreview();
+    partial void OnVtSpeckleChanged(double value) => SchedulePreview();
+    partial void OnVtSimplifyChanged(double value) => SchedulePreview();
+
+    /// <summary>Uses a VTracer program the user picked.</summary>
+    public void ChooseVTracer(string file)
+    {
+        Save(s => s.ModdingVTracerProgram = file);
+        VtProgram = VTracer.Find(file);
+        SchedulePreview();
+    }
+
+    /// <summary>Fetches VTracer's release for this system into MMUCS's tools folder.</summary>
+    [RelayCommand]
+    public async Task InstallVTracerAsync()
+    {
+        if (!CanInstallVTracer) return;
+        using var cts = _parent.Begin(indeterminate: true);
+        _parent.ProgressText = "Fetching VTracer…";
+        var progress = new Progress<(long Done, long? Total)>(p =>
+            _parent.ProgressText = $"Fetching VTracer… {p.Done / 1048576.0:0.0} MB" + (p.Total is long t ? $" of {t / 1048576.0:0.0} MB" : ""));
+        try
+        {
+            using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("MMUCS");
+            await VTracer.InstallAsync(http, progress, cts.Token);
+            Save(s => s.ModdingVTracerProgram = null);
+            VtProgram = VTracer.Find();
+            VtInstallSummary = VtProgram == null ? "Installed, but its program wasn't found." : "Installed.";
+            SchedulePreview();
+        }
+        catch (OperationCanceledException) { VtInstallSummary = "Cancelled."; }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or UnauthorizedAccessException or PlatformNotSupportedException)
+        {
+            VtInstallSummary = $"Couldn't install: {ex.Message}";
+        }
+        finally { _parent.End(); }
+    }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanWrite))]
@@ -365,11 +462,34 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
     // ── Preview ─────────────────────────────────────────────────────────────
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(GameBitmap), nameof(PictureBitmap), nameof(SvgBitmap), nameof(HasPreview), nameof(PreviewWidth), nameof(PreviewHeight))]
+    [NotifyPropertyChangedFor(nameof(GameBitmap), nameof(PictureBitmap), nameof(SvgBitmap), nameof(HasPreview), nameof(PreviewWidth), nameof(PreviewHeight),
+                              nameof(PictureWidth), nameof(PictureHeight), nameof(SvgWidth), nameof(SvgHeight), nameof(ShowPictureColumn))]
     public partial SvgCelPreview Preview { get; set; }
 
     [ObservableProperty] public partial string PreviewStatus { get; set; }
     [ObservableProperty] public partial bool IsPreviewing { get; set; }
+
+    /// <summary>Whether the picture's or the SVG's column is being made again: it shows its last image dimmed, with a spinner.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowPictureColumn))]
+    public partial bool PictureBusy { get; set; }
+
+    [ObservableProperty] public partial bool SvgBusy { get; set; }
+
+    /// <summary>The picture's column shows when there's a picture, or one is being made.</summary>
+    public bool ShowPictureColumn => PictureBitmap != null || PictureBusy;
+
+    /// <summary>How long a refresh runs before its columns show as busy: a quick trace (from the cache) doesn't flash.</summary>
+    private const int BusyDelay = 200;
+
+    /// <summary>Marks the columns <paramref name="cts"/>'s refresh is making as busy, once it has run <see cref="BusyDelay"/> ms.</summary>
+    private async Task ShowBusyAsync(CancellationTokenSource cts, bool picture, bool svg)
+    {
+        try { await Task.Delay(BusyDelay, cts.Token); }
+        catch (OperationCanceledException) { return; }
+        if (_previewCts != cts || !IsPreviewing) return;
+        (PictureBusy, SvgBusy) = (picture, svg);
+    }
 
     public bool HasPreview => Preview != null;
     private Bitmap _gameBitmap, _pictureBitmap, _svgBitmap;
@@ -384,6 +504,12 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
     /// </summary>
     public double PreviewWidth => Preview?.Game is { } g ? g.Width / Preview.Density : 0;
     public double PreviewHeight => Preview?.Game is { } g ? g.Height / Preview.Density : 0;
+
+    /// <summary>The picture's and the SVG's sizes, each its own: a column held (Auto update off) may show another cel.</summary>
+    public double PictureWidth => Preview?.Picture is { } p ? p.Width / Preview.Density : 0;
+    public double PictureHeight => Preview?.Picture is { } p ? p.Height / Preview.Density : 0;
+    public double SvgWidth => Preview?.Svg is { } v ? v.Width / Preview.Density : 0;
+    public double SvgHeight => Preview?.Svg is { } v ? v.Height / Preview.Density : 0;
 
     partial void OnPreviewChanged(SvgCelPreview value) => (_gameBitmap, _pictureBitmap, _svgBitmap) = (null, null, null);
 
@@ -479,7 +605,8 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
         var cts = _renderCts = new CancellationTokenSource();
         double zoom = Math.Clamp(Zoom, 1, 16), density = _pixelDensity;
         bool points = ShowPoints;
-        _ = Task.Run(() => Render(shown, zoom, density, points), cts.Token).ContinueWith(t =>
+        var (picture, svg) = (AutoPicture ? null : _heldPicture, AutoSvg ? null : _heldSvg);
+        _ = Task.Run(() => Compose(shown, picture, svg, zoom, density, points), cts.Token).ContinueWith(t =>
         {
             if (!cts.IsCancellationRequested && t.IsCompletedSuccessfully) Preview = t.Result;
         }, TaskScheduler.FromCurrentSynchronizationContext());
@@ -523,22 +650,41 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
             if (delay > 0) await Task.Delay(delay, cts.Token);
             var settings = Snapshot();
             IsPreviewing = true;
-            if (settings.Source != CelSource.Game && !await Task.Run(() => PicturesReady(settings), cts.Token))
+            bool makePicture = PictureFollows, makeSvg = SvgFollows;
+            bool ready = settings.Source == CelSource.Game || await Task.Run(() => PicturesReady(settings), cts.Token);
+            // The picture is busy only when it has to be made (not when it's ready and only the tracing changed).
+            bool pictureBusy = makePicture && !ready, svgBusy = makeSvg && (makePicture || ready);
+            if (pictureBusy || svgBusy) _ = ShowBusyAsync(cts, pictureBusy, svgBusy);
+            if (!makePicture && !makeSvg || !makePicture && !ready)
+            {
+                // Both columns held: only the game's pixels follow the cel.
+                var only = await Task.Run(() => GameOnly(settings, cts.Token), cts.Token);
+                if (cts.IsCancellationRequested) return;
+                _shown = only;
+                Preview = await RenderAsync(only, cts.Token);
+                // The SVG would need a picture the held Picture won't make (no upscaler runs while it's held).
+                PreviewStatus = makeSvg ? "The picture is held (Auto update off) and this cel has none yet: Update the picture to make it, then the SVG follows." : null;
+                return;
+            }
+            if (!ready)
             {
                 PreviewStatus = settings.Frame == null ? "Reading the cel…" : "Reading the cels…";
                 var game = await Task.Run(() => GameOnly(settings, cts.Token), cts.Token);
                 if (cts.IsCancellationRequested) return;
+                // The picture and SVG columns keep what they showed (dimmed, as busy) until the new ones are ready.
+                var previous = _shown;
                 _shown = game;
-                Preview = await RenderAsync(game, cts.Token);
+                Preview = await RenderAsync(game, cts.Token, keep: previous);
                 if (cts.IsCancellationRequested) return;
                 bool esrgan = NeuralFor(settings.Source) is not null;
                 PreviewStatus = esrgan ? $"Upscaling with {NeuralFor(settings.Source).Title}…" : "Upscaling…";
                 if (esrgan && EsrganDelay > 0) await Task.Delay(EsrganDelay, cts.Token);
             }
             else PreviewStatus = "Tracing…";
-            var traced = await Task.Run(() => Trace(settings, cts.Token), cts.Token);
+            var traced = await Task.Run(() => Trace(settings, cts.Token, svg: makeSvg), cts.Token);
             if (cts.IsCancellationRequested) return;
             _shown = traced;
+            Hold(traced);
             var preview = await RenderAsync(traced, cts.Token);
             if (cts.IsCancellationRequested) return;
             Preview = preview;
@@ -553,22 +699,28 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
         }
         finally
         {
-            if (_previewCts == cts) IsPreviewing = false;
+            if (_previewCts == cts) (IsPreviewing, PictureBusy, SvgBusy) = (false, false, false);
         }
     }
 
     /// <summary>What's shown drawn at the zoom as it is now.</summary>
-    private Task<SvgCelPreview> RenderAsync(Traced traced, CancellationToken cancel)
+    /// <remarks>
+    /// <paramref name="keep"/>: what was shown before, whose picture and SVG columns stay (where a column isn't held) while
+    /// <paramref name="traced"/> has only the game's pixels.
+    /// </remarks>
+    private Task<SvgCelPreview> RenderAsync(Traced traced, CancellationToken cancel, Traced keep = null)
     {
         _renderCts?.Cancel();
         double zoom = Math.Clamp(Zoom, 1, 16), density = _pixelDensity;
         bool points = ShowPoints;
-        return Task.Run(() => Render(traced, zoom, density, points), cancel);
+        var (picture, svg) = (AutoPicture ? keep : _heldPicture ?? keep, AutoSvg ? keep : _heldSvg ?? keep);
+        return Task.Run(() => Compose(traced, picture, svg, zoom, density, points), cancel);
     }
 
     /// <summary>The settings a trace reads, taken on the UI thread.</summary>
     private sealed record Settings(int Costume, int Cel, CelSource Source, int Scale, string ModFolder, string Program, string Model,
-                                   CelTracer.Options Options, IReadOnlyList<AkosPlacedCel> Frame = null, Prepass Prepass = null)
+                                   CelTracer.Options Options, IReadOnlyList<AkosPlacedCel> Frame = null, Prepass Prepass = null,
+                                   Prepass ShownPrepass = null)
     {
         public string PictureKey => PictureKeyOf(Cel);
         public string PictureKeyOf(int cel) => $"{Costume}/{cel}/{Source}/{Scale}/{ModFolder}/{Model}/{Options.DropThinShadow}" +
@@ -580,8 +732,90 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
     private static IReadOnlyList<(int Cel, int X, int Y)> Parts(Settings s) =>
         s.Frame is { Count: > 0 } f ? [.. f.Select(c => (c.Cel, c.X, c.Y))] : [(s.Cel, 0, 0)];
 
+    /// <summary>
+    /// The settings a trace reads: <see cref="LiveSnapshot"/>, with the picture's settings as they were at the last Update
+    /// while <see cref="AutoPicture"/> is off, and the tracing's while <see cref="AutoSvg"/> is off. The cel is always the one shown.
+    /// </summary>
     private Settings Snapshot()
     {
+        var s = LiveSnapshot();
+        if (!AutoPicture && _frozenPicture is { } p)
+            s = s with { Source = p.Source, Scale = p.Scale, ModFolder = p.ModFolder, Program = p.Program, Model = p.Model, Prepass = p.Prepass,
+                         Options = s.Options with { DropThinShadow = p.Options.DropThinShadow } };
+        if (!AutoSvg && _frozenSvg is { } o)
+            s = s with { Options = o with { DropThinShadow = s.Options.DropThinShadow } };
+        return s;
+    }
+
+    /// <summary>The picture's settings at the last Update (used while <see cref="AutoPicture"/> is off), and the tracing's (while <see cref="AutoSvg"/> is off).</summary>
+    private Settings _frozenPicture;
+    private CelTracer.Options _frozenSvg;
+
+    /// <summary>Whether the picture follows its settings as they change; off, they wait for <see cref="UpdatePictureCommand"/>.</summary>
+    [ObservableProperty] public partial bool AutoPicture { get; set; } = true;
+
+    /// <summary>Whether the SVG follows the tracing settings as they change; off, they wait for <see cref="UpdateSvgCommand"/>.</summary>
+    [ObservableProperty] public partial bool AutoSvg { get; set; } = true;
+
+    /// <summary>
+    /// What a held column (its Auto update off) shows: the cels as they were last read and traced for it, drawn again at the
+    /// zoom, whatever cel or settings the rest of the preview has moved on to. Null: none yet, so the next trace is held.
+    /// </summary>
+    private Traced _heldPicture, _heldSvg;
+
+    /// <summary>Update was pressed: the next trace is what the column holds.</summary>
+    private bool _updatePicture, _updateSvg;
+
+    partial void OnAutoPictureChanged(bool value)
+    {
+        if (!_ready) return;
+        (_frozenPicture, _heldPicture) = value ? (null, null) : (LiveSnapshot(), _shown);
+        Remember();
+        if (value) SchedulePreview();
+    }
+
+    partial void OnAutoSvgChanged(bool value)
+    {
+        if (!_ready) return;
+        (_frozenSvg, _heldSvg) = value ? (null, null) : (LiveSnapshot().Options, _shown);
+        Remember();
+        if (value) SchedulePreview();
+    }
+
+    /// <summary>The picture made again for the cel shown, with its settings as they are now, and held.</summary>
+    [RelayCommand]
+    private void UpdatePicture()
+    {
+        _frozenPicture = AutoPicture ? null : LiveSnapshot();
+        _updatePicture = true;
+        SchedulePreview();
+    }
+
+    /// <summary>The SVG traced again for the cel shown, with the tracing settings as they are now, and held.</summary>
+    [RelayCommand]
+    private void UpdateSvg()
+    {
+        _frozenSvg = AutoSvg ? null : LiveSnapshot().Options;
+        _updateSvg = true;
+        SchedulePreview();
+    }
+
+    /// <summary>Whether a column follows what's traced now: its Auto update on, Update pressed, or nothing held yet.</summary>
+    private bool PictureFollows => AutoPicture || _updatePicture || _heldPicture == null;
+    private bool SvgFollows => AutoSvg || _updateSvg || _heldSvg == null;
+
+    /// <summary>A trace that's ended: what the held columns that were waiting for it hold from now.</summary>
+    private void Hold(Traced traced)
+    {
+        if (!AutoPicture && (_updatePicture || _heldPicture == null)) _heldPicture = traced;
+        if (!AutoSvg && (_updateSvg || _heldSvg == null)) _heldSvg = traced;
+        (_updatePicture, _updateSvg) = (false, false);
+    }
+
+    /// <summary>Every setting as it is now.</summary>
+    private Settings LiveSnapshot()
+    {
+        var prepass = IsNeural && UsesPrepass ? new Prepass(Prepass.Source, (int)(PrepassScale ?? 2)) : null;
         int scale = Source?.Source switch
         {
             CelSource.Esrgan or CelSource.Cugan or CelSource.Waifu2x => Neural.Scale,
@@ -590,8 +824,9 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
             _ => (int)(Scale ?? 4),
         };
         return new Settings((int)(Costume ?? 0), (int)(Cel ?? 0), Source?.Source ?? CelSource.Game, scale, ModFolder, Neural?.Program,
-                            Neural?.Model?.Name, new CelTracer.Options((int)(Merge ?? 0), Clip, Tolerance, DropThinShadow, Supersample, Ink, InkDarkness, InkJoin, InkSmooth, Contour, Smooth, Blend, (int)(RampWidth ?? 5), InkByWidth, InkWidest, CleanUp, CornerAngle, Absorb, AbsorbArea, AbsorbMix, DetailSize, DetailKeep, Outline, OutlineWidth, Pin, (int)PinSize, LineArt, LineWidth), Frame,
-                            IsNeural && UsesPrepass ? new Prepass(Prepass.Source, (int)(PrepassScale ?? 2)) : null);
+                            Neural?.Model?.Name, new CelTracer.Options((int)(Merge ?? 0), Clip, Tolerance, DropThinShadow, Supersample, Ink, InkDarkness, InkJoin, InkSmooth, Contour, Smooth, Blend, (int)(RampWidth ?? 5), InkByWidth, InkWidest, CleanUp, CornerAngle, Absorb, AbsorbArea, AbsorbMix, DetailSize, DetailKeep, Outline, OutlineWidth, Pin, (int)PinSize, LineArt, LineWidth,
+                                                  Tracer?.Engine ?? TracerEngine.Mmucs, VtMode, (int)VtSpeckle, VtSimplify, VtProgram), Frame,
+                            prepass, prepass);
     }
 
 
@@ -672,10 +907,11 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
     }
 
     /// <summary>A cel previewed: where it goes, its game pixels as they are, as traced, its picture and its SVG.</summary>
-    private sealed record Part(int Number, int X, int Y, IndexedSurface Original, IndexedSurface Cel, uint[] Picture, SvgCel Svg, bool Cached = false);
+    private sealed record Part(int Number, int X, int Y, IndexedSurface Original, IndexedSurface Cel, uint[] Picture, SvgCel Svg, bool Cached = false,
+                               uint[] Prepassed = null);
 
     /// <summary>The cels <paramref name="s"/> previews, read (and, unless <paramref name="gameOnly"/>, upscaled and traced); empty ones left out.</summary>
-    private List<Part> Read(Settings s, CostumeTracing costume, bool gameOnly, CancellationToken cancel, Stopwatch traceTime = null)
+    private List<Part> Read(Settings s, CostumeTracing costume, bool gameOnly, CancellationToken cancel, Stopwatch traceTime = null, bool trace = true)
     {
         var parts = new List<Part>();
         foreach (var (n, x, y) in Parts(s))
@@ -688,13 +924,15 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
                 if (s.Frame == null) throw new ArgumentException($"Costume {s.Costume} has no cel {n}, or it's empty (it has {costume.CelCount}).");
                 continue;
             }
-            if (gameOnly) { parts.Add(new Part(n, x, y, original, cel, null, null)); continue; }
+            var prepassed = Prepassed(s, costume, cel);
+            if (gameOnly) { parts.Add(new Part(n, x, y, original, cel, null, null, Prepassed: prepassed)); continue; }
             var picture = Picture(s with { Cel = n }, costume, cel, cancel);
             cancel.ThrowIfCancellationRequested();
+            if (!trace) { parts.Add(new Part(n, x, y, original, cel, picture, null, Prepassed: prepassed)); continue; }
             traceTime?.Start();
             var (svg, cached) = costume.TraceCached(cel, picture, s.Scale, s.Options);
             traceTime?.Stop();
-            parts.Add(new Part(n, x, y, original, cel, picture, svg, cached));
+            parts.Add(new Part(n, x, y, original, cel, picture, svg, cached, prepassed));
         }
         if (parts.Count == 0) throw new ArgumentException("The frame draws nothing.");
         return parts;
@@ -715,6 +953,20 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
     private sealed record Traced(Settings S, CostumeTracing Costume, List<Part> Parts, string Stats);
 
     /// <summary>The game's pixels alone, while the pictures are upscaled.</summary>
+    /// <summary>
+    /// What <paramref name="s"/>'s prepass makes of <paramref name="cel"/> (<see cref="Prepass"/>, its scale times the cel's
+    /// size): the cel enlarged as the neural upscaler is given it, its shadow the export's 40% black; null without one.
+    /// </summary>
+    private static uint[] Prepassed(Settings s, CostumeTracing costume, IndexedSurface cel)
+    {
+        // The prepass chosen now, even while the picture is held: it runs no model, so the first column always follows it.
+        if (s.ShownPrepass is not { Enlarges: true } prepass) return null;
+        var big = CostumeTracing.Upscale(costume.Argb(cel), cel.Width, cel.Height, prepass.Source, prepass.Scale, s.Options);
+        // See-through all or nothing, as the model's input is.
+        for (int i = 0; i < big.Length; i++) big[i] = big[i] >> 24 < 128 ? 0 : big[i];
+        return big;
+    }
+
     private Traced GameOnly(Settings s, CancellationToken cancel)
     {
         var costume = OpenCostume(s.Costume);
@@ -726,9 +978,15 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
     private static string What(Settings s, List<Part> parts) =>
         s.Frame == null ? $"Cel {s.Cel}" : $"Frame of cel{(parts.Count == 1 ? "" : "s")} {string.Join(", ", parts.Select(p => p.Number))}";
 
-    private Traced Trace(Settings s, CancellationToken cancel)
+    private Traced Trace(Settings s, CancellationToken cancel, bool svg = true)
     {
         var costume = OpenCostume(s.Costume);
+        if (!svg)
+        {
+            // The SVG is held: the picture alone, nothing traced.
+            var pictures = Read(s, costume, gameOnly: false, cancel, trace: false);
+            return new Traced(s, costume, pictures, null);
+        }
         var traceTime = new Stopwatch();
         var parts = Read(s, costume, gameOnly: false, cancel, traceTime);
         int paths = 0, bytes = 0, differ = 0, opaque = 0, anchors = 0, curves = 0;
@@ -758,6 +1016,22 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
     }
 
     /// <summary>
+    /// <paramref name="t"/> drawn, its picture column from <paramref name="picture"/> and its SVG column (and what's said of
+    /// it) from <paramref name="svg"/> when they're held (not null and not <paramref name="t"/> itself).
+    /// </summary>
+    private static SvgCelPreview Compose(Traced t, Traced picture, Traced svg, double zoom, double density, bool points)
+    {
+        var shown = Render(t, zoom, density, points);
+        if (picture != null && !ReferenceEquals(picture, t)) shown = shown with { Picture = Render(picture, zoom, density).Picture };
+        if (svg != null && !ReferenceEquals(svg, t))
+        {
+            var held = Render(svg, zoom, density, points);
+            shown = shown with { Svg = held.Svg, Stats = held.Stats ?? shown.Stats };
+        }
+        return shown;
+    }
+
+    /// <summary>
     /// Draws <paramref name="t"/> at <paramref name="zoom"/> screen pixels a game pixel times <paramref name="density"/> (the
     /// screen's pixels per window unit, which the bitmaps say, so they show at the zoom pixel for pixel).
     /// </summary>
@@ -766,7 +1040,14 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
         var (s, costume, parts) = (t.S, t.Costume, t.Parts);
         double px = zoom * density;
         var (l, tp, _, _, w, h) = Layout(parts, px);
-        var game = Draw(w, h, canvas => { foreach (var p in parts) DrawArgb(canvas, costume.Argb(p.Original), p.Cel.Width, p.Cel.Height, Place(p, l, tp, px), nearest: true); });
+        // With a prepass the first column is what it makes (what the model is given), else the game's pixels.
+        var game = Draw(w, h, canvas =>
+        {
+            foreach (var p in parts)
+                if (p.Prepassed != null && s.ShownPrepass is { } pp)
+                    DrawArgb(canvas, p.Prepassed, p.Cel.Width * pp.Scale, p.Cel.Height * pp.Scale, Place(p, l, tp, px), nearest: px >= pp.Scale);
+                else DrawArgb(canvas, costume.Argb(p.Original), p.Cel.Width, p.Cel.Height, Place(p, l, tp, px), nearest: true);
+        });
         var shown = parts.All(p => p.Picture == null) ? null : Draw(w, h, canvas =>
         {
             foreach (var p in parts)
@@ -793,7 +1074,8 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
                         DrawPoints(canvas, p.Svg, (float)px, at.Left - (float)(p.Svg.X * px), at.Top - (float)(p.Svg.Y * px), (float)density);
                     }
         });
-        return new SvgCelPreview(game, shown, drawn, t.Stats, density);
+        string title = parts.Any(p => p.Prepassed != null) && s.ShownPrepass is { } pre ? $"Prepass: {pre.Source} ×{pre.Scale}" : "Game";
+        return new SvgCelPreview(game, shown, drawn, t.Stats, density, title);
     }
 
     private static readonly SKColor PathColour = new(0x00, 0xA8, 0xFF), HandleColour = new(0xFF, 0x40, 0xC0);
@@ -916,13 +1198,14 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
     public string DefaultDestination => _parent.ModsFolder == null ? null : Path.Combine(_parent.ModsFolder, "SvgCels");
 
     public bool CanWrite => _parent.IsIdle && _root != null && !string.IsNullOrWhiteSpace(Destination) && Source != null &&
-                            (Neural == null || Neural.IsReady) &&
+                            (Neural == null || Neural.IsReady) && (!IsVTracer || VtProgram != null) &&
                             (Source.Source != CelSource.Mod || Directory.Exists(ModFolder ?? ""));
 
     /// <summary>The parent's busy state changed.</summary>
     internal void BusyChanged()
     {
         OnPropertyChanged(nameof(CanWrite));
+        OnPropertyChanged(nameof(CanInstallVTracer));
         Esrgan.BusyChanged();
         Cugan.BusyChanged();
         Waifu2x.BusyChanged();
@@ -939,7 +1222,8 @@ public sealed partial class SvgCelsToolViewModel : ObservableObject
     public async Task WriteAsync()
     {
         if (!CanWrite) return;
-        var s = Snapshot();
+        // The settings as they are, whatever the preview is holding back.
+        var s = LiveSnapshot();
         string dest = Destination;
         string costumesText = Costumes, animations = Animations, celsText = Cels;
         string from = Source.Title.Split(':')[0];

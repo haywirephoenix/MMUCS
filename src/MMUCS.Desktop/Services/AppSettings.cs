@@ -81,6 +81,8 @@ public sealed class AppSettings
     public string ModdingCuganModel { get; set; }
     public string ModdingWaifu2xProgram { get; set; }
     public string ModdingWaifu2xModel { get; set; }
+    /// <summary>Modding tools: VTracer's program (null: the installed copy or one on the PATH).</summary>
+    public string ModdingVTracerProgram { get; set; }
     /// <summary>Modding tools: the SVG cels tool's other settings as they were last left (null: its defaults).</summary>
     public SvgCelsSettings ModdingSvg { get; set; }
 
@@ -252,4 +254,12 @@ public sealed class SvgCelsSettings
     public int PrepassScale { get; set; } = 2;
     public bool Pin { get; set; }
     public int PinSize { get; set; } = 1;
+    /// <summary>Which tracer makes the shapes (a <see cref="MMUCS.Core.Imaging.Vector.TracerEngine"/>'s name), and VTracer's settings.</summary>
+    public string Tracer { get; set; } = "Mmucs";
+    public string VtMode { get; set; } = "spline";
+    public int VtSpeckle { get; set; } = 2;
+    public double VtSimplify { get; set; }
+    /// <summary>Whether the preview's picture and SVG follow their settings as they change (off: they wait for Update).</summary>
+    public bool AutoPicture { get; set; } = true;
+    public bool AutoSvg { get; set; } = true;
 }

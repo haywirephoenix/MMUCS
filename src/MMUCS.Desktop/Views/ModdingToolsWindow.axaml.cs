@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
+using MMUCS.Core.Imaging.Vector;
 using MMUCS.Desktop.ViewModels;
 
 namespace MMUCS.Desktop.Views;
@@ -78,6 +79,16 @@ public partial class ModdingToolsWindow : Window
             AllowMultiple = false,
         });
         if (files.Count > 0 && files[0].TryGetLocalPath() is { } path) Vm.Svg.ChooseProgram(path);
+    }
+
+    private async void OnChooseVTracer(object sender, RoutedEventArgs e)
+    {
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = $"VTracer's program ({VTracer.ProgramName})",
+            AllowMultiple = false,
+        });
+        if (files.Count > 0 && files[0].TryGetLocalPath() is { } path) Vm.Svg.ChooseVTracer(path);
     }
 
     private async void OnOpenIconsFolder(object sender, RoutedEventArgs e) => await OpenFolderAsync(Vm.Icons.ModFolder);
