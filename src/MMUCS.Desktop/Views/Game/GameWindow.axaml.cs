@@ -30,6 +30,7 @@ public partial class GameWindow : Window
     private long _jiffies;
     private GameViewModel _vm;
     private bool _recaptureOnResume;
+    private WindowState _stateBeforeFullScreen = WindowState.Normal;
 
     public GameWindow()
     {
@@ -88,11 +89,40 @@ public partial class GameWindow : Window
     private void OnVmPropertyChanged(object sender, PropertyChangedEventArgs e)
     {
         // Stop (or anything else) ending the capture puts the system cursor back.
+        if (e.PropertyName == nameof(GameViewModel.IsFullScreen)) ApplyFullScreen();
         if (e.PropertyName is nameof(GameViewModel.IsMouseCaptured) or nameof(GameViewModel.IsPlaying)
             && _vm is { IsMouseCaptured: false })
         {
             _confinement.Release();
             Canvas.Cursor = null;
+        }
+    }
+
+    /// <summary>Fills the screen (borderless) or goes back to the window as it was, as the view model's IsFullScreen says.</summary>
+    private void ApplyFullScreen()
+    {
+        if (_vm == null) return;
+        if (_vm.IsFullScreen && WindowState != WindowState.FullScreen)
+        {
+            _stateBeforeFullScreen = WindowState == WindowState.Minimized ? WindowState.Normal : WindowState;
+            WindowState = WindowState.FullScreen;
+        }
+        else if (!_vm.IsFullScreen && WindowState == WindowState.FullScreen)
+        {
+            WindowState = _stateBeforeFullScreen;
+        }
+    }
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        // The window left full screen some other way (the system's own keys): the button and toolbar follow.
+        if (change.Property == WindowStateProperty && _vm != null)
+        {
+            if (change.GetOldValue<WindowState>() == WindowState.FullScreen && WindowState != WindowState.FullScreen)
+                _vm.IsFullScreen = false;
+            else if (WindowState == WindowState.FullScreen)
+                _vm.IsFullScreen = true;
         }
     }
 
@@ -190,6 +220,12 @@ public partial class GameWindow : Window
     /// </summary>
     private void OnKeyDown(object sender, KeyEventArgs e)
     {
+        if (e.Key == Key.F11 && e.KeyModifiers == KeyModifiers.None && _vm != null)
+        {
+            _vm.IsFullScreen = !_vm.IsFullScreen;
+            e.Handled = true;
+            return;
+        }
         if (_vm is { ShowMods: true }) return; // keys are the Mods view's (its search box) while it's over the game
         if (ReleaseChord.IsPart(e.Key))
         {

@@ -103,6 +103,15 @@ public sealed partial class GameViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     public partial bool ShowInfo { get; set; }
 
+    /// <summary>Whether the window fills the screen, borderless and without its toolbar (the Full screen button, F11).</summary>
+    [ObservableProperty]
+    public partial bool IsFullScreen { get; set; }
+
+    partial void OnIsFullScreenChanged(bool value)
+    {
+        if (value) ShowToast("Press F11 to exit full screen", 3);
+    }
+
     /// <summary>The Mods view: the mods beside the game and those a repository offers, to install, update and switch.</summary>
     public ModsViewModel Mods { get; }
 
@@ -332,7 +341,7 @@ public sealed partial class GameViewModel : ObservableObject, IDisposable
 
     private DispatcherTimer _toastTimer;
 
-    private void ShowToast(string text)
+    private void ShowToast(string text, double seconds = 1.5)
     {
         Toast = text;
         _toastTimer ??= new DispatcherTimer(TimeSpan.FromSeconds(1.5), DispatcherPriority.Normal, (_, _) =>
@@ -341,6 +350,7 @@ public sealed partial class GameViewModel : ObservableObject, IDisposable
             Toast = null;
         });
         _toastTimer.Stop();
+        _toastTimer.Interval = TimeSpan.FromSeconds(seconds);
         _toastTimer.Start();
     }
 

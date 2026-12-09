@@ -17,7 +17,7 @@
   </Window.Styles>
 
   <!-- The viewers' shared preview panel (Controls/ViewerPreview.cs): its toolbar holds Play / Pause / Stop; the canvas keeps 16:9. -->
-  <c:ViewerPreview Title="" Info="" ShowZoom="False">
+  <c:ViewerPreview Title="" Info="" ShowZoom="False" ShowToolbar="{Binding !IsFullScreen}">
     <c:ViewerPreview.Tools>
       <StackPanel Orientation="Vertical"
                   HorizontalAlignment="Center"
@@ -90,6 +90,11 @@
                         Content="Mods"
                         IsChecked="{Binding ShowMods}"
                         ToolTip.Tip="Show the mods over the game (it pauses): install, update and switch them on or off" />
+
+          <ToggleButton Classes="transport"
+                        Content="Full screen"
+                        IsChecked="{Binding IsFullScreen}"
+                        ToolTip.Tip="Fill the screen, borderless and without this toolbar (F11); F11 comes back" />
         </StackPanel>
 
         <Label Content="{Binding Status}" IsVisible="{Binding ShowInfo}" />
