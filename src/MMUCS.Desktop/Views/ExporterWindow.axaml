@@ -56,6 +56,8 @@
                   IsEnabled="{Binding ExportBackgrounds}" Margin="28,0,0,0" FontSize="12" />
         <CheckBox Content="Room objects (every frame)" IsChecked="{Binding ExportObjects}" />
         <CheckBox Content="Costumes (every AKOS cel)" IsChecked="{Binding ExportCostumes}" />
+        <CheckBox Content="As sprite sheets: each costume's cels and each room's object frames in one sheet.png, to upscale together" IsChecked="{Binding ExportSheets}"
+                  IsEnabled="{Binding CanExportSheets}" Margin="28,0,0,0" FontSize="12" />
         <CheckBox Content="Scripts (decompiled SCUMM source)" IsChecked="{Binding ExportScripts}" />
         <CheckBox Content="Byte offsets in the left margin" IsChecked="{Binding ScriptOffsets}"
                   IsEnabled="{Binding ExportScripts}" Margin="28,0,0,0" FontSize="12" />

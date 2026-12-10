@@ -165,7 +165,7 @@
       <StackPanel Grid.Row="1" Spacing="8" Margin="0,12,0,0">
         <CheckBox Content="I already have upscaled cels" IsChecked="{Binding Actors.HaveUpscaled}" IsEnabled="{Binding IsIdle}" />
         <TextBlock Classes="hint" IsVisible="{Binding !Actors.HaveUpscaled}" Margin="28,0,0,0"
-                   Text="Upscaling inside MMUCS isn't built yet. Export the costume cels with File ▸ Export… (with images), upscale them keeping their folders and names, then come back with the folder." />
+                   Text="Upscaling inside MMUCS isn't built yet. Export the costume cels with File ▸ Export… (sprite sheets off for a PNG per cel, or use Sheets for sheets), upscale them keeping their folders and names, then come back with the folder." />
       </StackPanel>
 
       <Grid Grid.Row="2" ColumnDefinitions="Auto,12,*,8,Auto" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto" Margin="0,10,0,0"
@@ -234,12 +234,85 @@
       </Border>
     </Grid>
 
+    <!-- Sheets -->
+    <Grid Grid.Column="1" Margin="24,18,24,8" RowDefinitions="Auto,Auto,Auto,*" IsVisible="{Binding IsSheets}">
+      <StackPanel Spacing="6">
+        <TextBlock Classes="h1" Text="Upscaled sprite sheets" />
+        <TextBlock Classes="hint"
+                   Text="Cuts upscaled sprite sheets back into a hi-res mod. File ▸ Export… with sprite sheets on writes each costume's cels (costumes/akos_…/sheet.png) and each room's object images (objects/sheet.png) as sheets, with a .sheet.json beside each saying what's where. Upscale the sheet PNGs (in ComfyUI, say), all at one scale; the results can be named anything." />
+        <TextBlock Classes="hint"
+                   Text="Match finds the sheet each picture is, by its size (a whole number of times the sheet's) and its picture. Write cuts each into the cels and object images it holds, under the mod's names. Keep the alpha if the workflow can (upscale the mask too); a picture without it takes the exported sheet's, smoothly enlarged." />
+      </StackPanel>
+
+      <Grid Grid.Row="1" ColumnDefinitions="Auto,12,*,8,Auto" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto" Margin="0,14,0,0">
+        <TextBlock Classes="label" Text="Export" />
+        <TextBox Grid.Column="2" Text="{Binding Sheets.SheetsFolder}" PlaceholderText="The folder the export wrote" IsEnabled="{Binding IsIdle}" />
+        <Button Grid.Column="4" Content="Browse…" Click="OnBrowseSheetsFolder" IsEnabled="{Binding IsIdle}" />
+        <TextBlock Grid.Row="1" Grid.Column="2" Classes="hint" Text="{Binding Sheets.SheetsHint}" Margin="2,3,0,8" />
+
+        <TextBlock Grid.Row="2" Classes="label" Text="Upscaled" />
+        <TextBox Grid.Row="2" Grid.Column="2" Text="{Binding Sheets.SourceFolder}" PlaceholderText="The folder of upscaled sheets" IsEnabled="{Binding IsIdle}" />
+        <Button Grid.Row="2" Grid.Column="4" Content="Browse…" Click="OnBrowseSheetsSource" IsEnabled="{Binding IsIdle}" />
+        <TextBlock Grid.Row="3" Grid.Column="2" Classes="hint" Text="{Binding Sheets.SourceHint}" Margin="2,3,0,8" />
+
+        <TextBlock Grid.Row="4" Classes="label" Text="Destination" />
+        <TextBox Grid.Row="4" Grid.Column="2" Text="{Binding Sheets.DestinationFolder}" PlaceholderText="The mod folder to write" IsEnabled="{Binding IsIdle}" />
+        <StackPanel Grid.Row="4" Grid.Column="4" Orientation="Horizontal" Spacing="6">
+          <Button Content="Browse…" Click="OnBrowseSheetsDestination" IsEnabled="{Binding IsIdle}" />
+          <Button Content="Default" Command="{Binding Sheets.UseDefaultDestinationCommand}" IsEnabled="{Binding IsIdle}"
+                  ToolTip.Tip="{Binding Sheets.DefaultDestination}" />
+        </StackPanel>
+        <TextBlock Grid.Row="5" Grid.Column="2" Classes="hint" Text="{Binding Sheets.DestinationHint}" Margin="2,3,0,0" />
+      </Grid>
+
+      <StackPanel Grid.Row="2" Spacing="6" Margin="0,12,0,6">
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <Button Content="Match" Command="{Binding Sheets.MatchCommand}" IsEnabled="{Binding Sheets.CanMatch}" MinWidth="90" Classes="accent" />
+          <Button Content="Write mod" Command="{Binding Sheets.WriteCommand}" IsEnabled="{Binding Sheets.CanWrite}" MinWidth="90" />
+          <Button Content="Open folder" Click="OnOpenSheetsDestination" IsVisible="{Binding Sheets.HasWritten}" />
+        </StackPanel>
+        <TextBlock Text="{Binding Sheets.MatchSummary}" TextWrapping="Wrap" FontSize="12" IsVisible="{Binding Sheets.MatchSummary, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+        <TextBlock Text="{Binding Sheets.WriteSummary}" TextWrapping="Wrap" FontSize="12" FontWeight="SemiBold"
+                   IsVisible="{Binding Sheets.WriteSummary, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+      </StackPanel>
+
+      <Border Grid.Row="3" BorderBrush="{DynamicResource PanelHeaderBrush}" BorderThickness="1" IsVisible="{Binding Sheets.HasMatch}">
+        <Grid RowDefinitions="Auto,*">
+          <Grid ColumnDefinitions="20,220,330,60,*" Background="{DynamicResource PanelHeaderBrush}">
+            <TextBlock Grid.Column="1" Classes="hint" Text="Picture" Margin="4,4" />
+            <TextBlock Grid.Column="2" Classes="hint" Text="Sheet" Margin="4,4" />
+            <TextBlock Grid.Column="3" Classes="hint" Text="Score" Margin="4,4" />
+            <TextBlock Grid.Column="4" Classes="hint" Text="Details" Margin="4,4" />
+          </Grid>
+          <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
+            <ItemsControl ItemsSource="{Binding Sheets.Rows}">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate DataType="vm:SheetRow">
+                  <Grid ColumnDefinitions="20,220,330,60,*" Margin="0,2">
+                    <TextBlock Classes="glyph" Classes.ok="{Binding IsOk}" Classes.note="{Binding IsNote}"
+                               Classes.warning="{Binding IsWarning}" Classes.problem="{Binding IsProblem}" Text="{Binding Glyph}" />
+                    <TextBlock Grid.Column="1" Text="{Binding Image}" FontSize="12" Margin="4,0" TextTrimming="{x:Static TextTrimming.LeadingCharacterEllipsis}" ToolTip.Tip="{Binding Image}" />
+                    <TextBlock Grid.Column="2" Text="{Binding Target}" FontSize="12" Margin="4,0" TextTrimming="{x:Static TextTrimming.LeadingCharacterEllipsis}" ToolTip.Tip="{Binding Target}" />
+                    <TextBlock Grid.Column="3" Text="{Binding Score}" FontSize="12" Margin="4,0" />
+                    <TextBlock Grid.Column="4" Text="{Binding Detail}" Classes="hint" Margin="4,0" ToolTip.Tip="{Binding Detail}" />
+                  </Grid>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+        </Grid>
+      </Border>
+    </Grid>
+
     <!-- Icons -->
     <Grid Grid.Column="1" Margin="24,18,24,8" RowDefinitions="Auto,Auto,Auto,*" IsVisible="{Binding IsIcons}">
       <StackPanel Spacing="6">
         <TextBlock Classes="h1" Text="Upscaled icons" />
         <TextBlock Classes="hint"
-                   Text="Upscales a hi-res mod's pictures where they are: the inventory icons and cursors (rooms/003_icons/objects), the verb coin's cels (rooms/001_logo/costumes), or anything laid out as the export at the game's own size. Make the mod from File ▸ Export… (with images), keeping the folders, and leave the inventory backdrop to the Backgrounds mod." />
+                   Text="Upscales a hi-res mod's pictures where they are: the inventory icons and cursors (rooms/003_icons/objects), the verb coin's cels (rooms/001_logo/costumes), or anything laid out as the export at the game's own size. Make the mod from File ▸ Export… (with sprite sheets off), keeping the folders, and leave the inventory backdrop to the Backgrounds mod." />
         <TextBlock Classes="hint"
                    Text="The first time, each picture's original is moved to _source in the mod, and every run upscales from there, so you can run again with the other method, or a picture at a time to try one out. Pictures that are the same (both discs' copies) are upscaled once and written to each." />
       </StackPanel>

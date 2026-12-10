@@ -8,10 +8,11 @@ using MMUCS.Core.Scumm;
 const string Usage = """
 usage: mprobe [--game FILE] COMMAND ...
 
-  export OUT [--scripts] [--data] [--images] [--offsets] [--cutscenes] [--audio]
+  export OUT [--scripts] [--data] [--images] [--no-sheets] [--offsets] [--cutscenes] [--audio]
                        Export like File > Export into OUT. With no option: scripts and room data
                        (what tools/mscripts and tools/mroom read). --images adds backgrounds,
-                       object frames and costume cels; --cutscenes the SMUSH frames (as the cutscenes
+                       object frames and costume cels, the cels and object frames as sprite sheets
+                       (costumes/akos_<offset>/sheet.png, objects/sheet.png) unless --no-sheets; --cutscenes the SMUSH frames (as the cutscenes
                        command); --audio the music and speech (as the audio command).
   zplanes ROOM OUT     Write the room's background with each z-plane tinted, one PNG per plane
                        (roomN_planeK.png): plane 1 red, 2 green, 3 blue, 4 yellow, 5 magenta, 6 cyan.
@@ -75,6 +76,12 @@ usage: mprobe [--game FILE] COMMAND ...
                        are read from there after, so runs repeat safely. Identical pictures (both discs' copies
                        of a room) are upscaled once and written to each. --start (0-based) and --limit pick a
                        chunk of the distinct pictures; the last line says where the next chunk starts. Needs no game.
+  sheets EXPORT DIR [--scale N] [--out MOD]
+                       The exported sprite sheet (anywhere under EXPORT, the folder export wrote) each upscaled PNG under DIR
+                       is, named anything (ComfyUI's output): by its size, a whole number of times a sheet's
+                       (within 2%), and its picture, with how alike. --out makes MOD a hi-res mod at that scale
+                       and cuts each matched sheet into the cels and object images it holds, under the mod's
+                       names; a picture without alpha takes the exported sheet's. Needs no game.
   match TRACK [FILE] [--in DIR] [--chunks]
   match all --out FILE [--in DIR] [--only T,T…]
                        Where game music track TRACK (1100, or a name: Hold1) is in a FLAC, to the sample: its
@@ -149,10 +156,10 @@ if (argv.Count == 0 || argv[0] is "-h" or "--help")
     Console.WriteLine(Usage);
     return 0;
 }
-// upscale works on a mod folder alone.
-if (argv[0] == "upscale")
+// upscale works on a mod folder alone, sheets on folders of pictures.
+if (argv[0] is "upscale" or "sheets")
 {
-    try { return UpscaleCommand.Run(argv, TakeOption); }
+    try { return argv[0] == "upscale" ? UpscaleCommand.Run(argv, TakeOption) : SheetsCommand.Run(argv, TakeOption); }
     catch (UsageException ex) { return Fail(ex.Message); }
 }
 if (string.IsNullOrEmpty(game) || !File.Exists(game))
@@ -201,7 +208,7 @@ async Task<int> Export(List<string> a)
     if (!scripts && !data && !images && !cutscenes && !audio) scripts = data = true;
     var options = new ExportOptions
     {
-        Backgrounds = images, Objects = images, Costumes = images,
+        Backgrounds = images, Objects = images, Costumes = images, Sheets = !a.Contains("--no-sheets"),
         Scripts = scripts, ScriptOffsets = a.Contains("--offsets"), RoomData = data,
         Cutscenes = cutscenes, Audio = audio, GameFile = game,
     };

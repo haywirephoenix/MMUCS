@@ -35,6 +35,13 @@ public sealed class ExportOptions
     /// <summary>Write one background per room palette instead of only the default palette.</summary>
     public bool AllBackgroundPalettes { get; set; }
 
+    /// <summary>
+    /// Each costume's cels and each room's object images as sprite sheets (<see cref="SpriteSheet"/>) in place of a PNG
+    /// apiece: costumes/akos_&lt;offset&gt;/sheet.png and objects/sheet.png, each with its .sheet.json, to upscale together
+    /// and cut back into a hi-res mod (<see cref="SheetUnpacker"/>).
+    /// </summary>
+    public bool Sheets { get; set; } = true;
+
     /// <summary>Shading options applied to costume cels (same as the AKOS viewer's shader).</summary>
     public CelExportConfig CelConfig { get; set; } = new();
 }
@@ -49,6 +56,8 @@ public sealed record ExportSummary(int FilesWritten, int Failures, TimeSpan Elap
 /// out/rooms/009_cannon/background.png            (or background_pal1.png … with AllBackgroundPalettes)
 /// out/rooms/009_cannon/objects/003_cannon-grate_f0.png
 /// out/rooms/009_cannon/costumes/akos_00BE5A10/cel_000.png
+///   with Sheets, in place of those: out/rooms/009_cannon/objects/sheet.png and
+///   out/rooms/009_cannon/costumes/akos_00BE5A10/sheet.png (each with sheet.sheet.json, more pages sheet_p1.png…)
 /// out/scripts/global/script_0006.scumm
 /// out/scripts/rooms/009_cannon/entry.scumm, exit.scumm, local_2006.scumm
 /// out/scripts/rooms/009_cannon/objects/0123_cannon-grate.scumm
@@ -106,6 +115,7 @@ public class ScummExporters
             {
                 token.ThrowIfCancellationRequested();
                 string roomLabel = Path.GetFileName(job.Folder);
+                bool sheets = options.Sheets;
 
                 if (options.Backgrounds)
                 {
@@ -116,12 +126,20 @@ public class ScummExporters
 
                 if (options.Objects)
                 {
+                    var frames = sheets ? new List<SpriteSheet.Frame>() : null;
                     foreach (var obj in job.Room.Objects)
                     {
                         token.ThrowIfCancellationRequested();
                         Report($"{roomLabel}: object {obj}");
-                        var (w, f) = await ExportObjectAsync(obj, Path.Combine(job.Folder, "objects"), token);
+                        var (w, f) = await ExportObjectAsync(obj, Path.Combine(job.Folder, "objects"), token,
+                            frames == null ? null : (frame, image) => frames.Add(new SpriteSheet.Frame(
+                                $"rooms/{RoomFolderName(job.Room)}/objects/{ObjectFrameFile(obj, frame)}", image)), files: !sheets);
                         written += w; failures += f; done++;
+                    }
+                    if (frames is { Count: > 0 })
+                    {
+                        var (w, f) = WriteSheets(Path.Combine(job.Folder, "objects", SheetName), "objects", frames, anchored: false);
+                        written += w; failures += f;
                     }
                 }
 
@@ -131,7 +149,8 @@ public class ScummExporters
                     {
                         token.ThrowIfCancellationRequested();
                         Report($"{roomLabel}: costume @0x{akosBlock.Offset:X8}");
-                        var (w, f) = await ExportCostumeAsync(akosBlock, Path.Combine(job.Folder, "costumes"), options.CelConfig, token);
+                        var (w, f) = await ExportCostumeAsync(akosBlock, Path.Combine(job.Folder, "costumes"), options.CelConfig, token,
+                            sheets);
                         written += w; failures += f; done++;
                     }
                 }
@@ -421,7 +440,22 @@ public class ScummExporters
         return (written, failed);
     }
 
-    private static async Task<(int written, int failed)> ExportObjectAsync(RoomObject obj, string folder, CancellationToken token)
+    /// <summary>Writes sheets of <paramref name="frames"/> (see <see cref="SpriteSheet.Write"/>), counting a failure rather than throwing.</summary>
+    private static (int written, int failed) WriteSheets(string stem, string kind, List<SpriteSheet.Frame> frames, bool anchored)
+    {
+        try { return (SpriteSheet.Write(stem, kind, frames, anchored).Count, 0); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            Log.Warn($"Sheet export failed for {stem}: {ex.Message}");
+            return (0, 1);
+        }
+    }
+
+    /// <summary>A sheet's name in the folder it stands for (sheet.png, sheet_p1.png…).</summary>
+    public const string SheetName = "sheet";
+
+    /// <summary>Exports an object's images; <paramref name="each"/> is given each one, and without <paramref name="files"/> they aren't written (a sheet holds them).</summary>
+    private static async Task<(int written, int failed)> ExportObjectAsync(RoomObject obj, string folder, CancellationToken token, Action<int, RgbaImage> each = null, bool files = true)
     {
         if (obj.ImageCount <= 0 || !ObimDecoders.TryGetObimInfo(obj.Block, out var info)) return (0, 0);
 
@@ -436,6 +470,8 @@ public class ScummExporters
             {
                 var result = await ObimCache.GetCachedObimAsync(obj.Block, f, info.DefaultPaletteIndex, bakeImage: true, token);
                 if (result.ExecutedImage == null) { failed++; continue; }
+                each?.Invoke(f, result.ExecutedImage);
+                if (!files) continue;
                 result.ExecutedImage.SavePng(Path.Combine(folder, ObjectFrameFile(obj, f)));
                 written++;
             }
@@ -449,7 +485,8 @@ public class ScummExporters
         return (written, failed);
     }
 
-    private static async Task<(int written, int failed)> ExportCostumeAsync(ScummBlock akosBlock, string folder, CelExportConfig config, CancellationToken token)
+    /// <summary>Exports a costume's cels, or with <paramref name="sheets"/> them as sprite sheets in the costume's folder, on a grid by their origins.</summary>
+    private static async Task<(int written, int failed)> ExportCostumeAsync(ScummBlock akosBlock, string folder, CelExportConfig config, CancellationToken token, bool sheets = false)
     {
         AkosData akos;
         try
@@ -463,11 +500,28 @@ public class ScummExporters
             return (0, 1);
         }
 
-        return await ExportCelsAsync(akos, config, Path.Combine(folder, CostumeFolderName(akosBlock)), token);
+        string target = Path.Combine(folder, CostumeFolderName(akosBlock));
+        // The mod's folder for the costume (no per-disc suffix): where the sheet's cels go.
+        string modFolder = sheets ? CostumeCelMods.FolderOf(akosBlock)?.Replace('\\', '/') : null;
+        var frames = modFolder != null ? new List<SpriteSheet.Frame>() : null;
+        var (written, failed) = await ExportCelsAsync(akos, config, target, token,
+            frames == null ? null : (i, image) =>
+            {
+                var info = i < akos.CelInfos.Length ? akos.CelInfos[i] : default;
+                frames.Add(new SpriteSheet.Frame($"{modFolder}/{CelFile(i)}", image, info.RelX, info.RelY));
+            }, files: frames == null);
+        if (frames is { Count: > 0 })
+        {
+            var (w, f) = WriteSheets(Path.Combine(target, SheetName), "costume", frames, anchored: true);
+            written += w; failed += f;
+        }
+        return (written, failed);
     }
 
     /// <summary>Exports every cel of one costume with the given shading options.</summary>
-    public static async Task<(int written, int failed)> ExportCelsAsync(AkosData akos, CelExportConfig config, string targetDir, CancellationToken token = default)
+    /// <remarks><paramref name="each"/> is given each cel, by number; without <paramref name="files"/> they aren't written (a sheet holds them).</remarks>
+    public static async Task<(int written, int failed)> ExportCelsAsync(AkosData akos, CelExportConfig config, string targetDir, CancellationToken token = default,
+        Action<int, RgbaImage> each = null, bool files = true)
     {
         int written = 0, failed = 0;
         for (int i = 0; i < akos.CelOffsets.Length; i++)
@@ -478,6 +532,8 @@ public class ScummExporters
                 var cel = await AkosCelCache.GetCachedCelAsync(akos, i, bakeImages: true, cacheDisabled: true, token);
                 var image = IndexedRenderer.RenderWithConfig(cel.ShaderDataImage, akos.ResolvedColors, config);
                 if (image == null) continue; // empty (0×0) cels are normal
+                each?.Invoke(i, image);
+                if (!files) continue;
                 image.SavePng(Path.Combine(targetDir, CelFile(i)));
                 written++;
             }

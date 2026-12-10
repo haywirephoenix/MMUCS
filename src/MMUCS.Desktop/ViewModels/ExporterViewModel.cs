@@ -41,6 +41,13 @@ public sealed partial class ExporterViewModel : ObservableObject
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(CanGoNext))] public partial bool ExportObjects { get; set; }
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(CanGoNext))] public partial bool ExportCostumes { get; set; }
     [ObservableProperty] public partial bool AllBackgroundPalettes { get; set; }
+    [ObservableProperty] public partial bool ExportSheets { get; set; }
+
+    /// <summary>Sheets are of costumes' cels and objects' images: there's nothing to put on one without them.</summary>
+    public bool CanExportSheets => ExportObjects || ExportCostumes;
+
+    partial void OnExportObjectsChanged(bool value) => OnPropertyChanged(nameof(CanExportSheets));
+    partial void OnExportCostumesChanged(bool value) => OnPropertyChanged(nameof(CanExportSheets));
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(CanGoNext))] public partial bool ExportScripts { get; set; }
     [ObservableProperty] public partial bool ScriptOffsets { get; set; }
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(CanGoNext))] public partial bool ExportRoomData { get; set; }
@@ -80,6 +87,7 @@ public sealed partial class ExporterViewModel : ObservableObject
         ExportBackgrounds = settings.ExportBackgrounds;
         ExportObjects = settings.ExportObjects;
         ExportCostumes = settings.ExportCostumes;
+        ExportSheets = settings.ExportSheets;
         AllBackgroundPalettes = settings.ExportAllBackgroundPalettes;
         ExportScripts = settings.ExportScripts;
         ScriptOffsets = settings.ExportScriptOffsets;
@@ -212,6 +220,7 @@ public sealed partial class ExporterViewModel : ObservableObject
             Backgrounds = ExportBackgrounds,
             Objects = ExportObjects,
             Costumes = ExportCostumes,
+            Sheets = ExportSheets,
             AllBackgroundPalettes = AllBackgroundPalettes,
             Scripts = ExportScripts,
             ScriptOffsets = ScriptOffsets,
@@ -254,6 +263,7 @@ public sealed partial class ExporterViewModel : ObservableObject
         _settings.ExportBackgrounds = ExportBackgrounds;
         _settings.ExportObjects = ExportObjects;
         _settings.ExportCostumes = ExportCostumes;
+        _settings.ExportSheets = ExportSheets;
         _settings.ExportAllBackgroundPalettes = AllBackgroundPalettes;
         _settings.ExportScripts = ExportScripts;
         _settings.ExportScriptOffsets = ScriptOffsets;

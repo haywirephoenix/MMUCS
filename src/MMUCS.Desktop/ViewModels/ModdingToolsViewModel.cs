@@ -14,7 +14,7 @@ using MMUCS.Player.Mods;
 
 namespace MMUCS.Desktop.ViewModels;
 
-public enum ModdingTool { Backgrounds = 0, Actors = 1, Icons = 2, CheckMods = 3 }
+public enum ModdingTool { Backgrounds = 0, Actors = 1, Icons = 2, CheckMods = 3, Sheets = 4 }
 
 public sealed partial class ModdingToolItem(ModdingTool tool, string title, string summary) : ObservableObject
 {
@@ -65,21 +65,26 @@ public sealed partial class ModdingToolsViewModel : ObservableObject
     [
         new(ModdingTool.Backgrounds, "Backgrounds", "Upscaled backgrounds into a hi-res mod"),
         new(ModdingTool.Actors, "Actors", "Upscaled costume cels into a hi-res mod"),
+        new(ModdingTool.Sheets, "Sheets", "Upscaled sprite sheets cut into a hi-res mod"),
         new(ModdingTool.Icons, "Icons", "Upscale a mod's icons and verb coin"),
         new(ModdingTool.CheckMods, "Check mods", "What each mod replaces, and what's wrong"),
     ];
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsBackgrounds), nameof(IsActors), nameof(IsIcons), nameof(IsCheckMods))]
+    [NotifyPropertyChangedFor(nameof(IsBackgrounds), nameof(IsActors), nameof(IsSheets), nameof(IsIcons), nameof(IsCheckMods))]
     public partial ModdingToolItem SelectedTool { get; set; }
 
     public bool IsBackgrounds => SelectedTool?.Tool == ModdingTool.Backgrounds;
     public bool IsActors => SelectedTool?.Tool == ModdingTool.Actors;
+    public bool IsSheets => SelectedTool?.Tool == ModdingTool.Sheets;
     public bool IsIcons => SelectedTool?.Tool == ModdingTool.Icons;
     public bool IsCheckMods => SelectedTool?.Tool == ModdingTool.CheckMods;
 
     /// <summary>The Actors tool.</summary>
     public ActorsToolViewModel Actors { get; }
+
+    /// <summary>The Sheets tool.</summary>
+    public SheetsToolViewModel Sheets { get; }
 
     /// <summary>The Icons tool.</summary>
     public IconsToolViewModel Icons { get; }
@@ -165,8 +170,9 @@ public sealed partial class ModdingToolsViewModel : ObservableObject
         SourceFolder = _settings?.ModdingBackgroundsSource;
         DestinationFolder = DefaultDestination;
         Actors = new ActorsToolViewModel(this, root, settings);
+        Sheets = new SheetsToolViewModel(this, settings);
         Icons = new IconsToolViewModel(this, settings);
-        SelectedTool = Tools[(int)start];
+        SelectedTool = Tools.First(t => t.Tool == start);
     }
 
     partial void OnSelectedToolChanged(ModdingToolItem value)
@@ -178,6 +184,7 @@ public sealed partial class ModdingToolsViewModel : ObservableObject
     partial void OnIsBusyChanged(bool value)
     {
         Actors?.BusyChanged();
+        Sheets?.BusyChanged();
         Icons?.BusyChanged();
     }
 
