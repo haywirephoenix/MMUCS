@@ -21,7 +21,7 @@ namespace MMUCS.Core.Imaging;
 /// rel x/y), so a walk reads as a strip, unless that leaves the cells mostly empty; a room's object images, which have
 /// nothing to line up, are packed in rows.
 /// Every image has <see cref="Padding"/> see-through pixels round it, so an upscaler's smoothing doesn't carry one
-/// into the next, and a sheet is at most <see cref="MaxSide"/> pixels a side (more go on further pages, "_p1"…),
+/// into the next, coloured as its edges (<see cref="Bleed"/>) for one that upscales the alpha apart, and a sheet is at most <see cref="MaxSide"/> pixels a side (more go on further pages, "_p1"…),
 /// its sides a multiple of <see cref="Align"/>. The game never reads a sheet: <see cref="SheetUnpacker"/> cuts an
 /// upscaled one back into the mod's own files.
 /// </summary>
@@ -156,7 +156,10 @@ public static class SpriteSheet
         return written;
     }
 
-    /// <summary>A page drawn: each image at its place, see-through round them.</summary>
+    /// <summary>
+    /// A page drawn: each image at its place, see-through round them, with the see-through pixels near an image's
+    /// opaque ones given the nearest one's colour (see <see cref="Bleed"/>).
+    /// </summary>
     public static RgbaImage Draw(Layout layout, IReadOnlyDictionary<string, Frame> frames)
     {
         var sheet = RgbaImage.CreateEmpty(layout.Width, layout.Height);
@@ -166,7 +169,45 @@ public static class SpriteSheet
             for (int y = 0; y < r.H; y++)
                 Buffer.BlockCopy(src.Data, y * src.Stride, sheet.Data, ((r.Y + y) * layout.Width + r.X) * 4, r.W * 4);
         }
+        Bleed(sheet);
         return sheet;
+    }
+
+    /// <summary>How far (game pixels) <see cref="Bleed"/> carries the opaque pixels' colours into the see-through ones.</summary>
+    public const int BleedReach = 8;
+
+    /// <summary>
+    /// Gives each wholly see-through pixel within <see cref="BleedReach"/> of an opaque one that pixel's colour, still
+    /// see-through: an upscaler that works on the colour and the alpha apart (a ComfyUI workflow running the mask through
+    /// the model too, Real-ESRGAN's alpha upsampler) then smooths an image's edges into its own colours, not the black
+    /// (or a matte) round it, which would leave a dark (or coloured) fringe where the upscaled alpha is part see-through.
+    /// A shadow's pixels (part see-through) keep their colour and don't spread it. Nothing reads a see-through pixel's
+    /// colour otherwise.
+    /// </summary>
+    public static void Bleed(RgbaImage image)
+    {
+        int w = image.Width, h = image.Height;
+        var data = image.Data;
+        var reach = new byte[w * h];
+        var queue = new Queue<int>();
+        for (int i = 0; i < w * h; i++)
+            if (data[i * 4 + 3] == 255) queue.Enqueue(i);
+            else reach[i] = data[i * 4 + 3] == 0 ? byte.MaxValue : (byte)0;
+        while (queue.Count > 0)
+        {
+            int i = queue.Dequeue(), x = i % w, y = i / w, next = data[i * 4 + 3] == 255 ? 1 : reach[i] + 1;
+            if (next > BleedReach) continue;
+            for (int d = 0; d < 4; d++)
+            {
+                int nx = x + (d == 0 ? -1 : d == 1 ? 1 : 0), ny = y + (d == 2 ? -1 : d == 3 ? 1 : 0);
+                if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+                int j = ny * w + nx;
+                if (reach[j] != byte.MaxValue) continue;
+                reach[j] = (byte)next;
+                Buffer.BlockCopy(data, i * 4, data, j * 4, 3);
+                queue.Enqueue(j);
+            }
+        }
     }
 
     public static void WriteLayout(string file, Layout layout)

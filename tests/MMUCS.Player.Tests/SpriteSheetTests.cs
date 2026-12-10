@@ -126,6 +126,28 @@ public sealed class SpriteSheetTests : IDisposable
     private static uint At(PngImage png, int x, int y) => png.ToArgb()[y * png.Width + x];
 
     [Fact]
+    public void A_sheets_see_through_pixels_near_an_image_take_its_edge_colours_and_stay_see_through()
+    {
+        // A red image beside a shadow pixel (40% black) on a sheet.
+        var image = new RgbaImage(3, 1, [200, 10, 10, 255, 0, 0, 0, 102, 0, 0, 0, 0]);
+        var layout = new SpriteSheet.Layout("costume", 32, 16, [new SpriteSheet.Rect("cel_000.png", 4, 4, 3, 1)]);
+        var sheet = SpriteSheet.Draw(layout, new Dictionary<string, SpriteSheet.Frame> { ["cel_000.png"] = new("cel_000.png", image) });
+        byte[] Pixel(int x, int y)
+        {
+            int p = (y * sheet.Width + x) * 4;
+            return sheet.Data[p..(p + 4)];
+        }
+
+        Assert.Equal([200, 10, 10, 255], Pixel(4, 4));
+        Assert.Equal([0, 0, 0, 102], Pixel(5, 4));              // the shadow keeps its own colour
+        Assert.Equal([200, 10, 10, 0], Pixel(3, 4));             // beside the image: its colour, see-through
+        Assert.Equal([200, 10, 10, 0], Pixel(4, 4 + SpriteSheet.BleedReach));
+        Assert.Equal([200, 10, 10, 0], Pixel(6, 4));             // round the shadow, from the image
+        Assert.Equal([0, 0, 0, 0], Pixel(4, 4 + SpriteSheet.BleedReach + 1)); // past the reach: untouched
+        Assert.All(Enumerable.Range(0, sheet.Width * sheet.Height), i => Assert.True(sheet.Data[i * 4 + 3] is 0 or 102 or 255));
+    }
+
+    [Fact]
     public void An_upscaled_sheet_named_anything_is_cut_into_the_mods_cels_at_the_scale()
     {
         var (sheets, _, _) = Export();

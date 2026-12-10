@@ -11,8 +11,9 @@ namespace MMUCS.Core.Imaging;
 /// (anywhere under its folder, each PNG with its .sheet.json) say what's where; the upscaled pictures can be anywhere and
 /// named anything (ComfyUI's "ComfyUI_00012_.png"): each is matched to the exported sheet whose size it is a whole
 /// number of times (within 2%, as a workflow may round a side to its model's block) and whose picture it is, by
-/// comparing it brought down to the sheet's size. A picture a little off its sheet's size times the scale is stretched
-/// to it. A picture with no see-through pixels (ComfyUI's image tensors drop the alpha unless the workflow upscales
+/// comparing it brought down to the sheet's size with the sheet over the picture's own background (black, white or
+/// a workflow's matte colour, its average where the sheet is see-through). A picture a little off its sheet's size
+/// times the scale is stretched to it. A picture with no see-through pixels (ComfyUI's image tensors drop the alpha unless the workflow upscales
 /// the mask too) takes the exported sheet's, enlarged smoothly. <see cref="Write"/> writes each image of a matched
 /// sheet to its file in the mod at the scale (a costume cel's PNG is its area times the scale, so it needs no
 /// offset) and the scale to mod.json. <c>mprobe sheets</c> and the Modding Tools window's Actors run it.
@@ -35,7 +36,7 @@ public static class SheetUnpacker
         /// <summary>Its path under the export's folder, with '/'.</summary>
         public string Name { get; init; }
         public SpriteSheet.Layout Layout { get; init; }
-        internal float[] Values;
+        internal float[] Values, Coverage;
     }
 
     /// <summary>An upscaled picture: what it matched (null: nothing), at what scale, how alike, and what's worth knowing.</summary>
@@ -123,9 +124,14 @@ public static class SheetUnpacker
                 foreach (var (sheet, s) in candidates)
                 {
                     var size = (sheet.Layout.Width, sheet.Layout.Height);
-                    sheet.Values ??= Values(Load(sheet.Picture), size.Width, size.Height);
+                    if (sheet.Values == null)
+                    {
+                        var picture = Load(sheet.Picture);
+                        sheet.Coverage = new float[size.Width * size.Height];
+                        sheet.Values = Values(picture, size.Width, size.Height, sheet.Coverage);
+                    }
                     if (!bySize.TryGetValue(size, out var values)) bySize[size] = values = Values(image, size.Width, size.Height);
-                    double score = Similarity(values, sheet.Values);
+                    double score = Similarity(values, OverBackground(sheet, values));
                     // Equal scores (both discs' copies of a room) keep the first: they write the same files.
                     if (score > match.Score) (match.Sheet, match.Scale, match.Score) = (sheet, s, score);
                 }
@@ -150,7 +156,7 @@ public static class SheetUnpacker
             }
         foreach (var m in result.Matched.Where(m => m.Scale != result.Scale).ToList())
             m.Note = $"×{m.Scale} where most are ×{result.Scale}: left out";
-        foreach (var s in result.Sheets) s.Values = null;
+        foreach (var s in result.Sheets) s.Values = s.Coverage = null;
         progress?.Report((files.Count, files.Count, null));
         return result;
     }
@@ -223,10 +229,10 @@ public static class SheetUnpacker
     }
 
     /// <summary>
-    /// The picture in <paramref name="w"/>×<paramref name="h"/> squares averaged, each square's colour over black (so a
-    /// picture that lost its see-through parts to black compares as one that kept them).
+    /// The picture in <paramref name="w"/>×<paramref name="h"/> squares averaged, each square's colour over black, and
+    /// into <paramref name="coverage"/> how much of each square isn't see-through.
     /// </summary>
-    private static float[] Values(RgbaImage image, int w, int h)
+    private static float[] Values(RgbaImage image, int w, int h, float[] coverage = null)
     {
         var dst = new float[w * h * 3];
         double sx = image.Width / (double)w, sy = image.Height / (double)h;
@@ -236,7 +242,7 @@ public static class SheetUnpacker
             for (int x = 0; x < w; x++)
             {
                 int x0 = (int)(x * sx), x1 = Math.Max(x0 + 1, (int)((x + 1) * sx));
-                float r = 0, g = 0, b = 0;
+                float r = 0, g = 0, b = 0, cover = 0;
                 int n = 0;
                 for (int py = y0; py < y1 && py < image.Height; py++)
                     for (int px = x0; px < x1 && px < image.Width; px++)
@@ -244,13 +250,39 @@ public static class SheetUnpacker
                         int p = (py * image.Width + px) * 4;
                         float a = image.Data[p + 3] / 255f;
                         r += image.Data[p] * a; g += image.Data[p + 1] * a; b += image.Data[p + 2] * a;
+                        cover += a;
                         n++;
                     }
                 if (n == 0) continue;
                 int o = (y * w + x) * 3;
                 dst[o] = r / n; dst[o + 1] = g / n; dst[o + 2] = b / n;
+                if (coverage != null) coverage[y * w + x] = cover / n;
             }
         }
+        return dst;
+    }
+
+    /// <summary>
+    /// The sheet's values over the picture's background: the picture's average colour where the sheet is wholly
+    /// see-through (black for a picture that lost its see-through parts to black, white or a matte colour for one whose
+    /// workflow put the sheet on it).
+    /// </summary>
+    private static float[] OverBackground(Sheet sheet, float[] picture)
+    {
+        double r = 0, g = 0, b = 0;
+        int n = 0;
+        for (int i = 0; i < sheet.Coverage.Length; i++)
+        {
+            if (sheet.Coverage[i] > 0) continue;
+            r += picture[i * 3]; g += picture[i * 3 + 1]; b += picture[i * 3 + 2];
+            n++;
+        }
+        if (n == 0) return sheet.Values;
+        float[] back = [(float)(r / n), (float)(g / n), (float)(b / n)];
+        var dst = new float[sheet.Values.Length];
+        for (int i = 0; i < sheet.Coverage.Length; i++)
+            for (int c = 0; c < 3; c++)
+                dst[i * 3 + c] = sheet.Values[i * 3 + c] + (1 - sheet.Coverage[i]) * back[c];
         return dst;
     }
 
