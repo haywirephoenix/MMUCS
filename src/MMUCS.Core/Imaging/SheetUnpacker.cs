@@ -323,15 +323,36 @@ public static class SheetUnpacker
         return false;
     }
 
-    /// <summary>The upscaled picture with the exported sheet's alpha, enlarged smoothly by <paramref name="scale"/>.</summary>
+    /// <summary>
+    /// The upscaled picture with the exported sheet's alpha, enlarged smoothly by <paramref name="scale"/>. Where the sheet
+    /// has a shadow pixel (dark and part see-through: the export's 40% black) the picture is turned black, as the upscale
+    /// drew the shadow over its background (grey over white), which the mod would take for a pale see-through pixel.
+    /// </summary>
     private static RgbaImage WithAlpha(RgbaImage image, RgbaImage sheet, int scale)
     {
         // Only the alpha is wanted: the sheet as white with its alpha, so the colour doesn't matter.
         var mask = new RgbaImage(sheet.Width, sheet.Height, (byte[])sheet.Data.Clone());
         for (int i = 0; i < mask.Data.Length; i += 4) mask.Data[i] = mask.Data[i + 1] = mask.Data[i + 2] = 255;
         var alpha = Resize(mask, sheet.Width * scale, sheet.Height * scale);
+        // The sheet's shadow pixels as an opaque mask, enlarged the same way: how much of each pixel is shadow.
+        var shadow = new RgbaImage(sheet.Width, sheet.Height, new byte[sheet.Data.Length]);
+        bool anyShadow = false;
+        for (int i = 0; i < sheet.Data.Length; i += 4)
+        {
+            byte a = sheet.Data[i + 3];
+            if (a == 0 || a == 255 || sheet.Data[i] >= 48 || sheet.Data[i + 1] >= 48 || sheet.Data[i + 2] >= 48) continue;
+            shadow.Data[i] = shadow.Data[i + 1] = shadow.Data[i + 2] = shadow.Data[i + 3] = 255;
+            anyShadow = true;
+        }
+        var shade = anyShadow ? Resize(shadow, sheet.Width * scale, sheet.Height * scale) : null;
         var data = (byte[])image.Data.Clone();
-        for (int i = 3; i < data.Length; i += 4) data[i] = alpha.Data[i];
+        for (int i = 0; i < data.Length; i += 4)
+        {
+            data[i + 3] = alpha.Data[i + 3];
+            if (shade == null || shade.Data[i + 3] == 0) continue;
+            float keep = 1 - shade.Data[i + 3] / 255f;
+            data[i] = (byte)(data[i] * keep); data[i + 1] = (byte)(data[i + 1] * keep); data[i + 2] = (byte)(data[i + 2] * keep);
+        }
         return new RgbaImage(image.Width, image.Height, data);
     }
 
