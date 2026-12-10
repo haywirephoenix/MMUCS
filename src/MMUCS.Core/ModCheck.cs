@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using MMUCS.Core.Audio;
+using MMUCS.Core.Imaging;
 using MMUCS.Core.Scumm;
 using Copies = System.Collections.Generic.Dictionary<string, (string Folder, MMUCS.Core.Scumm.RoomModel Room)>;
 
@@ -180,6 +181,19 @@ public sealed class ModCheck
                 if (parts.Length != 3 || parts[1] != "objects") { mod.Add(Level.Warning, $"{rel}: not used: an object image goes at rooms/<room>/objects/<file>.png."); continue; }
                 if (copies.ContainsKey(parts[0])) { copyFolders.Add(parts[0]); continue; }
                 if (!rooms.TryGetValue(parts[0], out var room)) { mod.Add(Level.Warning, $"{rel}: not used: the game has no room folder called {parts[0]}."); continue; }
+                if (ModSheets.IsSheet(png))
+                {
+                    // A sheet (ModSheets): the images it gives that have no PNG of their own.
+                    string dir = Path.GetDirectoryName(png);
+                    foreach (string frameFile in ModSheets.In(dir).Frames.Where(f => f.Value.Picture == png && !File.Exists(Path.Combine(dir, f.Key))).Select(f => f.Key))
+                    {
+                        var on = room.Objects.SelectMany(o => Enumerable.Range(0, Math.Max(1, o.ImageCount)).Select(f => (o, f)))
+                            .FirstOrDefault(t => ScummExporters.ObjectFrameFile(t.o, t.f) == frameFile);
+                        if (on.o == null) mod.Add(Level.Warning, $"{rel}: {frameFile} not used: no object image of room {room.RoomNo} is called that.");
+                        else if (images.Find(room, on.o, on.f) is { } drawn && drawn.File == Path.Combine(dir, frameFile)) shown++;
+                    }
+                    continue;
+                }
                 var hit = room.Objects.SelectMany(o => Enumerable.Range(0, Math.Max(1, o.ImageCount)).Select(f => (o, f)))
                     .FirstOrDefault(t => ScummExporters.ObjectFrameFile(t.o, t.f) == parts[2]);
                 if (hit.o == null) { mod.Add(Level.Warning, $"{rel}: not used: no object image of room {room.RoomNo} is called {parts[2]}."); continue; }
@@ -201,6 +215,8 @@ public sealed class ModCheck
         {
             if (of(name) is not { } mod) continue;
             int count = 0, folders = 0;
+            // The scales its cels are drawn at: the mod's, or a sheet's own.
+            var drawnAt = new SortedSet<int>();
             foreach (var dir in Directory.EnumerateDirectories(Path.Combine(mod.Folder, "rooms"), "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
             {
                 cancel.ThrowIfCancellationRequested();
@@ -211,8 +227,13 @@ public sealed class ModCheck
                 var d = AkosParser.Parse(akos);
                 cels.Apply(d, akos);
                 var found = cels.Find(akos).Values.Where(c => c.Mod == name).ToList();
+                // The cels its sheets give (ModSheets): no PNG of their own.
+                foreach (var cel in found.Where(c => Path.GetDirectoryName(c.File) == dir && !File.Exists(c.File)))
+                    if (cel.Number >= d.CelOffsets.Length) mod.Add(Level.Warning, $"{rel}/{Path.GetFileName(ModSheets.Find(cel.File)?.Picture)}: {Path.GetFileName(cel.File)} not used: the costume has {d.CelOffsets.Length} cels.");
+                    else if (d.ModCels?.ContainsKey(cel.Number) == true) { count++; drawnAt.Add(cel.Scale); }
                 foreach (var file in Directory.EnumerateFiles(dir, "*.png").Order(StringComparer.Ordinal))
                 {
+                    if (ModSheets.IsSheet(file)) continue;
                     var cel = found.FirstOrDefault(c => c.File == file);
                     string fileRel = $"{rel}/{Path.GetFileName(file)}";
                     if (cel == null)
@@ -220,7 +241,7 @@ public sealed class ModCheck
                             ? $"{fileRel}: another mod's cel is drawn instead (it comes first)."
                             : $"{fileRel}: not used: a cel is called cel_NNN.png.");
                     else if (cel.Number >= d.CelOffsets.Length) mod.Add(Level.Warning, $"{fileRel}: not used: the costume has {d.CelOffsets.Length} cels.");
-                    else if (d.ModCels?.ContainsKey(cel.Number) == true) count++;
+                    else if (d.ModCels?.ContainsKey(cel.Number) == true) { count++; drawnAt.Add(cel.Scale); }
                 }
                 folders++;
             }
@@ -228,7 +249,7 @@ public sealed class ModCheck
             int scale = scales.GetValueOrDefault(name, 1);
             if (scale > 1 && folders == 0) continue;
             mod.Add(count > 0 ? Level.Ok : Level.Note, scale > 1
-                ? $"Replaces {count} costume cel{(count == 1 ? "" : "s")} in {folders} costume{(folders == 1 ? "" : "s")} at ×{scale} (drawn over any palette mod's)."
+                ? $"Replaces {count} costume cel{(count == 1 ? "" : "s")} in {folders} costume{(folders == 1 ? "" : "s")} at ×{(drawnAt.Count > 0 ? string.Join("/×", drawnAt) : scale)} (drawn over any palette mod's)."
                 : $"Replaces {count} costume cel{(count == 1 ? "" : "s")} in {folders} costume{(folders == 1 ? "" : "s")}.");
         }
         problems(cels.Problems, Level.Problem);
@@ -255,7 +276,7 @@ public sealed class ModCheck
                     if (hires.Object(room, obj, f) is { } o && used.Add(o.File))
                     {
                         objects[o.Mod] = objects.GetValueOrDefault(o.Mod) + 1;
-                        if (PngSize(o.File) is null) of(o.Mod)?.Add(Level.Warning, $"{Rel(o)}: won't read as a PNG.");
+                        if (File.Exists(o.File) && PngSize(o.File) is null) of(o.Mod)?.Add(Level.Warning, $"{Rel(o)}: won't read as a PNG.");
                     }
         }
         foreach (string name in hires.Mods)
@@ -268,7 +289,7 @@ public sealed class ModCheck
             var copyFolders = new SortedSet<string>(StringComparer.Ordinal);
             foreach (var png in Directory.EnumerateFiles(Path.Combine(m.Folder, "rooms"), "*.png", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
             {
-                if (used.Contains(png) || png.Contains(Path.DirectorySeparatorChar + "costumes" + Path.DirectorySeparatorChar)) continue;
+                if (used.Contains(png) || png.Contains(Path.DirectorySeparatorChar + "costumes" + Path.DirectorySeparatorChar) || ModSheets.IsSheet(png)) continue;
                 string rel = Path.GetRelativePath(m.Folder, png).Replace('\\', '/');
                 string folder = rel.Split('/')[1];
                 if (copies.ContainsKey(folder)) { copyFolders.Add(folder); continue; }

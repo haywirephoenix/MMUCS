@@ -14,9 +14,12 @@ namespace MMUCS.Core.Imaging;
 /// comparing it brought down to the sheet's size with the sheet over the picture's own background (black, white or
 /// a workflow's matte colour, its average where the sheet is see-through). A picture a little off its sheet's size
 /// times the scale is stretched to it. A picture with no see-through pixels (ComfyUI's image tensors drop the alpha unless the workflow upscales
-/// the mask too) takes the exported sheet's, enlarged smoothly. <see cref="Write"/> writes each image of a matched
+/// the mask too) takes the exported sheet's, enlarged smoothly; one that has them has its alpha tidied
+/// (<see cref="ModSheets.TidyAlpha(RgbaImage)"/>). <see cref="Write"/> writes each image of a matched
 /// sheet to its file in the mod at the scale (a costume cel's PNG is its area times the scale, so it needs no
-/// offset) and the scale to mod.json. <c>mprobe sheets</c> and the Modding Tools window's Actors run it.
+/// offset) and the scale to mod.json. <c>mprobe sheets</c> and the Modding Tools window's Actors run it. A sheet
+/// upscaled to exactly the scale, named as the export named it and with its transparency, needs no cutting: the mod
+/// reads it as it is (<see cref="ModSheets"/>).
 /// </summary>
 public static class SheetUnpacker
 {
@@ -181,6 +184,7 @@ public static class SheetUnpacker
             var layout = m.Sheet.Layout;
             var image = Fit(Load(m.Picture), layout.Width * scale, layout.Height * scale);
             if (!HasSeeThrough(image)) image = WithAlpha(image, Load(m.Sheet.Picture), scale);
+            else ModSheets.TidyAlpha(image);
             foreach (var r in layout.Frames)
                 Crop(image, r.X * scale, r.Y * scale, r.W * scale, r.H * scale).SavePng(Path.Combine(modDir, r.File));
             lines.Add($"wrote {layout.Frames.Count} image{(layout.Frames.Count == 1 ? "" : "s")} from {m.Name} ({m.Sheet.Name})");

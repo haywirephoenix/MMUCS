@@ -355,7 +355,7 @@ internal static class ModsCommand
         Console.WriteLine($"  {backgrounds} backgrounds, {objects} object images");
         foreach (var mod in GameMods.Load(gameFile).Where(m => mods.Mods.Contains(m.Name)))
             foreach (var png in Directory.EnumerateFiles(Path.Combine(mod.Folder, "rooms"), "*.png", SearchOption.AllDirectories).Order())
-                if (!used.Contains(png) && !png.Contains(Path.DirectorySeparatorChar + "costumes" + Path.DirectorySeparatorChar))
+                if (!used.Contains(png) && !png.Contains(Path.DirectorySeparatorChar + "costumes" + Path.DirectorySeparatorChar) && !MMUCS.Core.Imaging.ModSheets.IsSheet(png))
                     Console.WriteLine($"  not drawn: {mod.Name}/{Path.GetRelativePath(mod.Folder, png)} (no such room or object, or another mod's comes first)");
         foreach (var p in mods.Problems) Console.WriteLine($"  problem: {p}");
     }

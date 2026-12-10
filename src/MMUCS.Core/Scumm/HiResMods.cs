@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
+using MMUCS.Core.Imaging;
 
 namespace MMUCS.Core.Scumm;
 
@@ -17,7 +18,9 @@ namespace MMUCS.Core.Scumm;
 /// A background covers the room from its top left; an object image goes at the object's place unless a
 /// "&lt;same name&gt;.meta.json" beside it gives its top left in the room (<c>{ "x": 232, "y": 392 }</c>, game pixels).
 /// They're drawn in full colour, not taken into the palette, and tinted as the scripts change the colours of the
-/// game's image under them. The first enabled mod by name that has an image wins.
+/// game's image under them. The first enabled mod by name that has an image wins. An objects folder's sprite sheets
+/// (<see cref="ModSheets"/>, at their own scale) give the object images they hold that the folder has no PNG of; such an
+/// image's <see cref="Image.File"/> is still its own path, which <see cref="ModSheets.Load"/> reads.
 /// </summary>
 public sealed class HiResMods
 {
@@ -63,11 +66,32 @@ public sealed class HiResMods
         foreach (var mod in _mods)
         {
             string file = Path.Combine(mod.Folder, relative);
-            if (!File.Exists(file)) continue;
+            int scale = mod.Scale;
+            if (!File.Exists(file))
+            {
+                if (OnSheet(mod, file) is not { } onSheet) continue;
+                scale = onSheet.Scale;
+            }
             var (x, y) = Place(mod, file);
-            return new Image(mod.Name, file, mod.Scale, x, y);
+            return new Image(mod.Name, file, scale, x, y);
         }
         return null;
+    }
+
+    /// <summary>
+    /// The sheet image (<see cref="ModSheets"/>) for <paramref name="file"/> (an object image of <paramref name="mod"/>) in
+    /// its folder, or null; the folder's sheets' problems are the mods' problems.
+    /// </summary>
+    private ModSheets.Frame OnSheet(GameMods.Mod mod, string file)
+    {
+        var sheets = ModSheets.In(Path.GetDirectoryName(file));
+        foreach (string problem in sheets.Problems) AddProblem($"{mod.Name}: {Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(file)))}/objects/{problem}");
+        return sheets.Frames.GetValueOrDefault(Path.GetFileName(file));
+    }
+
+    private void AddProblem(string problem)
+    {
+        lock (Problems) if (!Problems.Contains(problem)) Problems.Add(problem);
     }
 
     private (int? X, int? Y) Place(GameMods.Mod mod, string png)

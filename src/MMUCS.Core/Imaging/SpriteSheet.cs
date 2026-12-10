@@ -22,7 +22,8 @@ namespace MMUCS.Core.Imaging;
 /// nothing to line up, are packed in rows.
 /// Every image has <see cref="Padding"/> see-through pixels round it, so an upscaler's smoothing doesn't carry one
 /// into the next, coloured as its edges (<see cref="Bleed"/>) for one that upscales the alpha apart, and a sheet is at most <see cref="MaxSide"/> pixels a side (more go on further pages, "_p1"…),
-/// its sides a multiple of <see cref="Align"/>. The game never reads a sheet: <see cref="SheetUnpacker"/> cuts an
+/// its sides a multiple of <see cref="Align"/>. A mod can hold a sheet in place of its images' own PNGs
+/// (<see cref="ModSheets"/>: upscaled to the mod's scale, with its transparency), or <see cref="SheetUnpacker"/> cuts an
 /// upscaled one back into the mod's own files.
 /// </summary>
 public static class SpriteSheet

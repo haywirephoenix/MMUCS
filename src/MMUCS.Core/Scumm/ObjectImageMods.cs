@@ -20,7 +20,8 @@ namespace MMUCS.Core.Scumm;
 /// opaque is see-through. With <c>"base": "game"</c> in the .meta.json the PNG is drawn over the game's own image
 /// (<see cref="ModOverlay"/>) instead of in place of it, so it need only hold the pixels its author drew; its
 /// partly see-through pixels blend over the game's image where it's under them. The first enabled mod by name that
-/// has an image wins. A PNG is read again when its file changes.
+/// has an image wins. A PNG is read again when its file changes. An objects folder's sprite sheets
+/// (<see cref="ModSheets"/>, at the game's size) give the images they hold that the folder has no PNG of.
 /// </summary>
 public sealed class ObjectImageMods
 {
@@ -77,11 +78,30 @@ public sealed class ObjectImageMods
         {
             if (!where(mod)) continue;
             string file = Path.Combine(mod.Folder, relative);
-            if (!File.Exists(file)) continue;
+            if (!File.Exists(file) && !OnSheet(mod, file)) continue;
             var (x, y, shadow, over) = Place(mod, file);
             return new Image(mod.Name, file, x, y, shadow, over);
         }
         return null;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="file"/> is on a sheet in its folder (<see cref="ModSheets"/>) at the game's size; the
+    /// folder's sheets' problems are the mods' problems.
+    /// </summary>
+    private bool OnSheet(GameMods.Mod mod, string file)
+    {
+        var sheets = ModSheets.In(Path.GetDirectoryName(file));
+        foreach (string problem in sheets.Problems) AddProblem($"{mod.Name}: {Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(file)))}/objects/{problem}");
+        if (sheets.Frames.GetValueOrDefault(Path.GetFileName(file)) is not { } frame) return false;
+        if (frame.Scale == 1) return true;
+        AddProblem($"{mod.Name}: {Path.GetFileName(frame.Picture)}: ×{frame.Scale}, but the mod has no \"scale\" in its mod.json (a hi-res mod's sheets need one).");
+        return false;
+    }
+
+    private void AddProblem(string problem)
+    {
+        lock (Problems) if (!Problems.Contains(problem)) Problems.Add(problem);
     }
 
     /// <summary>
@@ -149,7 +169,7 @@ public sealed class ObjectImageMods
         string shadowKey = Convert.ToHexString(shadow);
         if (image == null || palette == null || palette.Length < 768) return null;
         DateTime written;
-        try { written = File.GetLastWriteTimeUtc(image.File); }
+        try { written = ModSheets.Written(image.File); }
         catch (IOException) { return null; }
         lock (_surfaces)
             if (_surfaces.TryGetValue(image.File, out var cached) && cached.Written == written && cached.Transparent == transparent &&
@@ -158,7 +178,7 @@ public sealed class ObjectImageMods
                 return (cached.Surface, cached.Erased);
 
         PngImage png;
-        try { png = PngReader.Load(image.File); }
+        try { png = ModSheets.Load(image.File); }
         catch (Exception ex) when (ex is IOException or InvalidDataException or FormatException or IndexOutOfRangeException)
         {
             lock (Problems) Problems.Add($"{image.Mod}: {Path.GetFileName(image.File)}: {ex.Message}");
@@ -224,7 +244,7 @@ public sealed class ObjectImageMods
         int x = image.X ?? gameX, y = image.Y ?? gameY;
         if (Indexed(image with { OverGame = false }, palette, transparent, background, x, y) is not { } modded) return null;
         uint[] argb;
-        try { argb = PngReader.Load(image.File).ToArgb(); }
+        try { argb = ModSheets.Load(image.File).ToArgb(); }
         catch (Exception ex) when (ex is IOException or InvalidDataException or FormatException or IndexOutOfRangeException) { return null; }
         // A partly see-through pixel over the game's image would blend over it, not the background it was blended over:
         // it's kept as the colour it came out as.

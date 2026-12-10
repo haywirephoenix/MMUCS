@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using MMUCS.Core.Diagnostics;
+using MMUCS.Core.Imaging;
 using MMUCS.Core.Scumm;
 using SkiaSharp;
 
@@ -66,9 +67,22 @@ public static class HiResImages
     /// <summary>The picture in <paramref name="file"/>, or null when it won't decode.</summary>
     public static SKImage Get(string file) => Get(file, file, () =>
     {
+        if (!File.Exists(file)) return FromSheet(file);
         using var encoded = SKImage.FromEncodedData(file);
         return encoded?.ToRasterImage(ensurePixelData: true);
     });
+
+    /// <summary>A mod image with no PNG of its own, cut from the sprite sheet that has it (<see cref="ModSheets"/>).</summary>
+    private static SKImage FromSheet(string file)
+    {
+        var png = ModSheets.Load(file);
+        var argb = png.ToArgb();
+        var bytes = new byte[argb.Length * 4];
+        // 0xAARRGGBB little-endian is B, G, R, A.
+        Buffer.BlockCopy(argb, 0, bytes, 0, bytes.Length);
+        if (!BitConverter.IsLittleEndian) throw new PlatformNotSupportedException("big-endian");
+        return SKImage.FromPixelCopy(new SKImageInfo(png.Width, png.Height, SKColorType.Bgra8888, SKAlphaType.Unpremul), bytes, png.Width * 4);
+    }
 
     /// <summary>
     /// A hi-res costume cel's PNG as the game view draws it (<see cref="CostumeCelMods.HiResPixels"/>: its shadow left to the
@@ -84,7 +98,7 @@ public static class HiResImages
     private static SKImage Get(string key, string file, Func<SKImage> load)
     {
         DateTime written;
-        try { written = File.GetLastWriteTimeUtc(file); }
+        try { written = ModSheets.Written(file); }
         catch (IOException) { return null; }
         lock (Kept)
         {

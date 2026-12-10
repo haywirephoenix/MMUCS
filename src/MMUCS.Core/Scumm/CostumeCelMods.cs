@@ -22,6 +22,9 @@ namespace MMUCS.Core.Scumm;
 /// a pale see-through pixel under half opaque, is transparent. A cel whose entry has <c>"base": "game"</c>
 /// (<c>{ "x": -13, "y": 0, "base": "game" }</c>) is drawn over the game's cel (<see cref="ModOverlay"/>) instead of
 /// in place of it, so its PNG need only hold the pixels its author drew. The first enabled mod by name with a cel wins.
+/// A costume folder's sprite sheets (<see cref="ModSheets"/>, "sheet.png" with its "sheet.sheet.json" as the export writes
+/// them) give the cels they hold that the folder has no PNG of, at the sheet's own scale (its size over its layout's: a
+/// ×2 sheet in a ×4 mod gives ×2 cels; over 1, hi-res cels even in a palette mod).
 /// <para>
 /// A hi-res mod (mod.json's <c>"scale"</c> over 1, <see cref="HiResMods"/>) has its cels in the same place, at its scale: the
 /// PNG is the cel's area in game pixels times the scale, and meta.json's offsets are still in game pixels (whole ones: the
@@ -96,8 +99,25 @@ public sealed class CostumeCelMods
                 var (X, Y, OverGame) = offsets.GetValueOrDefault(stem);
                 cels[number] = new Cel(mod.Name, number, file, X, Y, OverGame, Math.Max(1, mod.Scale));
             }
+            // The cels its sheets hold, where it has no PNG of its own: found at their own paths (ModSheets reads them).
+            var sheets = ModSheets.In(dir);
+            foreach (string problem in sheets.Problems) AddProblem($"{mod.Name}: {relative.Replace('\\', '/')}/{problem}");
+            foreach (var (name, frame) in sheets.Frames.OrderBy(f => f.Key, StringComparer.Ordinal))
+            {
+                string stem = Path.GetFileNameWithoutExtension(name);
+                if (!stem.StartsWith("cel_", StringComparison.Ordinal) || !int.TryParse(stem.AsSpan(4), out int number) || cels.ContainsKey(number)) continue;
+                // At the sheet's own scale (its size over its layout's), whatever the mod's.
+                var (X, Y, OverGame) = offsets.GetValueOrDefault(stem);
+                cels[number] = new Cel(mod.Name, number, Path.Combine(dir, name), X, Y, OverGame, frame.Scale);
+            }
         }
         return cels;
+    }
+
+    /// <summary>Adds a problem once: <see cref="Find"/> runs for a costume each time it's read.</summary>
+    private void AddProblem(string problem)
+    {
+        lock (Problems) if (!Problems.Contains(problem)) Problems.Add(problem);
     }
 
     /// <summary>
@@ -180,7 +200,7 @@ public sealed class CostumeCelMods
     /// </summary>
     public static AkosModCel Read(AkosData d, Cel cel)
     {
-        var png = PngReader.Load(cel.File);
+        var png = ModSheets.Load(cel.File);
         var game = AkosDecoders.DecodeCel(d, cel.Number, default);
         var argb = png.ToArgb();
         int width = png.Width, height = png.Height;
@@ -278,7 +298,7 @@ public sealed class CostumeCelMods
     /// </summary>
     public static RgbaImage HiResPixels(AkosHiResCel cel)
     {
-        var png = PngReader.Load(cel.File);
+        var png = ModSheets.Load(cel.File);
         var argb = png.ToArgb();
         int w = png.Width, h = png.Height, s = cel.Scale;
         var rgba = new byte[w * h * 4];
@@ -309,7 +329,7 @@ public sealed class CostumeCelMods
     {
         if (d == null || number < 0 || number >= d.CelOffsets.Length) return null;
         PngImage png;
-        try { png = PngReader.Load(file); }
+        try { png = ModSheets.Load(file); }
         catch (Exception ex) when (ex is IOException or InvalidDataException or FormatException or IndexOutOfRangeException) { return null; }
         var game = AkosDecoders.DecodeCel(d, number, default);
         if (game == null) return null;
