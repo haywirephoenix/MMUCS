@@ -7,7 +7,7 @@ namespace MMUCS.Player.Tests;
 public class ActorFramesTests
 {
     [Fact]
-    public void A_frame_renders_once_on_a_worker_the_actor_stands_in_its_last_meanwhile_a_costume_before_briefly_and_clearing_drops_one_on_its_way()
+    public void A_frame_renders_once_on_a_worker_the_actor_stands_in_its_last_meanwhile_a_costume_before_briefly_where_it_was_and_clearing_drops_one_on_its_way()
     {
         var frames = new ActorFrames();
         var image = new RoomSceneBuilder.ActorImage(null, null, 1, 2);
@@ -31,16 +31,17 @@ public class ActorFramesTests
         Assert.Same(image, got);
         Assert.Equal(1, renders);
 
-        frames.Shown(3, 7, image, scale: 0.8f);
+        frames.Shown(3, 7, image, scale: 0.8f, x: 150, y: 342);
         Assert.Same(image, frames.StandIn(3, 7));
-        Assert.Equal(0.8f, frames.ShownScale(3)); // a stand-in is drawn at the scale it was shown at
+        Assert.Equal((7, 150f, 342f, 0.8f), frames.ShownAt(3)); // a stand-in is drawn at the scale and (for a costume switch) place it was shown at
         // A costume just put on: the last frame of the one before, only for a moment.
         Assert.Same(image, frames.StandIn(3, 8));
         Thread.Sleep(TimeSpan.FromSeconds(ActorFrames.MaxSwitchSeconds + 0.1));
         Assert.Null(frames.StandIn(3, 8));
         // A stand-in shown isn't the actor's own frame; its own one, in the new costume, is.
-        frames.Shown(3, 8, image, standIn: true);
+        frames.Shown(3, 8, image, standIn: true, x: 320, y: 240);
         Assert.Null(frames.StandIn(3, 8));
+        Assert.Equal((7, 150f, 342f, 0.8f), frames.ShownAt(3));
         var walking = new RoomSceneBuilder.ActorImage(null, null, 5, 6);
         frames.Shown(3, 8, walking);
         Assert.Same(walking, frames.StandIn(3, 8));

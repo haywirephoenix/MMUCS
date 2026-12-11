@@ -19,7 +19,7 @@ public sealed class ActorFrames
 
     private readonly Dictionary<string, RoomSceneBuilder.ActorImage> _images = new(StringComparer.Ordinal);
     private readonly HashSet<string> _rendering = new(StringComparer.Ordinal);
-    private readonly Dictionary<int, (int Costume, RoomSceneBuilder.ActorImage Image, float Scale)> _shown = [];
+    private readonly Dictionary<int, (int Costume, RoomSceneBuilder.ActorImage Image, float Scale, float X, float Y)> _shown = [];
     private int _generation;
 
     /// <summary>A frame was rendered (on a worker).</summary>
@@ -91,7 +91,7 @@ public sealed class ActorFrames
     }
 
     /// <summary>Notes the frame <paramref name="actor"/> is shown in (a stand-in isn't its own: its last frame stays as it was).</summary>
-    public void Shown(int actor, int costume, RoomSceneBuilder.ActorImage image, bool standIn = false, float scale = 1)
+    public void Shown(int actor, int costume, RoomSceneBuilder.ActorImage image, bool standIn = false, float scale = 1, float x = 0, float y = 0)
     {
         if (standIn)
         {
@@ -100,18 +100,20 @@ public sealed class ActorFrames
         }
         lock (_images)
         {
-            _shown[actor] = (costume, image, scale);
+            _shown[actor] = (costume, image, scale, x, y);
             _switching.Remove(actor);
         }
     }
 
     /// <summary>
-    /// The scale <paramref name="actor"/>'s last frame was drawn at (its picture's scale to the room), so a stand-in is drawn
-    /// as it was: a costume just put on can be drawn at another scale (Guybrush's pick-up, at 255 where he walks at 207).
+    /// Where and how <paramref name="actor"/>'s last frame was drawn: its costume, the place of its origin in the room and
+    /// its picture's scale to the room, so a stand-in is drawn as it was. A costume just put on can be drawn at another
+    /// scale (Guybrush's pick-up, at 255 where he walks at 207) and from another place (his slap on Bill's back, a costume
+    /// drawn from the room's middle with its cels placed about it).
     /// </summary>
-    public float? ShownScale(int actor)
+    public (int Costume, float X, float Y, float Scale)? ShownAt(int actor)
     {
-        lock (_images) return _shown.TryGetValue(actor, out var shown) ? shown.Scale : null;
+        lock (_images) return _shown.TryGetValue(actor, out var shown) ? (shown.Costume, shown.X, shown.Y, shown.Scale) : null;
     }
 
     /// <summary>Keeps a frame rendered elsewhere (in the capture) as <paramref name="key"/>.</summary>

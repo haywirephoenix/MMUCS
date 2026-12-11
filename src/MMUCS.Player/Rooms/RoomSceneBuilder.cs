@@ -291,9 +291,15 @@ public static class RoomSceneBuilder
             // The picture is rendered at this frame's scale; sliding, it's drawn larger or smaller about the actor's
             // origin (its feet) by how far its scale has to go from the last frame's, so it grows as smoothly as it moves.
             float s = SlidScale(p, slide) * p.Scale / renderScale;
-            // A stand-in at the scale it was drawn at, which its picture was rendered for: not this frame's, whose costume can differ.
-            if (standIn && frames.ShownScale(p.Actor) is float shownAt) s = shownAt;
-            frames?.Shown(p.Actor, p.Costume.Number, image, standIn, s);
+            // A stand-in at the scale it was drawn at, which its picture was rendered for: not this frame's, whose costume can
+            // differ. One of the costume before stays where it was too, as the new costume's place can be another (a costume
+            // drawn from the room's middle); in the same costume it goes where the actor is now.
+            if (standIn && frames.ShownAt(p.Actor) is { } shownAt)
+            {
+                s = shownAt.Scale;
+                if (shownAt.Costume != p.Costume.Number) (x, y) = (shownAt.X, shownAt.Y);
+            }
+            frames?.Shown(p.Actor, p.Costume.Number, image, standIn, s, x, y);
             list.Add(new SceneActor(image.Image, x - image.OriginX * s, y - image.OriginY * s, s, plane, i, p.Actor, image.Shadow, image.Light, image.HiRes));
         }
         return list;
