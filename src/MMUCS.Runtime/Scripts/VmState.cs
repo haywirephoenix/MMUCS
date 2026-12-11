@@ -50,6 +50,14 @@ public sealed class VmState
     /// <summary>Owners, states, rooms and classes of the global objects, and the inventory.</summary>
     public ObjectTables Objects { get; }
 
+    private HashSet<int> _lockedCostumes; // saved; null from a save made before it was kept
+
+    /// <summary>
+    /// The costumes the scripts hold locked (lock-costume until unlock-costume): those the game keeps on hand whatever room
+    /// it's in, as COMI's verb coin (1) and Guybrush (2) from boot, and a room's own for its scenes (the cannon room's 33).
+    /// </summary>
+    public HashSet<int> LockedCostumes => _lockedCostumes ??= [];
+
     /// <summary>The slot whose locals a local variable means (the running script), or null.</summary>
     public ScriptSlot Current { get; set; }
 

@@ -632,9 +632,12 @@ public sealed partial class ScriptVm
             case 0xaf when Effects != null: Effects.Start(Pop()); return;
             case 0xb1 when Effects != null: Effects.Stop(Pop()); return;
             case 0xd5 when Effects != null: a = Pop(); Push(a != 0 && Effects.IsRunning(a)); return;
-            // resourceRoutines: loading an object (0x3E) brings in a floating object; loading, locking and
-            // freeing the other resources mean nothing here, as everything is in memory.
+            // resourceRoutines: loading an object (0x3E) brings in a floating object, and a costume locked (0x42) or
+            // unlocked (0x46) is noted, for the view to keep its pictures loaded; loading, locking and freeing the other
+            // resources mean nothing here, as everything is in memory.
             case 0xaa when ins.SubOp == 0x3E: LoadFloatingObject(Pop()); return;
+            case 0xaa when ins.SubOp == 0x42: State.LockedCostumes.Add(Pop()); return;
+            case 0xaa when ins.SubOp == 0x46: State.LockedCostumes.Remove(Pop()); return;
             case 0xaa: Pop(); return;
 
             // ── Rooms ──

@@ -313,6 +313,12 @@ public sealed class ScriptStore
         }
     }
 
+    /// <summary>Costume <paramref name="number"/> if it's been made (<see cref="Costume"/>), without making it.</summary>
+    public bool TryCostume(int number, out Costume costume)
+    {
+        lock (_costumes) return _costumes.TryGetValue(number, out costume);
+    }
+
     /// <summary>Costume <paramref name="number"/> (its AKOS, through DCOS, with the mods' cels), or null without one or a game file.</summary>
     public Costume Costume(int number)
     {
