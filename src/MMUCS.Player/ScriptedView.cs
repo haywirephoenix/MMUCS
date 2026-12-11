@@ -202,9 +202,10 @@ public sealed class ScriptedView
         System.Threading.Volatile.Write(ref _arrived, 0);
         if (inRoom)
         {
-            room = _scene.WithActors(SceneActors(_scene, game.Vm.Actors.Pictures, loading));
+            bool showing = _held != null && _heldRoom == current; // the room's on screen: an actor with no frame yet is rendered here
+            room = _scene.WithActors(SceneActors(_scene, game.Vm.Actors.Pictures, loading, showing));
             upper = game.Vm.Actors.UpperPictures.Count > 0
-                ? new RoomScene { Width = _scene.Width, Height = _scene.Height, ZMasks = _scene.ZMasks, Palette = _scene.Palette, Actors = SceneActors(_scene, game.Vm.Actors.UpperPictures, loading) }
+                ? new RoomScene { Width = _scene.Width, Height = _scene.Height, ZMasks = _scene.ZMasks, Palette = _scene.Palette, Actors = SceneActors(_scene, game.Vm.Actors.UpperPictures, loading, showing) }
                 : null;
         }
         // The page's layers (the scene, blasted objects) hold any frame; the actors' cels and the room's preload hold only a room
@@ -348,6 +349,8 @@ public sealed class ScriptedView
         {
             (_preloadRoom, _roomCostumes, _preloadBytes, _preloadDone) = (room, null, 0, false);
             _preloaded.Clear();
+            _preloadParsing.Clear();
+            _preloadChecked = 0;
             _preloadCels.Clear();
             long started = System.Diagnostics.Stopwatch.GetTimestamp();
             // Listed, and their mods' cels read (Costume starts that on a worker), off this thread: a room can keep sixty.
@@ -362,18 +365,39 @@ public sealed class ScriptedView
             }, TaskScheduler.Default);
             _preloadStarted = started;
         }
-        if (_preloadDone) return false;
+        if (_preloadDone)
+        {
+            // A costume locked since (a room's script locking its own as it opens): loaded too, the room going on meanwhile.
+            foreach (int n in Game.Vm.State.LockedCostumes)
+                if (!_preloaded.Contains(n))
+                {
+                    _preloadDone = false;
+                    break;
+                }
+            if (_preloadDone) return false;
+        }
         bool waiting = _roomCostumes == null;
         long budget = (long)(HiResImages.MaxBytes * PreloadShare);
         var vm = Game.Vm;
-        var order = vm.Actors.Pictures.Concat(vm.Actors.UpperPictures).Select(p => p.Costume?.Number ?? 0).Concat(_roomCostumes ?? []);
+        // The costumes on show, then those the game holds locked (the verb coin, Guybrush), then the room's. A locked one
+        // neither on show nor the room's is loaded behind the room rather than holding it black (Guybrush, on the title).
+        var shown = vm.Actors.Pictures.Concat(vm.Actors.UpperPictures).Select(p => p.Costume?.Number ?? 0).ToList();
+        var locked = vm.State.LockedCostumes.ToArray();
+        var order = shown.Concat(locked).Concat(_roomCostumes ?? []);
         foreach (int n in order)
         {
             if (n <= 0 || _preloaded.Contains(n)) continue;
-            var costume = store.Costume(n);
+            bool behind = Array.IndexOf(locked, n) >= 0 && !shown.Contains(n) && _roomCostumes?.Contains(n) != true;
+            // Made on a worker if it isn't yet: parsing a costume takes a capture's time (Guybrush's, 20 ms).
+            if (!store.TryCostume(n, out var costume))
+            {
+                if (_preloadParsing.Add(n)) _ = Task.Run(() => store.Costume(n));
+                waiting |= !behind;
+                continue;
+            }
             if (costume is { ModsPending: true })
             {
-                waiting = true; // its mods' cels are being read
+                waiting |= !behind; // its mods' cels are being read
                 continue;
             }
             _preloaded.Add(n);
@@ -386,13 +410,14 @@ public sealed class ScriptedView
             foreach (var cel in cels.Values)
                 if (cel.HiRes != null)
                 {
-                    HiResImages.Want(cel.HiRes);
-                    _preloadCels.Add(cel.HiRes);
+                    HiResImages.Want(cel.HiRes, warm: behind);
+                    if (!behind) _preloadCels.Add(cel.HiRes);
                 }
         }
+        // Checked on from the first not in last time: one looked up checks its file now and then (each of a room's thousand).
         if (!waiting)
-            foreach (var cel in _preloadCels)
-                if (!HiResImages.TryCel(cel, out _))
+            for (; _preloadChecked < _preloadCels.Count; _preloadChecked++)
+                if (!HiResImages.TryCel(_preloadCels[_preloadChecked], out _))
                 {
                     waiting = true;
                     break;
@@ -400,13 +425,17 @@ public sealed class ScriptedView
         if (!waiting)
         {
             _preloadDone = true;
-            Log.Info($"Game room {room}: {_preloaded.Count} costumes, {_preloadCels.Count} hi-res cels ({_preloadBytes >> 20} MB) in, " +
+            if (_preloadTold != room) Log.Info($"Game room {room}: {_preloaded.Count} costumes, {_preloadCels.Count} hi-res cels ({_preloadBytes >> 20} MB) in, " +
                      $"{System.Diagnostics.Stopwatch.GetElapsedTime(_preloadStarted).TotalSeconds:F1} s after entering");
+            _preloadTold = room;
         }
         return waiting;
     }
 
     private long _preloadStarted;
+    private int _preloadTold = -1; // the room whose preload was logged (once: a costume locked later loads behind it)
+    private readonly HashSet<int> _preloadParsing = []; // costumes a worker was asked to make for the preload
+    private int _preloadChecked; // the preload's cels up to here are in
 
     private readonly HashSet<(int Costume, int Cel)> _warmed = []; // costumes (cel -1) whose every cel was asked for
 
@@ -632,13 +661,13 @@ public sealed class ScriptedView
     private readonly Dictionary<(int Actor, int Costume), AkosFrame> _heldFrames = [];
 
     /// <summary>The actors as the engine drew them in the last frame, each frame rendered once (in indices, for any colours) and kept while it's shown.</summary>
-    private List<SceneActor> SceneActors(RoomScene scene, IReadOnlyList<ActorPicture> pictures, System.Runtime.CompilerServices.StrongBox<int> loading)
+    private List<SceneActor> SceneActors(RoomScene scene, IReadOnlyList<ActorPicture> pictures, System.Runtime.CompilerServices.StrongBox<int> loading, bool showing = true)
     {
         if (_actorImages.Count > 512) _actorImages.Clear();
         if (_holdActorFrames) pictures = [.. pictures.Select(Held)];
         return RoomSceneBuilder.SceneActors(pictures, scene.ZMasks.Count, _actorImages, Game.ActorSlide, _screen, Game.Vm.Palette.ShadowFactors, indexed: true,
             shadowGains: Game.Vm.Palette.ShadowGains, fullSize: FullSizeActors, loading: loading, frames: RenderActorsOnWorkers ? _actorFrames : null,
-            trace: Trace == null ? null : (actor, what) => _traced.Add($"actor {actor} {what}"));
+            trace: Trace == null ? null : (actor, what) => _traced.Add($"actor {actor} {what}"), renderMissing: showing);
     }
 
     /// <summary>The picture with the frame its actor had first in this costume while frames are held.</summary>

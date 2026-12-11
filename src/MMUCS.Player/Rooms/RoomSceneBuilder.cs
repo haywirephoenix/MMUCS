@@ -207,7 +207,8 @@ public static class RoomSceneBuilder
     /// </summary>
     public static List<SceneActor> SceneActors(IReadOnlyList<ActorPicture> pictures, int planes,
         Dictionary<string, ActorImage> cache = null, double slide = 1, byte[] screen = null, byte[] shadowFactors = null, bool indexed = false, byte[] shadowGains = null,
-        bool fullSize = false, System.Runtime.CompilerServices.StrongBox<int> loading = null, ActorFrames frames = null, Action<int, string> trace = null)
+        bool fullSize = false, System.Runtime.CompilerServices.StrongBox<int> loading = null, ActorFrames frames = null, Action<int, string> trace = null,
+        bool renderMissing = true)
     {
         if (indexed) screen = PaletteImages.IndexScreen;
         if (frames != null)
@@ -261,6 +262,14 @@ public static class RoomSceneBuilder
                         frames.Render(key, Render);
                         (image, standIn) = (last, true);
                         trace?.Invoke(p.Actor, $"costume {p.Costume.Number}: rendering, last frame (at {p.X},{p.Y} from {p.FromX},{p.FromY}, scale {p.Scale}, origin {last.OriginX},{last.OriginY})");
+                    }
+                    else if (!renderMissing && frames != null)
+                    {
+                        // A room held black as it's entered: on a worker too, the room held till it's in (counted in loading).
+                        frames.Render(key, Render);
+                        if (loading != null) loading.Value++;
+                        trace?.Invoke(p.Actor, $"costume {p.Costume.Number}: rendering, room held");
+                        continue;
                     }
                     else
                     {
