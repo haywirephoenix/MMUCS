@@ -303,6 +303,18 @@ public static class RoomSceneBuilder
                 if (shownAt.Costume != p.Costume.Number) (x, y) = (shownAt.X, shownAt.Y);
             }
             frames?.Shown(p.Actor, p.Costume.Number, image, standIn, s, x, y);
+            // Rendered at full size and scaled smoothly: over the engine's picture at this scale (about the origin as it slides),
+            // not scaled about the origin, so an actor made of pieces (a boat in three costumes in room 10) meets as the engine's do.
+            if (!standIn && renderScale != p.Scale && image.Image is { } full &&
+                AkosFrames.DrawnBounds(data, p.Frame, p.Scale, p.Mirrored) is var (l, t, r, b) &&
+                AkosFrames.DrawnBounds(data, p.Frame, renderScale, p.Mirrored) is var (fl, ft, fr, fb) &&
+                fr - fl == full.Width && fb - ft == full.Height)
+            {
+                float slid = SlidScale(p, slide);
+                list.Add(new SceneActor(full, x + l * slid, y + t * slid, (r - l) * slid / full.Width, plane, i, p.Actor, image.Shadow, image.Light, image.HiRes,
+                    (b - t) * slid / full.Height));
+                continue;
+            }
             list.Add(new SceneActor(image.Image, x - image.OriginX * s, y - image.OriginY * s, s, plane, i, p.Actor, image.Shadow, image.Light, image.HiRes));
         }
         return list;

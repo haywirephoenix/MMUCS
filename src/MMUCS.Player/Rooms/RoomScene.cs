@@ -16,7 +16,11 @@ public sealed record SceneObject(RoomObject Object, SKImage Image, int X, int Y,
 /// cels' layer, drawn over the image (which has holes where they cover), or null.
 /// </summary>
 public sealed record SceneActor(SKImage Image, float X, float Y, float Scale = 1, int ZPlane = 0, int Depth = 0, int Actor = 0, SKImage Shadow = null, SKImage Light = null,
-    HiResActor HiRes = null);
+    HiResActor HiRes = null, float ScaleY = 0)
+{
+    /// <summary>The image's scale down (<see cref="ScaleY"/>, or <see cref="Scale"/>, its scale across, when that's 0).</summary>
+    public float Down => ScaleY > 0 ? ScaleY : Scale;
+}
 
 /// <summary>
 /// A room as the engine draws it, ready to draw on any thread: the background, the objects shown in the
@@ -123,7 +127,7 @@ public sealed class RoomScene
     public static void DrawActor(SKCanvas canvas, SceneActor a, SKImage mask, SKSamplingOptions sampling, SKColor? cutColor = null, SKImage palette = null,
         SKImage fade = null)
     {
-        var bounds = SKRect.Create(a.X, a.Y, a.Image.Width * a.Scale, a.Image.Height * a.Scale);
+        var bounds = SKRect.Create(a.X, a.Y, a.Image.Width * a.Scale, a.Image.Height * a.Down);
         // The frame's picture, then its hi-res cels over it (tinted to the screen's colours).
         void Frame(SKPaint paint)
         {
@@ -148,7 +152,7 @@ public sealed class RoomScene
                 canvas.DrawImage(mask, 0, 0, keep);
             canvas.Restore();
         }
-        else if (a.Scale == 1 && a.HiRes == null)
+        else if (a.Scale == 1 && a.Down == 1 && a.HiRes == null)
         {
             // The frame and its shade cut by the plane once for where they stand (on the CPU, in room pixels),
             // and drawn as they are: no offscreen layers, and nothing cut where the plane has nothing under them.

@@ -655,6 +655,26 @@ public static class AkosFrames
         return new RgbaImage(w, h, rgba);
     }
 
+    /// <summary>
+    /// The picture's bounds from the actor's origin (right and bottom exclusive) as <see cref="RenderScaled"/> draws
+    /// <paramref name="frame"/> at <paramref name="scale"/>, without drawing it; null for an empty frame. A frame drawn
+    /// another way (scaled smoothly from full size) fits these to meet its neighbours as the engine's pieces do.
+    /// </summary>
+    public static (int Left, int Top, int Right, int Bottom)? DrawnBounds(AkosData d, AkosFrame frame, int scale, bool mirror, CancellationToken token = default)
+    {
+        if (frame == null || frame.IsEmpty) return null;
+        scale = Math.Max(DrawnScale(d, scale), 1);
+        int l = int.MaxValue, t = int.MaxValue, r = int.MinValue, b = int.MinValue;
+        foreach (var c in frame.Cels)
+        {
+            var surface = GetCel(d, c.Cel, token);
+            if (surface == null) continue;
+            foreach (int x in Columns(c.X, surface.Width, scale, mirror)) { l = Math.Min(l, x); r = Math.Max(r, x + 1); }
+            foreach (int y in Rows(c.Y, surface.Height, scale)) if (y != int.MinValue) { t = Math.Min(t, y); b = Math.Max(b, y + 1); }
+        }
+        return l == int.MaxValue || t == int.MaxValue || r <= l || b <= t ? null : (l, t, r, b);
+    }
+
     /// <summary>The mod cel <paramref name="cel"/> is when it's a hi-res one (<see cref="AkosModCel.HiRes"/>), else null.</summary>
     private static AkosModCel HiResOf(AkosData d, int cel) =>
         d.ModCels != null && d.ModCels.TryGetValue(cel, out var mod) && mod.HiRes != null ? mod : null;

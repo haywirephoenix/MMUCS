@@ -447,4 +447,32 @@ public class RoomSceneTests
         Assert.Equal(1f, RoomSceneBuilder.SlidScale(At(100, 104, 0, 180), 0.5)); // no last frame: as rendered
         Assert.Equal(1f, RoomSceneBuilder.SlidScale(At(100, 300, 200, 180), 0.5)); // a jump: where it lands, at its size
     }
+    [Fact]
+    public void Smoothly_scaled_actors_are_drawn_over_the_engine_s_picture_so_a_boat_in_three_costumes_meets_without_a_gap()
+    {
+        if (Game == null) return;
+        var root = ScummProject.Load(ScummProject.FindRelatedFiles(Game), null);
+        var store = new Runtime.Scripts.ScriptStore(root);
+        // Room 10's near boat: costumes 37, 38 and 39 side by side at scale 220, the middle one an actor's pixel to the left.
+        Runtime.Scripts.ActorPicture Piece(int actor, int number, int position, int x)
+        {
+            var costume = store.Costume(number);
+            return new(actor, costume, AkosFrames.ComposeAt(costume.Data, [position]), false, 220, x, 238, 0, false, x, 238);
+        }
+        Runtime.Scripts.ActorPicture[] boat = [Piece(5, 37, 0, 229), Piece(6, 38, 14, 228), Piece(7, 39, 0, 229)];
+        var engine = RoomSceneBuilder.SceneActors(boat, 0, indexed: true);
+        var smooth = RoomSceneBuilder.SceneActors(boat, 0, indexed: true, fullSize: true);
+        for (int i = 0; i < boat.Length; i++)
+        {
+            // Rendered at full size, over the picture the engine draws at 220.
+            var (e, s) = (engine[i], smooth[i]);
+            Assert.True(s.Image.Width > e.Image.Width);
+            Assert.Equal((e.X, e.Y), (s.X, s.Y));
+            Assert.Equal(e.Image.Width, s.Image.Width * s.Scale, 3);
+            Assert.Equal(e.Image.Height, s.Image.Height * s.Down, 3);
+        }
+        // Each piece ends where the next begins.
+        Assert.Equal(smooth[1].X, smooth[0].X + smooth[0].Image.Width * smooth[0].Scale, 3);
+        Assert.Equal(smooth[2].X, smooth[1].X + smooth[1].Image.Width * smooth[1].Scale, 3);
+    }
 }
