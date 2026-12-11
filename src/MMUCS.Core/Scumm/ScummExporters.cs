@@ -455,7 +455,7 @@ public class ScummExporters
     public const string SheetName = "sheet";
 
     /// <summary>Exports an object's images; <paramref name="each"/> is given each one, and without <paramref name="files"/> they aren't written (a sheet holds them).</summary>
-    private static async Task<(int written, int failed)> ExportObjectAsync(RoomObject obj, string folder, CancellationToken token, Action<int, RgbaImage> each = null, bool files = true)
+    internal static async Task<(int written, int failed)> ExportObjectAsync(RoomObject obj, string folder, CancellationToken token, Action<int, RgbaImage> each = null, bool files = true)
     {
         if (obj.ImageCount <= 0 || !ObimDecoders.TryGetObimInfo(obj.Block, out var info)) return (0, 0);
 

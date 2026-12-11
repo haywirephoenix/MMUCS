@@ -14,7 +14,15 @@ public static class PngWriter
     private static readonly byte[] Signature = [137, 80, 78, 71, 13, 10, 26, 10];
     private static readonly uint[] CrcTable = BuildCrcTable();
 
-    public static void Write(Stream output, int width, int height, ReadOnlySpan<byte> rgba)
+    public static void Write(Stream output, int width, int height, ReadOnlySpan<byte> rgba) => Write(output, width, height, rgba, alpha: true);
+
+    /// <summary>
+    /// Writes <paramref name="rgba"/> as an RGB PNG, its alpha left out: for programs that read only colour, or mishandle
+    /// alpha (waifu2x-ncnn-vulkan scrambles a big picture that has it).
+    /// </summary>
+    public static void WriteRgb(Stream output, int width, int height, ReadOnlySpan<byte> rgba) => Write(output, width, height, rgba, alpha: false);
+
+    private static void Write(Stream output, int width, int height, ReadOnlySpan<byte> rgba, bool alpha)
     {
         output.Write(Signature);
 
@@ -22,7 +30,7 @@ public static class PngWriter
         BinaryPrimitives.WriteInt32BigEndian(ihdr, width);
         BinaryPrimitives.WriteInt32BigEndian(ihdr[4..], height);
         ihdr[8] = 8;  // bit depth
-        ihdr[9] = 6;  // colour type RGBA
+        ihdr[9] = (byte)(alpha ? 6 : 2);  // colour type RGBA or RGB
         ihdr[10] = 0; // deflate
         ihdr[11] = 0; // adaptive filtering
         ihdr[12] = 0; // no interlace
@@ -33,10 +41,14 @@ public static class PngWriter
             using (var z = new ZLibStream(idat, CompressionLevel.Optimal, leaveOpen: true))
             {
                 int stride = width * 4;
+                var rgb = alpha ? null : new byte[width * 3];
                 for (int y = 0; y < height; y++)
                 {
                     z.WriteByte(0); // filter: none
-                    z.Write(rgba.Slice(y * stride, stride));
+                    var row = rgba.Slice(y * stride, stride);
+                    if (alpha) { z.Write(row); continue; }
+                    for (int x = 0; x < width; x++) (rgb[x * 3], rgb[x * 3 + 1], rgb[x * 3 + 2]) = (row[x * 4], row[x * 4 + 1], row[x * 4 + 2]);
+                    z.Write(rgb);
                 }
             }
             WriteChunk(output, "IDAT", idat.GetBuffer().AsSpan(0, (int)idat.Length));

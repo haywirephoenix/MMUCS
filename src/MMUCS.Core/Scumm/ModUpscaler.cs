@@ -1,0 +1,235 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using MMUCS.Core.Diagnostics;
+using MMUCS.Core.Imaging;
+using MMUCS.Core.Imaging.Upscaling;
+
+namespace MMUCS.Core.Scumm;
+
+/// <summary>
+/// Makes a hi-res mod from the loaded game with a neural upscaler (<see cref="NeuralUpscaler"/>), no export needed: each
+/// room's background (<c>rooms/&lt;room&gt;/background.png</c>), each room's object images as sprite sheets
+/// (<c>rooms/&lt;room&gt;/objects/sheet.png</c>) and each costume's cels as sprite sheets
+/// (<c>rooms/&lt;room&gt;/costumes/akos_&lt;offset&gt;/sheet.png</c>), each sheet with its <c>.sheet.json</c>, laid out as the
+/// export lays them out (<see cref="SpriteSheet"/>) and read by the game as they are (<see cref="ModSheets"/>). The mod's
+/// mod.json gets the scale, which is the scale the game draws its backgrounds at.
+/// </summary>
+/// <remarks>
+/// A room or costume the game has twice (once per disc) is done once: a mod names it once for both. Something already in
+/// the mod is skipped unless <see cref="Options.Force"/>, so a run can stop and carry on, or go in chunks
+/// (<see cref="Options.Start"/>, <see cref="Options.Limit"/>). Pictures go to the upscaler in batches, so its model is
+/// loaded once a batch rather than once a picture.
+/// </remarks>
+public static class ModUpscaler
+{
+    public enum Kind { Background, Objects, Costume }
+
+    /// <summary>
+    /// Something to upscale: what it is, its name for lists ("001_logo background"), the mod file that says it's done (a
+    /// background, or a sheet's first page), and the room or costume it's drawn from.
+    /// </summary>
+    public sealed record Job(Kind Kind, string Name, string Output, RoomModel Room, ScummBlock Akos);
+
+    /// <summary>How to run: the upscaler, its program, model and scale; whether to redo what's there; a chunk of the jobs.</summary>
+    public sealed record Options(NeuralUpscaler Upscaler, string Program, string Model, int Scale, bool Force = false, int Start = 0, int? Limit = null);
+
+    /// <summary>
+    /// One job done: its place in the list, the list's length, the job, the pictures written (a background, or a sheet's
+    /// pages), their sizes, how long its batch took, and why it failed or was skipped.
+    /// </summary>
+    public sealed record Progress(int Index, int Count, Job Job, int Pictures, string Size, TimeSpan Time, string Error = null, bool Skipped = false);
+
+    /// <summary>The most pictures sent to the upscaler at once.</summary>
+    public const int BatchPictures = 24;
+
+    /// <summary>The jobs for <paramref name="root"/>: per room its background and object sheets, then its costumes' sheets.</summary>
+    public static List<Job> Plan(ScummBlock root, bool backgrounds, bool objects, bool costumes)
+    {
+        var jobs = new List<Job>();
+        var rooms = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var costumeFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (lflf, room, _, baseName) in ScummExporters.RoomFolders(root))
+        {
+            if (rooms.Add(baseName))
+            {
+                if (backgrounds && room.Width > 0 && room.Height > 0)
+                    jobs.Add(new Job(Kind.Background, $"{baseName} background", $"rooms/{baseName}/background.png", room, null));
+                if (objects && room.Objects.Any(o => o.ImageCount > 0))
+                    jobs.Add(new Job(Kind.Objects, $"{baseName} objects", $"rooms/{baseName}/objects/{SheetPicture(0)}", room, null));
+            }
+            if (!costumes) continue;
+            foreach (var akos in lflf.Children.Where(c => c.Tag == ScummTag.AKOS))
+                if (CostumeCelMods.FolderOf(akos)?.Replace('\\', '/') is { } folder && costumeFolders.Add(folder))
+                    jobs.Add(new Job(Kind.Costume, folder["rooms/".Length..], $"{folder}/{SheetPicture(0)}", room, akos));
+        }
+        return jobs;
+    }
+
+    private static string SheetPicture(int page) => SpriteSheet.PagePicture(ScummExporters.SheetName, page);
+
+    /// <summary>Whether <paramref name="job"/> is already in the mod at <paramref name="modFolder"/>.</summary>
+    public static bool IsDone(string modFolder, Job job) => File.Exists(Path.Combine(modFolder, job.Output));
+
+    /// <summary>A picture to upscale and write: its file in the mod, its pixels, and its layout (a sheet's; null for a background).</summary>
+    private sealed record Picture(string File, RgbaImage Image, SpriteSheet.Layout Layout);
+
+    /// <summary>
+    /// Upscales <paramref name="jobs"/> (from <see cref="Options.Start"/>, at most <see cref="Options.Limit"/>) into
+    /// <paramref name="modFolder"/>, reporting each as it's done. One that fails is reported and the rest go on.
+    /// </summary>
+    public static async Task RunAsync(IReadOnlyList<Job> jobs, string modFolder, Options options, Action<Progress> report, CancellationToken token = default)
+    {
+        GameMods.SetScale(modFolder, options.Scale);
+        int end = options.Limit is int limit ? Math.Min(jobs.Count, options.Start + limit) : jobs.Count;
+        var batch = new List<(int Index, Job Job, List<Picture> Pictures)>();
+        bool batchOpaque = false;
+
+        async Task FlushAsync()
+        {
+            if (batch.Count == 0) return;
+            var items = batch.ToList();
+            batch.Clear();
+            var all = items.SelectMany(b => b.Pictures).ToList();
+            var sw = Stopwatch.StartNew();
+            List<uint[]> made;
+            try
+            {
+                var input = all.Select(p => (NeuralUpscaler.ToArgb(p.Image.Data, p.Image.Width * p.Image.Height), p.Image.Width, p.Image.Height)).ToList();
+                made = await Task.Run(() => options.Upscaler.Upscale(options.Program, input, options.Model, options.Scale, token, batchOpaque), token);
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or UnauthorizedAccessException
+                                         or System.ComponentModel.Win32Exception)
+            {
+                foreach (var (index, job, pictures) in items)
+                    report(new Progress(index, jobs.Count, job, 0, "", sw.Elapsed, ex.Message));
+                return;
+            }
+            var each = TimeSpan.FromTicks(sw.Elapsed.Ticks / items.Count);
+            int k = 0;
+            foreach (var (index, job, pictures) in items)
+            {
+                string error = null;
+                try
+                {
+                    foreach (var p in pictures)
+                    {
+                        int s = options.Scale;
+                        Save(modFolder, p, new RgbaImage(p.Image.Width * s, p.Image.Height * s, NeuralUpscaler.ToRgba(made[k++])));
+                    }
+                    if (job.Kind != Kind.Background) RemoveStalePages(modFolder, job, pictures.Count);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { error = $"Couldn't write: {ex.Message}"; }
+                var first = pictures[0].Image;
+                string size = $"{first.Width}×{first.Height} → {first.Width * options.Scale}×{first.Height * options.Scale}" +
+                              (pictures.Count > 1 ? $" (+{pictures.Count - 1} page{(pictures.Count == 2 ? "" : "s")})" : "");
+                report(new Progress(index, jobs.Count, job, error == null ? pictures.Count : 0, size, each, error));
+            }
+        }
+
+        for (int i = options.Start; i < end; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            var job = jobs[i];
+            if (!options.Force && IsDone(modFolder, job))
+            {
+                report(new Progress(i, jobs.Count, job, 0, "", TimeSpan.Zero, Skipped: true));
+                continue;
+            }
+            List<Picture> pictures;
+            try { pictures = await DrawAsync(job, token); }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                Log.Warn($"Upscale: {job.Name}: {ex.Message}");
+                report(new Progress(i, jobs.Count, job, 0, "", TimeSpan.Zero, $"Couldn't draw it: {ex.Message}"));
+                continue;
+            }
+            if (pictures.Count == 0)
+            {
+                report(new Progress(i, jobs.Count, job, 0, "", TimeSpan.Zero, "Nothing to draw.", Skipped: true));
+                continue;
+            }
+            bool opaque = job.Kind == Kind.Background;
+            if (batch.Count > 0 && (opaque != batchOpaque || batch.Sum(b => b.Pictures.Count) + pictures.Count > BatchPictures)) await FlushAsync();
+            batchOpaque = opaque;
+            batch.Add((i, job, pictures));
+        }
+        await FlushAsync();
+    }
+
+    /// <summary>The pictures a job upscales, at the game's size: a background, or the sheets of a room's object images or a costume's cels.</summary>
+    private static async Task<List<Picture>> DrawAsync(Job job, CancellationToken token)
+    {
+        var room = job.Room;
+        string roomFolder = ScummExporters.RoomFolderName(room);
+        switch (job.Kind)
+        {
+            case Kind.Background:
+            {
+                // cacheDisabled: keep every room's full-colour image out of the RAM cache.
+                var bg = await ScummBackgroundCache.GetCachedBackgroundAsync(room.RoomNo, room.Rmhd, room.Room, cacheDisabled: true, 0, token);
+                return bg.ExecutedImage == null ? [] : [new Picture(job.Output, bg.ExecutedImage, null)];
+            }
+            case Kind.Objects:
+            {
+                var frames = new List<SpriteSheet.Frame>();
+                foreach (var obj in room.Objects)
+                {
+                    token.ThrowIfCancellationRequested();
+                    await ScummExporters.ExportObjectAsync(obj, null, token,
+                        (frame, image) => frames.Add(new SpriteSheet.Frame($"rooms/{roomFolder}/objects/{ScummExporters.ObjectFrameFile(obj, frame)}", image)),
+                        files: false);
+                }
+                return Sheets(Path.GetDirectoryName(job.Output), "objects", frames, anchored: false);
+            }
+            default:
+            {
+                var akos = await Task.Run(() => AkosParser.Parse(job.Akos), token);
+                string folder = Path.GetDirectoryName(job.Output).Replace('\\', '/');
+                var frames = new List<SpriteSheet.Frame>();
+                await ScummExporters.ExportCelsAsync(akos, new CelExportConfig(), null, token, (i, image) =>
+                {
+                    var info = i < akos.CelInfos.Length ? akos.CelInfos[i] : default;
+                    frames.Add(new SpriteSheet.Frame($"{folder}/{ScummExporters.CelFile(i)}", image, info.RelX, info.RelY));
+                }, files: false);
+                return Sheets(folder, "costume", frames, anchored: true);
+            }
+        }
+    }
+
+    private static List<Picture> Sheets(string folder, string kind, List<SpriteSheet.Frame> frames, bool anchored)
+    {
+        var byFile = frames.ToDictionary(f => f.File, StringComparer.Ordinal);
+        var pages = SpriteSheet.Arrange(frames, kind, anchored);
+        return [.. pages.Select((layout, p) => new Picture($"{folder.Replace('\\', '/')}/{SheetPicture(p)}", SpriteSheet.Draw(layout, byFile), layout))];
+    }
+
+    /// <summary>Writes an upscaled picture (and a sheet's layout beside it) into the mod, each whole or not at all.</summary>
+    private static void Save(string modFolder, Picture picture, RgbaImage upscaled)
+    {
+        string file = Path.Combine(modFolder, picture.File);
+        Directory.CreateDirectory(Path.GetDirectoryName(file));
+        string part = file + ".part";
+        upscaled.SavePng(part);
+        File.Move(part, file, overwrite: true);
+        if (picture.Layout != null) SpriteSheet.WriteLayout(SpriteSheet.LayoutOf(file), picture.Layout);
+    }
+
+    /// <summary>Removes a sheet's pages past <paramref name="pages"/> left by an earlier run, which the game would otherwise still read.</summary>
+    private static void RemoveStalePages(string modFolder, Job job, int pages)
+    {
+        string folder = Path.Combine(modFolder, Path.GetDirectoryName(job.Output));
+        for (int p = pages; ; p++)
+        {
+            string file = Path.Combine(folder, SheetPicture(p));
+            if (!File.Exists(file)) return;
+            File.Delete(file);
+            File.Delete(SpriteSheet.LayoutOf(file));
+        }
+    }
+}
