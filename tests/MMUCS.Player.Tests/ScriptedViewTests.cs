@@ -280,7 +280,18 @@ public class ScriptedViewTests
 
         var frame = view.Capture();
         var text = Assert.Single(frame.RoomTexts, t => t is { IsEmpty: false }); // over the talking actor, so it moves with the room
+        Assert.Equal(frame.RoomTexts.Count, frame.RoomTextShifts.Count);
         Assert.DoesNotContain(frame.Texts, t => t is { IsEmpty: false });
+        // While the line's up its shift holds, however the cameras move (taken each frame, the smooth camera shook it).
+        var line = Assert.Single(game.Vm.Subtitles);
+        game.SmoothCamera = true;
+        for (int i = 0; i < 6 && game.Vm.Subtitles.Contains(line); i++)
+        {
+            game.Tick();
+            game.Present(0.5);
+            var later = view.Capture();
+            if (later.RoomTexts.Count == 1 && game.Vm.Subtitles.Contains(line)) Assert.Equal(frame.RoomTextShifts[0], later.RoomTextShifts[0]);
+        }
         Assert.NotNull(frame.Room);
         using var picture = Draw(frame, "scripted-cannon-talk");
         Assert.Equal(0, game.Faults);

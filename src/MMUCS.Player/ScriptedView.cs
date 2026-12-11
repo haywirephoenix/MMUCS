@@ -80,6 +80,8 @@ public sealed class ScriptedView
     private readonly Dictionary<string, RoomSceneBuilder.ActorImage> _actorImages = [];
     private readonly ActorFrames _actorFrames = new();
     private readonly Dictionary<ScreenText, SubtitleOverlay> _texts = [];
+    /// <summary>Each talk line over an actor shown, and how far it's moved: the engine's camera less the camera shown when it first appeared.</summary>
+    private readonly Dictionary<ScreenText, GamePoint> _textShifts = [];
     private SubtitleRenderer _textsBy;
     private string _sceneKey, _pendingKey;
     private sealed record Built(IndexedRoom Scene, int Room);
@@ -231,6 +233,7 @@ public sealed class ScriptedView
                 Log.Warn($"Game room {current}: shown after {NewRoomSeconds} s with images still loading ({loading.Value} actors' cels)");
             }
         }
+        var shifts = new List<GamePoint>();
         var frame = new GameFrame
         {
             IsRunning = game.IsPlaying,
@@ -239,9 +242,9 @@ public sealed class ScriptedView
             Blasts = [.. BlastFrames(), .. StampFrames()],
             Camera = game.Camera,
             PageOnly = game.IsPageOnly,
-            TextShift = new(game.EngineCamera.X - game.Camera.X, game.EngineCamera.Y - game.Camera.Y),
             Texts = ScreenTexts(overActor: false),
-            RoomTexts = ScreenTexts(overActor: true),
+            RoomTexts = ScreenTexts(overActor: true, shifts),
+            RoomTextShifts = shifts,
             Cursor = CursorFrame(),
         };
         (_held, _heldRoom) = (frame, current);
@@ -264,7 +267,7 @@ public sealed class ScriptedView
         Blasts = _held.Blasts,
         Camera = _held.Camera,
         PageOnly = _held.PageOnly,
-        TextShift = _held.TextShift,
+        RoomTextShifts = _held.RoomTextShifts,
         Texts = _held.Texts,
         RoomTexts = _held.RoomTexts,
         Cursor = CursorFrame(),
@@ -614,9 +617,16 @@ public sealed class ScriptedView
     /// The texts the last frame drew, in the screen's colours and <see cref="Text"/>'s fonts, each made once
     /// while it's shown (old ones are left to the finalizer: a frame may still be drawing one).
     /// </summary>
-    private List<SubtitleOverlay> ScreenTexts(bool overActor)
+    /// <remarks>
+    /// With <paramref name="shifts"/>, each text's shift (<see cref="GameFrame.RoomTextShifts"/>) is added to it:
+    /// the engine places a talk line on the screen once, over the actor's head, where it stays while the camera
+    /// moves, so its shift is taken when it first appears (putting it over the head where the camera shown is
+    /// then) and kept. Taken every frame, the engine camera's steps against the smooth camera's glide shook it.
+    /// </remarks>
+    private List<SubtitleOverlay> ScreenTexts(bool overActor, List<GamePoint> shifts = null)
     {
         var texts = Game.Vm.ScreenTexts;
+        if (shifts != null && _textShifts.Count > 0) ForgetTextShifts(texts);
         if (texts.Count == 0 || Text == null) return [];
         if (_screen == null) return [];
         if (!ReferenceEquals(_textsBy, Text) || _texts.Count > 256)
@@ -635,9 +645,23 @@ public sealed class ScriptedView
                     _screen, (int)GameState.PageSize.Width, (int)GameState.PageSize.Height);
                 _texts[t] = overlay;
             }
-            if (overlay != null) list.Add(overlay);
+            if (overlay == null) continue;
+            list.Add(overlay);
+            if (shifts == null) continue;
+            if (!_textShifts.TryGetValue(t, out var shift))
+                _textShifts[t] = shift = new(Game.EngineCamera.X - Game.Camera.X, Game.EngineCamera.Y - Game.Camera.Y);
+            shifts.Add(shift);
         }
         return list;
+    }
+
+    /// <summary>Drops the shifts of talk lines no longer shown.</summary>
+    private void ForgetTextShifts(IReadOnlyList<ScreenText> shown)
+    {
+        List<ScreenText> gone = null;
+        foreach (var t in _textShifts.Keys)
+            if (!shown.Contains(t)) (gone ??= []).Add(t);
+        if (gone != null) foreach (var t in gone) _textShifts.Remove(t);
     }
 
     /// <summary>

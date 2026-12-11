@@ -67,11 +67,15 @@ public sealed class GameFrame
     /// <summary>The scripts' texts on the page (talk lines, blasted labels), drawn in order over the room.</summary>
     public IReadOnlyList<SubtitleOverlay> Texts { get; init; } = [];
 
-    /// <summary>The talk lines placed over their actors, drawn after <see cref="Texts"/> and moved with the room by <see cref="TextShift"/>.</summary>
+    /// <summary>The talk lines placed over their actors, drawn after <see cref="Texts"/>, each moved by its <see cref="RoomTextShifts"/>.</summary>
     public IReadOnlyList<SubtitleOverlay> RoomTexts { get; init; } = [];
 
-    /// <summary>How far <see cref="RoomTexts"/> move to stay with the room when the camera shown isn't the engine's (a smooth camera easing).</summary>
-    public GamePoint TextShift { get; init; }
+    /// <summary>
+    /// How far each of <see cref="RoomTexts"/> moves (by index; none past the list's end) when the camera shown isn't the
+    /// engine's (a smooth camera easing, or one kept in the room): the difference when the line appeared, so it starts over
+    /// its actor's head and then stays put on the screen as the engine has it.
+    /// </summary>
+    public IReadOnlyList<GamePoint> RoomTextShifts { get; init; } = [];
 
     /// <summary>The game cursor, placed with its hotspot on the cursor's position; null while the game hasn't got the mouse.</summary>
     public FrameImage? Cursor { get; init; }
@@ -173,10 +177,14 @@ public sealed class GameFrame
         }
         if (RoomTexts.Count > 0)
         {
-            canvas.Save();
-            canvas.Translate((float)(GameState.PageOrigin.X + TextShift.X), (float)(GameState.PageOrigin.Y + TextShift.Y));
-            foreach (var text in RoomTexts) text?.Draw(canvas, smooth: scale < 0.999f);
-            canvas.Restore();
+            for (int i = 0; i < RoomTexts.Count; i++)
+            {
+                var shift = i < RoomTextShifts.Count ? RoomTextShifts[i] : default;
+                canvas.Save();
+                canvas.Translate((float)(GameState.PageOrigin.X + shift.X), (float)(GameState.PageOrigin.Y + shift.Y));
+                RoomTexts[i]?.Draw(canvas, smooth: scale < 0.999f);
+                canvas.Restore();
+            }
         }
         if (LabelText is { IsEmpty: false } label)
         {
