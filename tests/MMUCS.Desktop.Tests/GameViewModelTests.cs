@@ -76,7 +76,7 @@ public class GameViewModelTests
             vm.StopCommand.Execute(null);
             Assert.False(vm.IsPlaying || vm.IsStarted || vm.StopCommand.CanExecute(null));
             Assert.Equal(0, vm.Scripted.CurrentRoom);
-            Assert.Equal("Press Play to boot the game.", vm.Hint);
+            Assert.Equal("Press Play or Space to boot the game.", vm.Hint);
             vm.PlayCommand.Execute(null);
             Assert.StartsWith("room 87 easyhard", vm.Status);
             await vm.ScriptedView.Building;

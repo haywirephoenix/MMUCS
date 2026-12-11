@@ -21,7 +21,7 @@ namespace MMUCS.Desktop;
 /// for quick testing, and the whole of MMUCS Player (the MMUCSPlayer executable, src/MMUCS.PlayerApp, the game for players, which takes the
 /// same flags without <c>--game</c>). It loads FILE (or the game opened last, here or in MMUCS, else one the player
 /// picks), without the main window, the hierarchy's costume pass or the single-instance hand-off, opens the game
-/// window and presses Play once it's ready. Closing it quits.
+/// window and waits for Play (or Space), pressing it itself only for <c>--load</c> and <c>--replay</c>. Closing it quits.
 /// <c>--boot N</c> gives the boot script parameter N (ScummVM's <c>-b</c>), which COMI uses to start in a room.
 /// <c>--load SAVE</c> loads a save once the game has booted: a slot's number (the F1 menu's), <c>quick</c> (or 0)
 /// for the quick save (F6's), or a save file's path.
@@ -138,7 +138,7 @@ internal static class GameOnly
             }
             var files = ScummProject.FindRelatedFiles(file);
             var root = await Task.Run(() => ScummProject.Load(files, null));
-            var vm = new GameViewModel(root, files.Count > 0 ? Path.GetFullPath(files[0]) : file, settings);
+            var vm = new GameViewModel(root, files.Count > 0 ? Path.GetFullPath(files[0]) : file, settings, modsInBackground: record == null && replay == null);
             vm.Scripted.BootParam = bootParam;
             vm.Scripted.Verbose = verbose;
             if (record != null) StartRecording(desktop, vm.Scripted, record, bootParam, file);
@@ -152,7 +152,9 @@ internal static class GameOnly
             }
             await vm.Loading;
             if (replay != null) vm.Scripted.StartReplay(replay);
-            if (vm.PlayCommand.CanExecute(null)) vm.PlayCommand.Execute(null);
+            // The game waits for Play (or Space), so the window is up and responsive before the first room loads;
+            // a save to load or a recording to replay needs it running, so those start it.
+            if ((replay != null || load != null) && vm.PlayCommand.CanExecute(null)) vm.PlayCommand.Execute(null);
             if (load != null)
             {
                 string path = load is "quick" or "0" ? vm.Scripted.QuickSavePath

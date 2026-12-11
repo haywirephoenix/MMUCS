@@ -299,7 +299,7 @@ public partial class GameWindow : Window
             _vm.PauseCommand.Execute(null);
             e.Handled = true;
         }
-        else if (e.Key == Key.Space && e.KeyModifiers == KeyModifiers.None && _vm is { IsPlaying: false, IsStarted: true })
+        else if (e.Key == Key.Space && e.KeyModifiers == KeyModifiers.None && _vm is { IsPlaying: false } && (_vm.IsStarted || _vm.PlayCommand.CanExecute(null)))
         {
             _vm.PlayCommand.Execute(null);
             if (_recaptureOnResume && _vm.IsPlaying)

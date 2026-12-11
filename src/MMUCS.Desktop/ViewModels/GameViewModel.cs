@@ -5,7 +5,9 @@ using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using MMUCS.Core.Diagnostics;
+using MMUCS.Core;
 using MMUCS.Core.Fonts;
+using MMUCS.Core.Imaging;
 using MMUCS.Core.Scumm;
 using MMUCS.Desktop.Services;
 using MMUCS.Player;
@@ -31,11 +33,16 @@ public sealed partial class GameViewModel : ObservableObject, IDisposable
 
     /// <param name="gameFile">The game file opened, whose NUT fonts the game's text is drawn in (none without it).</param>
     /// <param name="settings">Where the font choice is kept (shared with the media player).</param>
-    public GameViewModel(ScummBlock root, string gameFile = null, AppSettings settings = null)
+    /// <param name="modsInBackground">
+    /// Costumes' mod cels are read on workers while the game plays (<see cref="ScriptedGame.CostumeModsInBackground"/>);
+    /// off for a recording or a replay, whose costumes must carry their mods from their first frame as mprobe's do.
+    /// </param>
+    public GameViewModel(ScummBlock root, string gameFile = null, AppSettings settings = null, bool modsInBackground = true)
     {
         _gameFile = gameFile;
+        Scripted.CostumeModsInBackground = modsInBackground;
         View = new GameView(Game);
-        ScriptedView = new ScriptedView(Scripted);
+        ScriptedView = new ScriptedView(Scripted) { RenderActorsOnWorkers = true };
         // A save's thumbnail: the page as last shown (before the F1 menu draws itself, or at F6).
         Scripted.TakeThumbnail = () => Frame?.PagePng(ScriptedGame.ThumbnailWidth, ScriptedGame.ThumbnailHeight);
         Fonts = new FontChooser(settings);
@@ -52,7 +59,46 @@ public sealed partial class GameViewModel : ObservableObject, IDisposable
         Scripted.MouseWarped += () => MouseWarped?.Invoke();
         ScriptedView.Changed += OnChanged;
         Refresh();
-        Loading = Task.WhenAll(Game.LoadAsync(root), LoadFontsAsync(), LoadScriptsAsync(root), StartSoundAsync());
+        Loading = LoadAsync(Task.WhenAll(Game.LoadAsync(root), LoadFontsAsync(), LoadScriptsAsync(root), StartSoundAsync(), ReadModsAsync()));
+    }
+
+    /// <summary>Once everything's in, Play can start the game.</summary>
+    private async Task LoadAsync(Task parts)
+    {
+        try { await parts; }
+        catch (Exception ex) { Log.Warn($"Game window: {ex.Message}"); } // each part says what failed
+        IsLoaded = true;
+        LoadingText = null;
+        Refresh();
+    }
+
+    /// <summary>Whether the game, its fonts, sound and mods are in: Play waits for it.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Hint))]
+    [NotifyCanExecuteChangedFor(nameof(PlayCommand))]
+    public partial bool IsLoaded { get; private set; }
+
+    /// <summary>What's loading, for the hint while it does.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Hint))]
+    public partial string LoadingText { get; private set; } = "Loading the game…";
+
+    /// <summary>
+    /// Reads the image mods' sheets on workers before the game can start (their layouts and pictures' sizes, not their pixels),
+    /// saying how far it is, so the game doesn't read them as it first shows each costume and room.
+    /// </summary>
+    private async Task ReadModsAsync()
+    {
+        if (_gameFile == null || GameMods.Folder(_gameFile) is not { } folder || !System.IO.Directory.Exists(folder)) return;
+        long start = System.Diagnostics.Stopwatch.GetTimestamp();
+        try
+        {
+            int images = await Task.Run(() => ModSheets.ReadAll(_gameFile, (done, of) =>
+                Dispatcher.UIThread.Post(() => { if (!IsLoaded) LoadingText = $"Reading the mods… {done} of {of} folders"; })));
+            if (images > 0)
+                Log.Info($"Game mods: {images} images on sheets read in {System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalSeconds:F1} s");
+        }
+        catch (Exception ex) { Log.Warn($"Game mods: {ex.Message}"); }
     }
 
     /// <summary>Opens the sound output on a worker thread (the game's videos play their sound through it).</summary>
@@ -220,7 +266,7 @@ public sealed partial class GameViewModel : ObservableObject, IDisposable
     /// <summary>What shows it.</summary>
     public GameView View { get; }
 
-    /// <summary>The game and its fonts loading: done when everything the window shows is in.</summary>
+    /// <summary>The game, its fonts and its mods loading: done when everything the window shows is in, and <see cref="IsLoaded"/>.</summary>
     public Task Loading { get; }
 
     /// <summary>The font the game's text is drawn in.</summary>
@@ -262,7 +308,8 @@ public sealed partial class GameViewModel : ObservableObject, IDisposable
         : new(Game.CursorPosition.X, Game.CursorPosition.Y);
 
     /// <summary>The line drawn over the canvas: what to do next.</summary>
-    public string Hint => !IsPlaying ? (!RunScripts ? "Press Play to start." : IsStarted ? "Paused: Space or Play carries on, Stop ends the game." : "Press Play to boot the game.")
+    public string Hint => !IsLoaded ? LoadingText ?? "Loading…"
+        : !IsPlaying ? (!RunScripts ? "Press Play to start." : IsStarted ? "Paused: Space or Play carries on, Stop ends the game." : "Press Play or Space to boot the game.")
         // : IsVideoPlaying ? "Esc skips the video."
         : IsMouseCaptured ? null
         // : RunScripts ? "Click to capture the mouse (Ctrl+Alt to release)"
@@ -274,7 +321,7 @@ public sealed partial class GameViewModel : ObservableObject, IDisposable
         if (RunScripts) Scripted.Play();
         else Game.Play();
     }
-    private bool CanPlay() => !IsPlaying;
+    private bool CanPlay() => !IsPlaying && IsLoaded;
 
     /// <summary>Pauses the game where it is (and lets the mouse go); Play carries on.</summary>
     [RelayCommand(CanExecute = nameof(CanPause))]
