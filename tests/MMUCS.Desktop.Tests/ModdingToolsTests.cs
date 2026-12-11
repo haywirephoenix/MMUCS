@@ -232,8 +232,13 @@ public class ModdingToolsTests
             Assert.True(actors.HasWritten);
             string mod = actors.DestinationFolder;
             Assert.Equal(scale, System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(mod, "mod.json"))).RootElement.GetProperty("scale").GetInt32());
-            Assert.True(File.Exists(Path.Combine(mod, named)));
-            Assert.True(File.Exists(Path.Combine(mod, b.Folder, ScummExporters.CelFile(celB))));
+            // Packed when done (the default): each costume folder's cels are in its pack, found at their own paths.
+            Assert.True(vm.ActorsUpscale.PackWhenDone);
+            Assert.Contains(" Packed ", actors.WriteSummary);
+            foreach (string folder in new[] { a.Folder, b.Folder })
+                Assert.True(File.Exists(Path.Combine(mod, folder, ModPack.FileName)));
+            Assert.True(ModSheets.Exists(Path.Combine(mod, named)));
+            Assert.True(ModSheets.Exists(Path.Combine(mod, b.Folder, ScummExporters.CelFile(celB))));
             Assert.True(File.Exists(Path.Combine(mod, "_unplaced", "loose", "noise.png")));
             var meta = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(mod, a.Folder, "meta.json"))).RootElement;
             Assert.Equal(-3, meta.GetProperty("cels").GetProperty($"cel_{busyA[1]:D3}").GetProperty("x").GetInt32());
