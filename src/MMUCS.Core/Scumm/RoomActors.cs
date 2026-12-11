@@ -1527,24 +1527,34 @@ public static partial class RoomActors
     /// <summary>
     /// The costumes the code <paramref name="s"/> dresses an actor in with a constant (as <see cref="CostumeSets"/> finds
     /// them), each with the room it loaded with a constant before (loadRoom, "current-room 14"), or null when it loaded none
-    /// first: global script 226 loads room 14 and then dresses actor 12 in the ship (costume 169, kept in room 30).
+    /// first or then went somewhere it can't tell (camera-follow, a room in a variable): global script 226 loads room 14 and
+    /// then dresses actor 12 in the ship (costume 169, kept in room 30).
     /// </summary>
     internal static List<(int Costume, int? Room)> CostumesAfterLoadRoom(ReadOnlySpan<byte> s)
     {
         var result = new List<(int, int?)>();
         var sets = CostumeSets(s);
         if (sets.Count == 0) return result;
-        var loads = RoomsEntered(s);
+        // Where the game goes: current-room N (null for a room that isn't a constant), and camera-follow A, which goes to
+        // whatever room actor A is in (null): script 179 shows room 89's comb, then follows Guybrush back to the barber's
+        // (room 21) before it dresses Rottingham in costume 128.
+        var moves = new List<(int Pos, int? Room)>();
+        for (int p = 5; p < s.Length; p++)
+            if (s[p] == OpLoadRoom && Const(s, p, out int room)) moves.Add((p, room > 0 ? room : null));
+            else if (s[p] == OpLoadRoom && s[p - 5] == OpPushVar) moves.Add((p, null));
+            else if (s[p] == OpActorFollowCamera && ActorArg(s, p, out _)) moves.Add((p, null));
         foreach (var (pos, _, costume) in sets)
         {
             int? room = null;
-            foreach (var load in loads)
-                if (load.Pos < pos) room = load.Room;
+            foreach (var move in moves)
+                if (move.Pos < pos) room = move.Room;
                 else break;
             result.Add((costume, room));
         }
         return result;
     }
+
+    private const byte OpActorFollowCamera = 0x8D;
 
     /// <summary>actorOps setCurActor / setCostume pairs with a constant costume: (position, actor key, costume).</summary>
     private static List<(int Pos, int Actor, int Costume)> CostumeSets(ReadOnlySpan<byte> s)

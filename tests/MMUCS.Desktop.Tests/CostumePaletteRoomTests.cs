@@ -27,12 +27,22 @@ public class CostumePaletteRoomTests
 
     private static IEnumerable<byte> LoadRoom(int room) => Push(room).Append((byte)0x9D);
 
+    private static IEnumerable<byte> CameraFollow(int actor) => Push(actor).Append((byte)0x8D);
+
     [Fact]
     public void A_costume_dressed_after_a_room_is_loaded_is_given_that_room()
     {
         var code = new byte[8].Concat(Dress(1, 15)).Concat(LoadRoom(14)).Concat(Dress(12, 169)).Concat(LoadRoom(53)).Concat(Dress(12, 377)).ToArray();
         var sets = RoomActors.CostumesAfterLoadRoom(code);
         Assert.Equal([(15, (int?)null), (169, 14), (377, 53)], sets);
+    }
+
+    [Fact]
+    public void A_camera_follow_after_the_load_leaves_the_room_unknown()
+    {
+        // Script 179: current-room 89 (the comb), camera-follow 1 back to Guybrush's room, then Rottingham in costume 128.
+        var code = new byte[8].Concat(LoadRoom(89)).Concat(CameraFollow(1)).Concat(Dress(2, 128)).ToArray();
+        Assert.Equal([(128, (int?)null)], RoomActors.CostumesAfterLoadRoom(code));
     }
 
     [Fact]
@@ -44,6 +54,8 @@ public class CostumePaletteRoomTests
         Assert.Equal(14, palettes.ShownIn(169));
         // Global scripts dress Guybrush in 15 wherever he is, as well as after loading room 33.
         Assert.Null(palettes.ShownIn(15));
+        // Script 179 shows room 89's comb, then follows Guybrush back to the barber's (21) and dresses Rottingham in 128 there.
+        Assert.Null(palettes.ShownIn(128));
 
         var ship = RoomActors.CostumeBlock(root, 169);
         Assert.Equal(14, (int)AkosParser.PaletteRoom(ship).GetMetaDataDict()[MetaValue.From(ScummMeta.LFLF.roomNo)]);
