@@ -327,85 +327,13 @@
     </Grid>
 
     <!-- Icons -->
-    <Grid Grid.Column="1" Margin="24,18,24,8" RowDefinitions="Auto,Auto,Auto,*" IsVisible="{Binding IsIcons}">
-      <StackPanel Spacing="6">
+    <Grid Grid.Column="1" Margin="24,18,24,8" RowDefinitions="Auto,*" IsVisible="{Binding IsIcons}">
+      <StackPanel Spacing="6" Margin="0,0,0,12">
         <TextBlock Classes="h1" Text="Upscaled icons" />
         <TextBlock Classes="hint"
-                   Text="Upscales a hi-res mod's pictures where they are: the inventory icons and cursors (rooms/003_icons/objects), the verb coin's cels (rooms/001_logo/costumes), or anything laid out as the export at the game's own size. Make the mod from File ▸ Export… (with sprite sheets off), keeping the folders, and leave the inventory backdrop to the Backgrounds mod." />
-        <TextBlock Classes="hint"
-                   Text="The first time, each picture's original is moved to _source in the mod, and every run upscales from there, so you can run again with the other method, or a picture at a time to try one out. Pictures that are the same (both discs' copies) are upscaled once and written to each." />
+                   Text="The inventory icons and cursors are drawn in a style of their own, so they can have a model of their own. The inventory's backdrop is upscaled with the backgrounds, and the verb coin with the actors. The mods are read in name order, so where two give the same picture, the first by name wins." />
       </StackPanel>
-
-      <Grid Grid.Row="1" ColumnDefinitions="Auto,12,*,8,Auto" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto" Margin="0,14,0,0">
-        <TextBlock Classes="label" Text="Mod" />
-        <TextBox Grid.Column="2" Text="{Binding Icons.ModFolder}" PlaceholderText="The mod folder to upscale" IsEnabled="{Binding IsIdle}" />
-        <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="6">
-          <Button Content="Browse…" Click="OnBrowseIconsFolder" IsEnabled="{Binding IsIdle}" />
-          <Button Content="Default" Command="{Binding Icons.UseDefaultFolderCommand}" IsEnabled="{Binding IsIdle}"
-                  ToolTip.Tip="{Binding Icons.DefaultFolder}" />
-        </StackPanel>
-        <TextBlock Grid.Row="1" Grid.Column="2" Classes="hint" Text="{Binding Icons.FolderHint}" Margin="2,3,0,8" />
-
-        <TextBlock Grid.Row="2" Classes="label" Text="Method" />
-        <ComboBox Grid.Row="2" Grid.Column="2" ItemsSource="{Binding Icons.Methods}" SelectedItem="{Binding Icons.Method}"
-                  MinWidth="340" IsEnabled="{Binding IsIdle}" />
-        <Border Grid.Row="3" Height="8" />
-
-        <TextBlock Grid.Row="4" Classes="label" Text="Scale" />
-        <StackPanel Grid.Row="4" Grid.Column="2" Orientation="Horizontal" Spacing="8">
-          <NumericUpDown Value="{Binding Icons.Scale}" Minimum="2" Maximum="16" Increment="1" FormatString="0" Width="110" IsEnabled="{Binding IsIdle}" />
-          <TextBlock Classes="hint" VerticalAlignment="Center" Text="{Binding Icons.ScaleHint}" />
-        </StackPanel>
-        <Border Grid.Row="5" Height="8" />
-
-        <TextBlock Grid.Row="6" Classes="label" Text="Pictures" />
-        <StackPanel Grid.Row="6" Grid.Column="2" Orientation="Horizontal" Spacing="8">
-          <CheckBox Content="Only" IsChecked="{Binding Icons.OnlySome}" IsEnabled="{Binding IsIdle}" />
-          <NumericUpDown Value="{Binding Icons.Count}" Minimum="1" Increment="1" FormatString="0" Width="110" IsEnabled="{Binding Icons.OnlySome}" />
-          <TextBlock Classes="label" Text="from #" />
-          <NumericUpDown Value="{Binding Icons.Start}" Minimum="0" Increment="1" FormatString="0" Width="110" IsEnabled="{Binding Icons.OnlySome}" />
-          <TextBlock Classes="hint" VerticalAlignment="Center" Text="To try one out, or go in chunks: the start moves on after each." />
-        </StackPanel>
-      </Grid>
-
-      <StackPanel Grid.Row="2" Spacing="6" Margin="0,14,0,6">
-        <StackPanel Orientation="Horizontal" Spacing="8">
-          <Button Content="Upscale" Command="{Binding Icons.UpscaleCommand}" IsEnabled="{Binding Icons.CanUpscale}" MinWidth="90" Classes="accent" />
-          <Button Content="Open folder" Click="OnOpenIconsFolder" />
-        </StackPanel>
-        <TextBlock Text="{Binding Icons.Summary}" TextWrapping="Wrap" FontSize="12" FontWeight="SemiBold"
-                   IsVisible="{Binding Icons.Summary, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-      </StackPanel>
-
-      <Border Grid.Row="3" BorderBrush="{DynamicResource PanelHeaderBrush}" BorderThickness="1" IsVisible="{Binding Icons.HasRows}">
-        <Grid RowDefinitions="Auto,*">
-          <Grid ColumnDefinitions="20,360,140,70,*" Background="{DynamicResource PanelHeaderBrush}">
-            <TextBlock Grid.Column="1" Classes="hint" Text="Picture" Margin="4,4" />
-            <TextBlock Grid.Column="2" Classes="hint" Text="Size" Margin="4,4" />
-            <TextBlock Grid.Column="3" Classes="hint" Text="Time" Margin="4,4" />
-            <TextBlock Grid.Column="4" Classes="hint" Text="Details" Margin="4,4" />
-          </Grid>
-          <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
-            <ItemsControl ItemsSource="{Binding Icons.Rows}">
-              <ItemsControl.ItemsPanel>
-                <ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate>
-              </ItemsControl.ItemsPanel>
-              <ItemsControl.ItemTemplate>
-                <DataTemplate DataType="vm:IconRow">
-                  <Grid ColumnDefinitions="20,360,140,70,*" Margin="0,2">
-                    <TextBlock Classes="glyph" Classes.ok="{Binding IsOk}" Classes.note="{Binding IsNote}"
-                               Classes.warning="{Binding IsWarning}" Classes.problem="{Binding IsProblem}" Text="{Binding Glyph}" />
-                    <TextBlock Grid.Column="1" Text="{Binding Image}" FontSize="12" Margin="4,0" TextTrimming="{x:Static TextTrimming.LeadingCharacterEllipsis}" ToolTip.Tip="{Binding Image}" />
-                    <TextBlock Grid.Column="2" Text="{Binding Size}" FontSize="12" Margin="4,0" />
-                    <TextBlock Grid.Column="3" Text="{Binding Time}" FontSize="12" Margin="4,0" />
-                    <TextBlock Grid.Column="4" Text="{Binding Detail}" Classes="hint" Margin="4,0" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Detail}" />
-                  </Grid>
-                </DataTemplate>
-              </ItemsControl.ItemTemplate>
-            </ItemsControl>
-          </ScrollViewer>
-        </Grid>
-      </Border>
+      <views:ModelUpscalePanel Grid.Row="1" DataContext="{Binding IconsUpscale}" />
     </Grid>
 
     <!-- Pack -->

@@ -247,7 +247,7 @@ public class ModdingToolsTests
     }
 
     [Fact]
-    public async Task Icons_upscales_a_mod_in_place_a_picture_at_a_time_or_all_and_check_mods_names_a_disc_copy_folder_once()
+    public async Task Icons_writes_its_own_mod_and_check_mods_names_a_disc_copy_folder_once()
     {
         if (Game == null) return;
         var root = ScummProject.Load(ScummProject.FindRelatedFiles(Game), null);
@@ -261,56 +261,20 @@ public class ModdingToolsTests
         try
         {
             File.WriteAllText(Path.Combine(Directory.CreateDirectory(mod).FullName, "mod.json"), """{ "enabled": true, "name": "Upscaled Icons", "scale": 4 }""");
-            static byte[] Picture(byte red)
-            {
-                var px = new byte[4 * 3 * 4];
-                for (int i = 0; i < 12; i++) (px[i * 4], px[i * 4 + 3]) = (i % 2 == 0 ? red : (byte)0, i % 3 == 0 ? (byte)0 : (byte)255);
-                return px;
-            }
-            string a = Path.Combine(mod, "rooms", first, "objects", objects[0]), b = Path.Combine(mod, "rooms", first, "objects", objects[1]);
-            string aCopy = Path.Combine(mod, "rooms", copy, "objects", objects[0]);
-            foreach (var (file, red) in new[] { (a, (byte)200), (aCopy, (byte)200), (b, (byte)90) })
+            var vm = new ModdingToolsViewModel(root, Path.Combine(dir, "COMI.LA0"), null, ModdingTool.Icons);
+            Assert.True(vm.IsIcons);
+            Assert.Equal(mod, vm.IconsUpscale.DestinationFolder);
+            Assert.Contains("icons.png", vm.IconsUpscale.What);
+
+            // Two icons at ×4, and disc 2's copy of the first.
+            var px = new byte[16 * 12 * 4];
+            for (int k = 3; k < px.Length; k += 4) px[k] = 255;
+            foreach (string file in new[] { Path.Combine(mod, "rooms", first, "objects", objects[0]), Path.Combine(mod, "rooms", first, "objects", objects[1]),
+                                            Path.Combine(mod, "rooms", copy, "objects", objects[0]) })
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(file));
-                Png(file, 4, 3, Picture(red));
+                Png(file, 16, 12, px);
             }
-
-            var vm = new ModdingToolsViewModel(root, Path.Combine(dir, "COMI.LA0"), null, ModdingTool.Icons);
-            var tool = vm.Icons;
-            Assert.True(vm.IsIcons);
-            Assert.Equal(mod, tool.ModFolder);
-            Assert.Equal(4, tool.Scale);
-            Assert.Equal(UpscaleMethod.Trace, tool.Method.Method);
-            Assert.Equal("3 pictures, none upscaled yet.", tool.FolderHint);
-            Assert.True(tool.CanUpscale);
-
-            // One picture to try: the first, written to disc 2's copy too; the start moves on.
-            tool.OnlySome = true;
-            tool.Count = 1;
-            await tool.UpscaleAsync();
-            for (int i = 0; i < 100 && tool.Rows.Count < 1; i++) await Task.Delay(10);
-            var row = Assert.Single(tool.Rows);
-            Assert.Equal(ModCheck.Level.Ok, row.Level);
-            Assert.Equal("4×3 → 16×12", row.Size);
-            Assert.Equal($"Also written to rooms/{copy}/objects/{objects[0]}.", row.Detail);
-            Assert.StartsWith("Upscaled 1 of 2 distinct pictures (#0–#0) by trace at ×4", tool.Summary);
-            Assert.Equal(1, tool.Start);
-            Assert.Equal(16, PngReader.Load(a).Width);
-            Assert.Equal(File.ReadAllBytes(a), File.ReadAllBytes(aCopy));
-            Assert.Equal(4, PngReader.Load(b).Width);
-
-            // All of them by xBRZ: each from its original in _source, never upscaled twice.
-            tool.OnlySome = false;
-            tool.Method = tool.Methods.Single(m => m.Method == UpscaleMethod.Xbrz);
-            await tool.UpscaleAsync();
-            for (int i = 0; i < 100 && tool.Rows.Count < 2; i++) await Task.Delay(10);
-            Assert.Equal(2, tool.Rows.Count);
-            Assert.StartsWith("Upscaled 2 of 2 distinct pictures by xbrz at ×4", tool.Summary);
-            foreach (string file in new[] { a, b, aCopy }) Assert.Equal(16, PngReader.Load(file).Width);
-            Assert.Equal("3 pictures, 3 upscaled before (the originals are in _source, and are what's upscaled again).", tool.FolderHint);
-            tool.Method = tool.Methods.Single(m => m.Method == UpscaleMethod.Xbrz);
-            tool.Scale = 8;
-            Assert.False(tool.CanUpscale); // xBRZ goes to 6
 
             // Check mods: the two icons are drawn; disc 2's folder is one line saying the game never reads it.
             await vm.CheckAsync();

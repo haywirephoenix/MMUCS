@@ -56,14 +56,6 @@ public partial class ModdingToolsWindow : Window
 
     private async void OnOpenSheetsDestination(object sender, RoutedEventArgs e) => await OpenFolderAsync(Vm.Sheets.DestinationFolder);
 
-    private async void OnBrowseIconsFolder(object sender, RoutedEventArgs e)
-    {
-        string start = Directory.Exists(Vm.Icons.ModFolder ?? "") ? Vm.Icons.ModFolder : Vm.ModsFolder;
-        if (await PickFolderAsync("Mod folder to upscale", start) is { } path) Vm.Icons.ModFolder = path;
-    }
-
-    private async void OnOpenIconsFolder(object sender, RoutedEventArgs e) => await OpenFolderAsync(Vm.Icons.ModFolder);
-
     private async void OnOpenPackFolder(object sender, RoutedEventArgs e)
     {
         if (Vm.Pack.Selected is { } row) await OpenFolderAsync(row.Mod.Folder);

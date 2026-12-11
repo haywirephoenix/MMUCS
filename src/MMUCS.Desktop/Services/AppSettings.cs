@@ -67,12 +67,8 @@ public sealed class AppSettings
     public string ModdingSheetsFolder { get; set; }
     public string ModdingSheetsSource { get; set; }
 
-    // Modding tools: the icons mod last upscaled, and how (an UpscaleMethod name).
-    public string ModdingIconsFolder { get; set; }
-    public string ModdingIconsMethod { get; set; }
-
-    // Modding tools: each neural upscaler's program (null: the installed copy or one on the PATH), and what Backgrounds and
-    // Actors upscale with ("Title|model|scale") and into (their mod folder).
+    // Modding tools: each neural upscaler's program (null: the installed copy or one on the PATH), and what Backgrounds,
+    // Actors and Icons upscale with ("Title|model|scale") and into (their mod folder).
     public string ModdingEsrganProgram { get; set; }
     public string ModdingCuganProgram { get; set; }
     public string ModdingWaifu2xProgram { get; set; }
@@ -80,6 +76,8 @@ public sealed class AppSettings
     public string ModdingBackgroundsMod { get; set; }
     public string ModdingActorsModel { get; set; }
     public string ModdingActorsMod { get; set; }
+    public string ModdingIconsModel { get; set; }
+    public string ModdingIconsMod { get; set; }
 
     // Export wizard
     public string LastExportFolder { get; set; }

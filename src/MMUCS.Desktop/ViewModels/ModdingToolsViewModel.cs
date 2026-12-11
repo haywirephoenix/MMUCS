@@ -46,8 +46,8 @@ public sealed record ModCheckRow(string Title, string Subtitle, ModCheck.Level L
 /// <summary>
 /// The Modding Tools window (Window ▸ Modding tools): a tool list on the left, the tool on the right. Backgrounds sorts
 /// a folder of upscaled backgrounds into a hi-res mod with <see cref="BackgroundMatcher"/> (a dry run to review, then
-/// Write); Actors does the same for upscaled costume cels (<see cref="ActorsToolViewModel"/>); Icons upscales a mod's game-size
-/// pictures in place (<see cref="IconsToolViewModel"/>); Check mods shows <see cref="ModCheck"/> for the mods beside the game.
+/// Write); Actors does the same for upscaled costume cels (<see cref="ActorsToolViewModel"/>); Backgrounds, Actors and Icons
+/// each upscale straight from the game with a model of their own (<see cref="ModelUpscaleViewModel"/>); Check mods shows <see cref="ModCheck"/> for the mods beside the game.
 /// </summary>
 public sealed partial class ModdingToolsViewModel : ObservableObject
 {
@@ -67,7 +67,7 @@ public sealed partial class ModdingToolsViewModel : ObservableObject
         new(ModdingTool.Backgrounds, "Backgrounds", "Upscaled backgrounds into a hi-res mod"),
         new(ModdingTool.Actors, "Actors", "Upscaled costume cels into a hi-res mod"),
         new(ModdingTool.Sheets, "Sheets", "Upscaled sprite sheets cut into a hi-res mod"),
-        new(ModdingTool.Icons, "Icons", "Upscale a mod's icons and verb coin"),
+        new(ModdingTool.Icons, "Icons", "Inventory icons and cursors into a hi-res mod"),
         new(ModdingTool.Pack, "Pack", "Pack a mod's images to load faster, or unpack them"),
         new(ModdingTool.CheckMods, "Check mods", "What each mod replaces, and what's wrong"),
     ];
@@ -89,8 +89,6 @@ public sealed partial class ModdingToolsViewModel : ObservableObject
     /// <summary>The Sheets tool.</summary>
     public SheetsToolViewModel Sheets { get; }
 
-    /// <summary>The Icons tool.</summary>
-    public IconsToolViewModel Icons { get; }
     public PackToolViewModel Pack { get; }
 
     /// <summary>The upscalers, shared by every section that upscales (their programs and models): the neural ones and the built-in.</summary>
@@ -101,6 +99,9 @@ public sealed partial class ModdingToolsViewModel : ObservableObject
 
     /// <summary>Actors' "Upscale with a model": each costume's cels.</summary>
     public ModelUpscaleViewModel ActorsUpscale { get; }
+
+    /// <summary>Icons: the inventory icons and cursors (003_icons' icon-sized objects), with a model of their own.</summary>
+    public ModelUpscaleViewModel IconsUpscale { get; }
 
     // ── Shared progress ─────────────────────────────────────────────────────
 
@@ -188,15 +189,17 @@ public sealed partial class ModdingToolsViewModel : ObservableObject
             new(this, NeuralUpscaler.Waifu2x, (() => settings?.ModdingWaifu2xProgram, v => Save(s => s.ModdingWaifu2xProgram = v))),
             new(this, NeuralUpscaler.BuiltIn, (() => null, _ => { })),
         ];
-        BackgroundsUpscale = new ModelUpscaleViewModel(this, root, (true, true, false), "UpscaledBackgrounds",
+        BackgroundsUpscale = new ModelUpscaleViewModel(this, root, (true, true, false, false), "UpscaledBackgrounds",
             (() => settings?.ModdingBackgroundsModel, v => Save(s => s.ModdingBackgroundsModel = v)),
             (() => settings?.ModdingBackgroundsMod, v => Save(s => s.ModdingBackgroundsMod = v)));
-        ActorsUpscale = new ModelUpscaleViewModel(this, root, (false, false, true), "UpscaledActors",
+        ActorsUpscale = new ModelUpscaleViewModel(this, root, (false, false, true, false), "UpscaledActors",
             (() => settings?.ModdingActorsModel, v => Save(s => s.ModdingActorsModel = v)),
             (() => settings?.ModdingActorsMod, v => Save(s => s.ModdingActorsMod = v)));
+        IconsUpscale = new ModelUpscaleViewModel(this, root, (false, false, false, true), "UpscaledIcons",
+            (() => settings?.ModdingIconsModel, v => Save(s => s.ModdingIconsModel = v)),
+            (() => settings?.ModdingIconsMod, v => Save(s => s.ModdingIconsMod = v)));
         Actors = new ActorsToolViewModel(this, root, settings);
         Sheets = new SheetsToolViewModel(this, settings);
-        Icons = new IconsToolViewModel(this, settings);
         Pack = new PackToolViewModel(this, gameFile);
         SelectedTool = Tools.First(t => t.Tool == start);
     }
@@ -212,10 +215,10 @@ public sealed partial class ModdingToolsViewModel : ObservableObject
     {
         Actors?.BusyChanged();
         Sheets?.BusyChanged();
-        Icons?.BusyChanged();
         Pack?.BusyChanged();
         BackgroundsUpscale?.BusyChanged();
         ActorsUpscale?.BusyChanged();
+        IconsUpscale?.BusyChanged();
         if (Upscalers != null) foreach (var u in Upscalers) u.BusyChanged();
     }
 

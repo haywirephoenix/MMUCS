@@ -184,6 +184,7 @@ public class ModUpscalerTests
         Assert.False(vm.HaveUpscaled);
         Assert.False(vm.Actors.HaveUpscaled);
         Assert.Equal(["Real-ESRGAN", "Real-CUGAN", "waifu2x", "Built-in"], vm.Upscalers.Select(u => u.Title));
+        Assert.Equal(Path.Combine(dir, "_mods", "UpscaledIcons"), vm.IconsUpscale.DestinationFolder);
         Assert.True(vm.Upscalers.Single(u => u.IsBuiltIn).HasProgram);
         Assert.False(vm.Upscalers.Single(u => u.IsBuiltIn).CanInstall);
         Assert.Equal(Path.Combine(dir, "_mods", "UpscaledBackgrounds"), vm.BackgroundsUpscale.DestinationFolder);

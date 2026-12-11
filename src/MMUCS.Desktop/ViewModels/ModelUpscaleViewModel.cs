@@ -26,12 +26,12 @@ public sealed partial class ModelUpscaleViewModel : ObservableObject
 {
     private readonly ModdingToolsViewModel _parent;
     private readonly ScummBlock _root;
-    private readonly (bool Backgrounds, bool Objects, bool Costumes) _kinds;
+    private readonly (bool Backgrounds, bool Objects, bool Costumes, bool Icons) _kinds;
     private readonly string _modName;
     private readonly Action<string> _saveChoice, _saveMod;
     private bool _restoring;
 
-    internal ModelUpscaleViewModel(ModdingToolsViewModel parent, ScummBlock root, (bool Backgrounds, bool Objects, bool Costumes) kinds, string modName,
+    internal ModelUpscaleViewModel(ModdingToolsViewModel parent, ScummBlock root, (bool Backgrounds, bool Objects, bool Costumes, bool Icons) kinds, string modName,
                                    (Func<string> Get, Action<string> Set) choice, (Func<string> Get, Action<string> Set) mod)
     {
         _parent = parent;
@@ -94,12 +94,13 @@ public sealed partial class ModelUpscaleViewModel : ObservableObject
     public string What => string.Join(", ", new[]
     {
         _kinds.Backgrounds ? "each room's background (background.png)" : null,
-        _kinds.Objects ? "its object images as sprite sheets (objects/sheet.png)" : null,
-        _kinds.Costumes ? "each costume's cels as sprite sheets (costumes/akos_…/sheet.png)" : null,
+        _kinds.Objects ? "its object images as sprite sheets (objects/sheet.png; in 003_icons only the inventory's backdrop)" : null,
+        _kinds.Costumes ? "each costume's cels as sprite sheets (costumes/akos_…/sheet.png), the verb coin's among them" : null,
+        _kinds.Icons ? "the inventory icons and cursors as a sprite sheet (rooms/003_icons/objects/icons.png); the inventory's backdrop is Backgrounds', the verb coin Actors'" : null,
     }.Where(s => s != null));
 
     /// <summary>The section's note on what "Upscale" does.</summary>
-    public string Intro => $"Upscales {What}, straight from the game: no export. The upscaler is a separate program MMUCS fetches and runs on the GPU; the scale picked is the mod's.";
+    public string Intro => $"Upscales {What}, straight from the game: no export. A neural upscaler is a separate program MMUCS fetches and runs on the GPU; Built-in is MMUCS's own pixel-art scalers. The scale picked is the mod's.";
 
     public string DestinationHint
     {
@@ -204,7 +205,7 @@ public sealed partial class ModelUpscaleViewModel : ObservableObject
         {
             await Task.Run(async () =>
             {
-                var jobs = ModUpscaler.Plan(_root, _kinds.Backgrounds, _kinds.Objects, _kinds.Costumes);
+                var jobs = ModUpscaler.Plan(_root, _kinds.Backgrounds, _kinds.Objects, _kinds.Costumes, _kinds.Icons);
                 total = jobs.Count;
                 if (total == 0) throw new ArgumentException("the game has nothing of this kind to upscale");
                 start = OnlySome ? (int)(Start ?? 0) : 0;
