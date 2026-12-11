@@ -207,5 +207,29 @@ public class ModUpscalerTests
         Assert.Contains("costumes/akos_…/sheet.png", vm.ActorsUpscale.What);
         Assert.False(vm.BackgroundsUpscale.CanRun);
         Assert.Equal(vm.BackgroundsUpscale.Upscaler.Upscaler, vm.ActorsUpscale.Upscaler.Upscaler);
+
+        // Built-in: its default model at ×4. Each list box is told its new list before what's picked from it, and a null
+        // it writes back meanwhile (an int scale can't take it) changes nothing.
+        var icons = vm.IconsUpscale;
+        icons.Scale = 4;
+        var said = new List<string>();
+        icons.PropertyChanged += (_, e) => said.Add(e.PropertyName);
+        icons.Upscaler = vm.Upscalers.Single(u => u.IsBuiltIn);
+        Assert.Equal("xBRZ", icons.Model.Name);
+        Assert.Equal(4, icons.Scale);
+        Assert.Equal(4, icons.SelectedScale);
+        Assert.Same(icons.Model, icons.SelectedModel);
+        Assert.True(said.IndexOf(nameof(icons.Scales)) < said.LastIndexOf(nameof(icons.SelectedScale)));
+        Assert.True(said.IndexOf(nameof(icons.Models)) < said.LastIndexOf(nameof(icons.SelectedModel)));
+        icons.SelectedScale = null;
+        icons.SelectedModel = null;
+        Assert.Equal(4, icons.Scale);
+        Assert.Equal("xBRZ", icons.Model.Name);
+        icons.SelectedModel = icons.Models.Single(m => m.Name == "Trace");
+        icons.SelectedScale = 8;
+        Assert.Equal(("Trace", 8), (icons.Model.Name, icons.Scale));
+        // xBRZ goes to 6: back to it, the scale is its preferred one.
+        icons.SelectedModel = icons.Models.Single(m => m.Name == "xBRZ");
+        Assert.Equal(4, icons.SelectedScale);
     }
 }

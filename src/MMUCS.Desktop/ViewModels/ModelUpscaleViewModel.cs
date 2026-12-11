@@ -52,21 +52,43 @@ public sealed partial class ModelUpscaleViewModel : ObservableObject
     /// <summary>The upscalers to pick from: the parent's, shared by every section.</summary>
     public IReadOnlyList<NeuralUpscalerViewModel> Upscalers => _parent.Upscalers;
 
+    // The lists come before what's picked from them: a list box given a new list drops its selection (and writes null
+    // back through SelectedModel or SelectedScale, which ignore it), then picks it again from the next notification.
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(Models), nameof(CanRun))]
+    [NotifyPropertyChangedFor(nameof(Models), nameof(SelectedModel), nameof(Scales), nameof(SelectedScale), nameof(CanRun))]
     public partial NeuralUpscalerViewModel Upscaler { get; set; }
 
     public IReadOnlyList<UpscaleModel> Models => Upscaler?.Models ?? [];
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(Scales), nameof(CanRun))]
+    [NotifyPropertyChangedFor(nameof(SelectedModel), nameof(Scales), nameof(SelectedScale), nameof(CanRun))]
     public partial UpscaleModel Model { get; set; }
+
+    /// <summary>
+    /// <see cref="Model"/> for the list box: a null it writes while its list changes is ignored. (Same value, a model of
+    /// the old list, can't be selected in the new one, so it's null while that's so.)
+    /// </summary>
+    public UpscaleModel SelectedModel
+    {
+        get => Model != null && Models.Contains(Model) ? Model : null;
+        set { if (value != null) Model = value; }
+    }
 
     public IReadOnlyList<int> Scales => Model?.Scales ?? [];
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CanRun), nameof(DestinationHint))]
+    [NotifyPropertyChangedFor(nameof(SelectedScale), nameof(CanRun), nameof(DestinationHint))]
     public partial int Scale { get; set; }
+
+    /// <summary>
+    /// <see cref="Scale"/> for the list box, which writes null while its list changes (an int can't take it): ignored, and
+    /// the scale is picked again once the new list is in. Null while the scale isn't on the list.
+    /// </summary>
+    public int? SelectedScale
+    {
+        get => Scales.Contains(Scale) ? Scale : null;
+        set { if (value is int s) Scale = s; }
+    }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanRun), nameof(DestinationHint))]
@@ -135,6 +157,10 @@ public sealed partial class ModelUpscaleViewModel : ObservableObject
         string name = Model?.Name;
         OnPropertyChanged(nameof(Models));
         Model = Models.FirstOrDefault(m => m.Name == name) ?? Models.FirstOrDefault(m => m.Name == Upscaler.Upscaler.DefaultModel) ?? Models.FirstOrDefault();
+        // The model may be equal to the one before (a record) and so not notify: pick it again in the new list either way.
+        OnPropertyChanged(nameof(SelectedModel));
+        OnPropertyChanged(nameof(Scales));
+        OnPropertyChanged(nameof(SelectedScale));
         OnPropertyChanged(nameof(CanRun));
     }
 

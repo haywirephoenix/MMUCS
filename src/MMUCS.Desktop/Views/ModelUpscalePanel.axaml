@@ -21,10 +21,10 @@
 
       <TextBlock Grid.Row="2" Classes="label" Text="Model" IsVisible="{Binding Upscaler.HasProgram}" />
       <StackPanel Grid.Row="2" Grid.Column="2" Orientation="Horizontal" Spacing="8" IsVisible="{Binding Upscaler.HasProgram}">
-        <ComboBox ItemsSource="{Binding Models}" SelectedItem="{Binding Model}" MinWidth="300"
+        <ComboBox ItemsSource="{Binding Models}" SelectedItem="{Binding SelectedModel}" MinWidth="300"
                   IsEnabled="{Binding IsIdle}" />
         <TextBlock Classes="label" Text="Scale" />
-        <ComboBox ItemsSource="{Binding Scales}" SelectedItem="{Binding Scale}" MinWidth="70"
+        <ComboBox ItemsSource="{Binding Scales}" SelectedItem="{Binding SelectedScale}" MinWidth="70"
                   IsEnabled="{Binding IsIdle}">
           <ComboBox.ItemTemplate>
             <DataTemplate x:DataType="x:Int32">
