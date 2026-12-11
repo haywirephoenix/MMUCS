@@ -24,7 +24,8 @@ namespace MMUCS.Core.Scumm;
 /// The icons room (<see cref="IconsRoom"/>) has no background, only objects: the icons (<see cref="IsIcon"/>), which are
 /// drawn in a style of their own and so are a job of their own (<see cref="Kind.Icons"/>), and the inventory's backdrop,
 /// a background in all but name, which goes with the backgrounds. The logo room (<see cref="LogoRoom"/>) is never shown:
-/// its background and objects are left out, though its costumes (the verb coin's among them) are drawn everywhere.
+/// its background and objects are left out, though its costumes (the verb coin's among them) are drawn everywhere. The
+/// low-resolution rooms (<see cref="LowResRooms"/>) are meant to look low-res, so nothing of theirs is upscaled.
 /// </remarks>
 /// <remarks>
 /// A room or costume the game has twice (once per disc) is done once: a mod names it once for both. Something already in
@@ -41,6 +42,9 @@ public static class ModUpscaler
 
     /// <summary>The room the game starts in (001_logo): its background and objects never reach the screen; its costumes do.</summary>
     public const int LogoRoom = 1;
+
+    /// <summary>Rooms meant to look low-res: their background, objects and costumes are all left out.</summary>
+    public static readonly IReadOnlySet<int> LowResRooms = new HashSet<int> { 73, 76 };
 
     /// <summary>The largest an icon is either way, in game pixels: the icons and cursors are 80×56 at most, the inventory's backdrop 640×472.</summary>
     public const int IconMaxSize = 160;
@@ -80,6 +84,7 @@ public static class ModUpscaler
         var costumeFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (lflf, room, _, baseName) in ScummExporters.RoomFolders(root))
         {
+            if (LowResRooms.Contains(room.RoomNo)) continue;
             if (rooms.Add(baseName) && room.RoomNo != LogoRoom)
             {
                 if (backgrounds && room.Width > 0 && room.Height > 0)

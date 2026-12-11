@@ -154,6 +154,14 @@ public class ModUpscalerTests
         Assert.DoesNotContain(all, j => j.Room.RoomNo == ModUpscaler.LogoRoom && j.Kind != ModUpscaler.Kind.Costume);
         Assert.Contains(all, j => j.Room.RoomNo == ModUpscaler.LogoRoom && j.Kind == ModUpscaler.Kind.Costume);
         Assert.DoesNotContain(all, j => j.Kind == ModUpscaler.Kind.Icons);
+        // The low-res rooms: nothing of theirs, though the game has them, costumes and all.
+        Assert.Equal([73, 76], ModUpscaler.LowResRooms.Order());
+        foreach (int no in ModUpscaler.LowResRooms)
+        {
+            var (lflf, room, _, _) = ScummExporters.RoomFolders(root).First(r => r.Room.RoomNo == no);
+            Assert.True(room.Width > 0 && lflf.Children.Any(c => c.Tag == ScummTag.AKOS));
+            Assert.DoesNotContain(all, j => j.Room.RoomNo == no);
+        }
 
         var icons = Assert.Single(ModUpscaler.Plan(root, false, false, false, icons: true));
         Assert.Equal(ModUpscaler.Kind.Icons, icons.Kind);
