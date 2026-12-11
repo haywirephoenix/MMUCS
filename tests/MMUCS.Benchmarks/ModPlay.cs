@@ -31,6 +31,9 @@ public static class ModPlay
         _trace = Array.IndexOf(args, "--trace") >= 0;
         // --on-change: captured only when the game or the view says it changed, as the window does (else every jiffy).
         _onChange = Array.IndexOf(args, "--on-change") >= 0;
+        // --shots FROM-TO DIR: each capture in those jiffies saved as DIR/jJIFFY.png (1920×1080), to see what the window drew.
+        if (Opt("--shots") is { } range && range.Split('-') is [var from, var to])
+            _shots = (long.Parse(from), long.Parse(to), args[Array.IndexOf(args, "--shots") + 2]);
         var root = ScummProject.Load(ScummProject.FindRelatedFiles(Host.GameFile), null);
         // The view's line for each room's preload (its costumes and cels in, and when).
         MMUCS.Core.Diagnostics.Log.Message += (_, text) => { if (text.StartsWith("Game room") || text.StartsWith("Costume mods") || text.StartsWith("Game actor") || (_trace && (text.Contains("REPLAY") || text.Contains("replay") || text.Contains("ROOM")))) Console.WriteLine($"    {text}"); };
@@ -42,6 +45,7 @@ public static class ModPlay
 
     private static List<InputRecording.Event> _replay;
     private static bool _trace, _onChange;
+    private static (long From, long To, string Dir)? _shots;
 
     /// <summary>The window's UI thread, as far as the view's posts go: run in the loop, between jiffies.</summary>
     private sealed class Posts : SynchronizationContext
@@ -91,6 +95,15 @@ public static class ModPlay
             t = Stopwatch.GetTimestamp();
             var frame = view.Capture();
             captures.Add(Stopwatch.GetElapsedTime(t).TotalMilliseconds);
+            if (_shots is { } shots && jiffies >= shots.From && jiffies <= shots.To)
+            {
+                Directory.CreateDirectory(shots.Dir);
+                using var surface = SkiaSharp.SKSurface.Create(new SkiaSharp.SKImageInfo(1920, 1080));
+                frame.Render(surface.Canvas, new SkiaSharp.SKRect(0, 0, 1920, 1080));
+                using var shot = surface.Snapshot();
+                using var png = shot.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+                File.WriteAllBytes(Path.Combine(shots.Dir, $"j{jiffies}.png"), png.ToArray());
+            }
             if (captures[^1] > 8 || ticks[^1] > 16)
                 Console.WriteLine($"    slow: tick {ticks[^1]:F0} ms, capture {captures[^1]:F0} ms at jiffy {jiffies} ({(frame.Room is { } r && !ReferenceEquals(r, Player.Rooms.RoomScene.Blank) ? $"room, {r.Actors.Count} actors" : "black")})");
             frames++;
