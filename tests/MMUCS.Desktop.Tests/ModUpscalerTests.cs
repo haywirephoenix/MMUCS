@@ -140,7 +140,9 @@ public class ModUpscalerTests
         var vm = new ModdingToolsViewModel(null, Path.Combine(dir, "COMI.LA0"), null);
         Assert.False(vm.HaveUpscaled);
         Assert.False(vm.Actors.HaveUpscaled);
-        Assert.Equal(["Real-ESRGAN", "Real-CUGAN", "waifu2x"], vm.Upscalers.Select(u => u.Title));
+        Assert.Equal(["Real-ESRGAN", "Real-CUGAN", "waifu2x", "Built-in"], vm.Upscalers.Select(u => u.Title));
+        Assert.True(vm.Upscalers.Single(u => u.IsBuiltIn).HasProgram);
+        Assert.False(vm.Upscalers.Single(u => u.IsBuiltIn).CanInstall);
         Assert.Equal(Path.Combine(dir, "_mods", "UpscaledBackgrounds"), vm.BackgroundsUpscale.DestinationFolder);
         Assert.Equal(Path.Combine(dir, "_mods", "UpscaledActors"), vm.ActorsUpscale.DestinationFolder);
         Assert.Contains("background.png", vm.BackgroundsUpscale.What);

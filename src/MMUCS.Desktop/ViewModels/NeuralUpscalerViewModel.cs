@@ -11,7 +11,8 @@ using MMUCS.Core.Imaging.Upscaling;
 namespace MMUCS.Desktop.ViewModels;
 
 /// <summary>
-/// One neural upscaler as the Modding Tools offer it (<see cref="NeuralUpscaler"/>: Real-ESRGAN, Real-CUGAN or waifu2x),
+/// One upscaler as the Modding Tools offer it (<see cref="NeuralUpscaler"/>: Real-ESRGAN, Real-CUGAN, waifu2x, or MMUCS's
+/// built-in xBRZ and Trace, which have nothing to install),
 /// shared by every tool that upscales: its program (the one chosen, the installed copy, or one on the PATH), the models
 /// beside it, Install, which fetches its portable build, and Get, which fetches a ready-made model, both with the window's
 /// progress and Cancel. Which model a tool runs is the tool's (<see cref="ModelUpscaleViewModel"/>). The program chosen is
@@ -48,7 +49,14 @@ public sealed partial class NeuralUpscalerViewModel : ObservableObject
 
     public bool HasProgram => Program != null;
 
-    public string Status => Program == null
+    /// <summary>Whether it's part of MMUCS: no program to install or choose.</summary>
+    public bool IsBuiltIn => Upscaler.IsBuiltIn;
+
+    /// <summary>Whether it's a program of its own, installed or chosen.</summary>
+    public bool IsExternal => !Upscaler.IsBuiltIn;
+
+    public string Status => IsBuiltIn ? "Part of MMUCS, run on the CPU: nothing to install. xBRZ rounds pixel art's edges; Trace redraws it as smooth shapes."
+        : Program == null
         ? Upscaler.DownloadUrl() == null
             ? $"{Title} has builds for Windows, Linux and macOS only."
             : Upscaler.InstallNote

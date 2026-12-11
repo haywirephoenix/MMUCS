@@ -168,6 +168,30 @@ public class UpscaleTests
     }
 
     [Fact]
+    public void The_built_in_upscaler_is_offered_with_the_others_has_xbrz_and_trace_and_keeps_alpha_unless_opaque()
+    {
+        var builtIn = NeuralUpscaler.BuiltIn;
+        Assert.Contains(builtIn, NeuralUpscaler.All);
+        Assert.True(builtIn.IsBuiltIn);
+        Assert.NotNull(builtIn.Find());
+        Assert.Null(builtIn.DownloadUrl());
+        var models = builtIn.Models(builtIn.Find());
+        Assert.Equal(["xBRZ", "Trace"], models.Select(m => m.Name));
+        Assert.Equal(builtIn.DefaultModel, models[0].Name);
+        Assert.DoesNotContain(8, models[0].Scales);
+
+        var (argb, w, h) = Draw(".r.", "r#r", ".r.");
+        foreach (var model in models)
+        {
+            var (see, opaque) = (builtIn.Upscale(null, [(argb, w, h)], model.Name, 3)[0], builtIn.Upscale(null, [(argb, w, h)], model.Name, 3, opaque: true)[0]);
+            Assert.Equal(w * 3 * h * 3, see.Length);
+            Assert.Contains(see, c => Alpha(c) == 0);
+            Assert.All(opaque, c => Assert.Equal(255u, Alpha(c)));
+        }
+        Assert.Throws<ArgumentException>(() => builtIn.Upscale(null, [(argb, w, h)], "xBRZ", 8));
+    }
+
+    [Fact]
     public void Upscaling_a_mod_keeps_the_originals_in_source_reads_them_again_does_chunks_and_upscales_copies_once()
     {
         string mod = Path.Combine(Path.GetTempPath(), "mmucs-upscale-" + Guid.NewGuid().ToString("N"));

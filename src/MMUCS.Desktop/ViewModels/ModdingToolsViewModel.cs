@@ -93,7 +93,7 @@ public sealed partial class ModdingToolsViewModel : ObservableObject
     public IconsToolViewModel Icons { get; }
     public PackToolViewModel Pack { get; }
 
-    /// <summary>The neural upscalers, shared by every section that upscales (their programs and models).</summary>
+    /// <summary>The upscalers, shared by every section that upscales (their programs and models): the neural ones and the built-in.</summary>
     public IReadOnlyList<NeuralUpscalerViewModel> Upscalers { get; }
 
     /// <summary>Backgrounds' "Upscale with a model": each room's background and object images.</summary>
@@ -186,6 +186,7 @@ public sealed partial class ModdingToolsViewModel : ObservableObject
             new(this, NeuralUpscaler.Esrgan, (() => settings?.ModdingEsrganProgram, v => Save(s => s.ModdingEsrganProgram = v))),
             new(this, NeuralUpscaler.Cugan, (() => settings?.ModdingCuganProgram, v => Save(s => s.ModdingCuganProgram = v))),
             new(this, NeuralUpscaler.Waifu2x, (() => settings?.ModdingWaifu2xProgram, v => Save(s => s.ModdingWaifu2xProgram = v))),
+            new(this, NeuralUpscaler.BuiltIn, (() => null, _ => { })),
         ];
         BackgroundsUpscale = new ModelUpscaleViewModel(this, root, (true, true, false), "UpscaledBackgrounds",
             (() => settings?.ModdingBackgroundsModel, v => Save(s => s.ModdingBackgroundsModel = v)),

@@ -16,7 +16,8 @@ namespace MMUCS.Core.Imaging.Upscaling;
 /// fetched from its GitHub release into MMUCS's own folder (<see cref="InstallFolder"/>) or found on the PATH, and run on
 /// a batch of pictures. It isn't part of MMUCS: a separate program the user installs from the Modding Tools.
 /// <see cref="Esrgan"/> is Real-ESRGAN (more ready-made models to fetch), <see cref="Cugan"/> Real-CUGAN (trained on anime
-/// drawings: cleaner lines and flat fills), <see cref="Waifu2x"/> waifu2x.
+/// drawings: cleaner lines and flat fills), <see cref="Waifu2x"/> waifu2x. <see cref="BuiltIn"/> isn't neural nor a
+/// program: MMUCS's own pixel-art scalers (xBRZ and Trace), offered in the same list, with nothing to install.
 /// </summary>
 /// <remarks>
 /// The program's own handling of see-through pixels isn't relied on: each picture goes in twice, once with its colours
@@ -35,8 +36,14 @@ public abstract class NeuralUpscaler
     /// <summary>waifu2x (waifu2x-ncnn-vulkan): cleans up and doubles drawings, flat colours with clean edges.</summary>
     public static readonly NeuralUpscaler Waifu2x = new Waifu2xUpscaler();
 
+    /// <summary>MMUCS's own scalers (<see cref="XbrzScaler"/>, <see cref="PixelTracer"/>), run in this process: no program, no GPU.</summary>
+    public static readonly NeuralUpscaler BuiltIn = new BuiltInUpscaler();
+
     /// <summary>Every upscaler, in the order the Modding Tools offer them.</summary>
-    public static IReadOnlyList<NeuralUpscaler> All { get; } = [Esrgan, Cugan, Waifu2x];
+    public static IReadOnlyList<NeuralUpscaler> All { get; } = [Esrgan, Cugan, Waifu2x, BuiltIn];
+
+    /// <summary>Whether it's part of MMUCS (<see cref="BuiltIn"/>): nothing to install or choose, and <see cref="Find"/> always has it.</summary>
+    public virtual bool IsBuiltIn => false;
 
     /// <summary>
     /// Models that can be fetched one at a time into the program's models folder, ready to run as they are (already ncnn
@@ -133,7 +140,7 @@ public abstract class NeuralUpscaler
     public string InstallFolder => Path.Combine(CorePaths.Root, "tools", FolderName);
 
     /// <summary>The release's zip for this system (Windows, Linux or macOS), or null for another.</summary>
-    public Uri DownloadUrl() => Platform() is { } p ? Download(p) : null;
+    public Uri DownloadUrl() => !IsBuiltIn && Platform() is { } p ? Download(p) : null;
 
     private static string Platform() =>
         OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsLinux() ? "ubuntu" : OperatingSystem.IsMacOS() ? "macos" : null;
@@ -146,6 +153,7 @@ public abstract class NeuralUpscaler
     /// </summary>
     public string Find(string chosen = null)
     {
+        if (IsBuiltIn) return BuiltInUpscaler.ProgramMarker;
         if (!string.IsNullOrWhiteSpace(chosen) && File.Exists(chosen)) return chosen;
         if (Directory.Exists(InstallFolder))
             foreach (string file in Directory.EnumerateFiles(InstallFolder, ProgramName, SearchOption.AllDirectories))
@@ -210,7 +218,7 @@ public abstract class NeuralUpscaler
     /// Returns them in order, each <paramref name="scale"/> times the size. Throws when the program fails, with what it
     /// printed.
     /// </summary>
-    public List<uint[]> Upscale(string program, IReadOnlyList<(uint[] Argb, int Width, int Height)> pictures, string model, int scale,
+    public virtual List<uint[]> Upscale(string program, IReadOnlyList<(uint[] Argb, int Width, int Height)> pictures, string model, int scale,
                                 CancellationToken cancel = default, bool opaque = false)
     {
         if (pictures.Count == 0) return [];
@@ -579,5 +587,59 @@ internal sealed class Waifu2xUpscaler : NeuralUpscaler
         yield return n.ToString();
         yield return "-s";
         yield return scale.ToString();
+    }
+}
+
+/// <summary>
+/// MMUCS's own scalers as an upscaler: xBRZ (pixel art with its edges rounded, ×2–6) and Trace (each colour traced to
+/// smooth shapes, like a vector drawing), run here on the CPU, a picture per core. They keep see-through pixels as they
+/// are, so a picture goes in once, alpha and all.
+/// </summary>
+internal sealed class BuiltInUpscaler : NeuralUpscaler
+{
+    /// <summary>What <see cref="NeuralUpscaler.Find"/> gives for it: there's no program, but it's always there.</summary>
+    public const string ProgramMarker = "(built in)";
+
+    public const string Xbrz = "xBRZ";
+    public const string Trace = "Trace";
+
+    public override bool IsBuiltIn => true;
+    public override string Title => "Built-in";
+    public override string About => "MMUCS's own pixel-art scalers (xBRZ, Trace): nothing to install";
+    public override string Release => "";
+    public override string DownloadSize => "";
+    public override string DefaultModel => Xbrz;
+    protected override string Program => "builtin";
+    protected override string FolderName => "builtin";
+    protected override Uri Download(string platform) => null;
+
+    public override List<UpscaleModel> Models(string program) =>
+    [
+        new(Xbrz, [.. Enumerable.Range(XbrzScaler.MinScale, XbrzScaler.MaxScale - XbrzScaler.MinScale + 1)]),
+        new(Trace, [2, 3, 4, 5, 6, 8]),
+    ];
+
+    protected override IEnumerable<string> ModelArguments(string program, string model, int scale) => [];
+
+    public override List<uint[]> Upscale(string program, IReadOnlyList<(uint[] Argb, int Width, int Height)> pictures, string model, int scale,
+                                         CancellationToken cancel = default, bool opaque = false)
+    {
+        var method = model switch
+        {
+            Xbrz => UpscaleMethod.Xbrz,
+            Trace => UpscaleMethod.Trace,
+            _ => throw new ArgumentException($"\"{model}\" isn't one of the built-in scalers"),
+        };
+        if (method == UpscaleMethod.Xbrz && (scale < XbrzScaler.MinScale || scale > XbrzScaler.MaxScale))
+            throw new ArgumentException($"xBRZ scales by {XbrzScaler.MinScale} to {XbrzScaler.MaxScale}, not {scale}");
+        var result = new uint[pictures.Count][];
+        Parallel.For(0, pictures.Count, new ParallelOptions { CancellationToken = cancel }, i =>
+        {
+            var (argb, w, h) = pictures[i];
+            var scaled = Upscaler.Scale(argb, w, h, method, scale);
+            if (opaque) for (int p = 0; p < scaled.Length; p++) scaled[p] |= 0xFF000000u;
+            result[i] = scaled;
+        });
+        return [.. result];
     }
 }

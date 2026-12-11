@@ -10,7 +10,7 @@
       <TextBlock Classes="label" Text="Upscaler" />
       <ComboBox Grid.Column="2" ItemsSource="{Binding Upscalers}" SelectedItem="{Binding Upscaler}" HorizontalAlignment="Stretch"
                 IsEnabled="{Binding IsIdle}" />
-      <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="6">
+      <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="6" IsVisible="{Binding Upscaler.IsExternal}">
         <Button Command="{Binding Upscaler.InstallCommand}" IsEnabled="{Binding Upscaler.CanInstall}">
           <TextBlock Text="{Binding Upscaler.Title, StringFormat='Install {0}'}" />
         </Button>
