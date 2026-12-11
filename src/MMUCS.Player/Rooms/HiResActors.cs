@@ -110,6 +110,9 @@ half4 main(float2 p) {
     private static readonly SKSamplingOptions Nearest = new(SKFilterMode.Nearest, SKMipmapMode.None);
     private static readonly SKPaint PunchOut = new() { BlendMode = SKBlendMode.DstOut };
 
+    /// <summary>The cels' pictures (to send to the GPU before they're drawn, <see cref="GpuUploads"/>).</summary>
+    public IEnumerable<SKImage> Pictures() => Steps.Select(s => (s.Art as ImageCelArt)?.Image).Where(i => i != null);
+
     /// <summary>Whether a step has a shadow of its own (<see cref="DrawShadow"/>).</summary>
     public bool HasShadow => Steps.Any(s => s.Shadow != null);
 

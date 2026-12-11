@@ -280,4 +280,45 @@ public class HiResCelTests
         Assert.Contains(wide.Lines, l => l.Text.Contains("cel_048.png: another mod's cel is drawn instead"));
         Assert.Contains(wide.Lines, l => l.Text.StartsWith("Replaces 1 costume cel"));
     }
+
+    [Fact]
+    public void The_game_view_s_cel_lookup_never_decodes_it_loads_a_missing_cel_on_a_worker_and_keeps_it()
+    {
+        // A 4× cel of 2×1 game pixels: red, then the export's shadow.
+        string dir = Directory.CreateTempSubdirectory("mmucs-trycel").FullName;
+        try
+        {
+            string file = Path.Combine(dir, "cel_000.png");
+            var rgba = new byte[8 * 4 * 4];
+            for (int y = 0; y < 4; y++)
+                for (int x = 0; x < 8; x++)
+                {
+                    int o = (y * 8 + x) * 4;
+                    if (x < 4) (rgba[o], rgba[o + 3]) = (255, 255);
+                    else rgba[o + 3] = 0x66;
+                }
+            using (var stream = File.Create(file)) PngWriter.Write(stream, 8, 4, rgba);
+            var cel = new AkosHiResCel(file, 4, 2, 1, [true, false], [false, true]);
+
+            using var loaded = new ManualResetEventSlim();
+            Action onLoaded = () => loaded.Set();
+            HiResImages.Loaded += onLoaded;
+            try
+            {
+                Assert.False(HiResImages.TryCel(cel, out var none)); // not kept: asked for, not decoded here
+                Assert.Null(none);
+                Assert.True(loaded.Wait(TimeSpan.FromSeconds(10)));
+                for (int i = 0; i < 100 && HiResImages.Loading; i++) Thread.Sleep(10);
+                Assert.True(HiResImages.TryCel(cel, out var image));
+                Assert.Equal((8, 4), (image.Width, image.Height));
+                Assert.Same(image, HiResImages.Cel(cel)); // the one kept
+                // The shadow's pixels are left to the game's shadow: see-through in the picture drawn.
+                using var bitmap = SKBitmap.FromImage(image);
+                Assert.Equal(255, bitmap.GetPixel(0, 0).Alpha);
+                Assert.Equal(0, bitmap.GetPixel(6, 0).Alpha);
+            }
+            finally { HiResImages.Loaded -= onLoaded; }
+        }
+        finally { Directory.Delete(dir, true); }
+    }
 }

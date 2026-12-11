@@ -54,15 +54,34 @@ public sealed record HiResImage(SKImage Image, float X, float Y, float Width, fl
 }
 
 /// <summary>
-/// The hi-res mods' pictures, decoded once and kept while they're used: a room's background can be 8384×1920, so
-/// only the last few are kept (<see cref="MaxBytes"/>). A file is read again when it changes. Thread-safe.
+/// The hi-res mods' pictures, decoded once and kept while they're used: a room's background can be 8384×1920 and a hi-res
+/// costume's cels come to hundreds of MB, so only the most recently used are kept (<see cref="MaxBytes"/>). A file is read
+/// again when it changes (looked at no more than every <see cref="Recheck"/>, as a cache hit must be cheap: the game view
+/// asks for its actors' cels every frame, and looking at a file and its sheet's folder took more than all the rest). The game view never waits for a costume cel on its thread: it asks
+/// with <see cref="TryCel"/>, which loads one it doesn't have on a worker (<see cref="Loaded"/> says when). Thread-safe.
 /// </summary>
 public static class HiResImages
 {
-    /// <summary>The most the kept pictures take (their pixels): about six 4× wide rooms.</summary>
-    public const long MaxBytes = 512L << 20;
+    /// <summary>
+    /// The most the kept pictures take (their pixels): an eighth of the memory the process may use, from 512 MB to 2 GB (a 4×
+    /// wide room is some 64 MB, a 4× costume's every cel up to a GB, so the cels of the costumes on show stay in).
+    /// </summary>
+    public static readonly long MaxBytes = Math.Clamp(GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / 8, 512L << 20, 2048L << 20);
 
-    private static readonly LinkedList<(string File, DateTime Written, SKImage Image)> Kept = [];
+    /// <summary>How long a kept picture is taken as current without looking at its file again.</summary>
+    public static readonly TimeSpan Recheck = TimeSpan.FromSeconds(2);
+
+    private sealed class Entry
+    {
+        public string Key;
+        public DateTime Written;
+        public SKImage Image;
+        public long Bytes, Checked;
+    }
+
+    private static readonly Dictionary<string, LinkedListNode<Entry>> ByKey = new(StringComparer.Ordinal);
+    private static readonly LinkedList<Entry> Kept = [];
+    private static long _bytes;
 
     /// <summary>The picture in <paramref name="file"/>, or null when it won't decode.</summary>
     public static SKImage Get(string file) => Get(file, file, () =>
@@ -86,30 +105,197 @@ public static class HiResImages
 
     /// <summary>
     /// A hi-res costume cel's PNG as the game view draws it (<see cref="CostumeCelMods.HiResPixels"/>: its shadow left to the
-    /// game's), or null when it won't decode.
+    /// game's), or null when it won't decode. It decodes it here when it isn't kept: the game view asks with <see cref="TryCel"/>.
     /// </summary>
-    public static SKImage Cel(AkosHiResCel cel) => cel == null ? null : Get(cel.File + "#cel", cel.File, () =>
+    public static SKImage Cel(AkosHiResCel cel)
+    {
+        if (cel == null) return null;
+        lock (Failed) if (Failed.Contains(CelKey(cel))) return null; // a worker found it won't decode: not tried again on the view's thread
+        return Get(CelKey(cel), cel.File, () => DecodeCel(cel));
+    }
+
+    private static string CelKey(AkosHiResCel cel) => cel.File + "#cel";
+
+    private static SKImage DecodeCel(AkosHiResCel cel)
     {
         var rgba = CostumeCelMods.HiResPixels(cel);
         return SKImage.FromPixelCopy(new SKImageInfo(rgba.Width, rgba.Height, SKColorType.Rgba8888, SKAlphaType.Unpremul), rgba.Data, rgba.Stride);
-    });
+    }
+
+    /// <summary>
+    /// A hi-res costume cel's picture when it's kept (true; null in <paramref name="image"/> when it won't decode); else false,
+    /// and it's loaded on a worker, before cels only <paramref name="warm"/>ed (wanted soon rather than now). Never decodes here.
+    /// </summary>
+    public static bool TryCel(AkosHiResCel cel, out SKImage image, bool warm = false)
+    {
+        image = null;
+        if (cel == null) return true;
+        if (TryKept(CelKey(cel), cel.File, out image)) return true;
+        lock (Failed) if (Failed.Contains(CelKey(cel))) return true;
+        Want(cel, warm);
+        return false;
+    }
+
+    /// <summary>A cel picture went into the cache from a worker (the game view may now show what it held back for it).</summary>
+    public static event Action Loaded;
+
+    /// <summary>Whether cels are waiting to load or loading.</summary>
+    public static bool Loading
+    {
+        get
+        {
+            lock (Wanted) return Wanted.Count > 0 || _workers > 0;
+        }
+    }
+
+    // Cels to load: the ones a frame waits for (Urgent) before the ones warmed for later; each once (Wanted).
+    private sealed class Request(AkosHiResCel cel)
+    {
+        public AkosHiResCel Cel { get; } = cel;
+        private string _sheet;
+        private bool _found;
+
+        /// <summary>The sheet's picture the cel is cut from, or null for a PNG of its own (looked up once, on a worker).</summary>
+        public string Sheet
+        {
+            get
+            {
+                if (!_found) (_sheet, _found) = (ModSheets.Find(Cel.File)?.Picture, true);
+                return _sheet;
+            }
+        }
+    }
+
+    private static readonly LinkedList<Request> Urgent = [], Later = [];
+    private static readonly Dictionary<string, (LinkedListNode<Request> Node, bool Warm)> Wanted = new(StringComparer.Ordinal);
+    private static readonly HashSet<string> Failed = new(StringComparer.Ordinal);
+    private static int _workers;
+
+    /// <summary>How many workers load cels: they decode sheets, so a few, leaving the rest of the machine to the game.</summary>
+    private static int MaxWorkers => Math.Clamp(Environment.ProcessorCount / 4, 1, 3);
+
+    /// <summary>Asks for <paramref name="cel"/> to be loaded on a worker; a cel wanted now that was only warmed moves to the front.</summary>
+    public static void Want(AkosHiResCel cel, bool warm = false)
+    {
+        if (cel == null) return;
+        string key = CelKey(cel);
+        lock (Wanted)
+        {
+            if (Wanted.TryGetValue(key, out var wanted))
+            {
+                // Already wanted now, or being loaded (a worker has taken it off the list): nothing to move.
+                if (warm || !wanted.Warm || wanted.Node.List != Later) return;
+                Later.Remove(wanted.Node);
+                Urgent.AddLast(wanted.Node);
+                Wanted[key] = (wanted.Node, false);
+                return;
+            }
+            Wanted[key] = ((warm ? Later : Urgent).AddLast(new Request(cel)), warm);
+            if (_workers >= MaxWorkers) return;
+            _workers++;
+        }
+        _ = System.Threading.Tasks.Task.Run(LoadWanted);
+    }
+
+    /// <summary>Forgets the cels waiting to load (the mods were read again).</summary>
+    public static void ForgetWanted()
+    {
+        lock (Wanted)
+        {
+            Urgent.Clear();
+            Later.Clear();
+            Wanted.Clear();
+        }
+        lock (Failed) Failed.Clear();
+    }
+
+    private static void LoadWanted()
+    {
+        string sheet = null;
+        while (true)
+        {
+            Request request;
+            lock (Wanted)
+            {
+                request = Next(sheet);
+                if (request == null)
+                {
+                    _workers--;
+                    return;
+                }
+            }
+            var cel = request.Cel;
+            sheet = request.Sheet;
+            SKImage image = null;
+            try { image = Cel(cel); }
+            catch (Exception ex) { Log.Warn($"Hi-res mod cel {cel.File}: {ex.Message}"); }
+            if (image == null) lock (Failed) Failed.Add(CelKey(cel));
+            // On to the GPU too, ahead of its first draw (only while a host uploads: else nothing would take it off the queue).
+            else if (GpuUploads.Active) GpuUploads.Want(image);
+            lock (Wanted) Wanted.Remove(CelKey(cel));
+            Loaded?.Invoke();
+        }
+    }
+
+    /// <summary>The next cel to load: the first urgent one (one on the same sheet as the last, while its picture is decoded), else a warmed one.</summary>
+    private static Request Next(string sheet)
+    {
+        var list = Urgent.First != null ? Urgent : Later;
+        var node = list.First;
+        if (node == null) return null;
+        if (sheet != null)
+            for (var n = node; n != null; n = n.Next)
+                if (string.Equals(n.Value.Sheet, sheet, StringComparison.OrdinalIgnoreCase))
+                {
+                    node = n;
+                    break;
+                }
+        list.Remove(node);
+        return node.Value;
+    }
+
+    /// <summary>The picture kept as <paramref name="key"/> when it's for <paramref name="file"/> as it's written now.</summary>
+    private static bool TryKept(string key, string file, out SKImage image)
+    {
+        image = null;
+        LinkedListNode<Entry> node;
+        lock (Kept)
+        {
+            if (!ByKey.TryGetValue(key, out node)) return false;
+            if (System.Diagnostics.Stopwatch.GetElapsedTime(node.Value.Checked) < Recheck)
+            {
+                Touch(node);
+                image = node.Value.Image;
+                return true;
+            }
+        }
+        DateTime written;
+        try { written = ModSheets.Written(file); }
+        catch (IOException) { return false; }
+        lock (Kept)
+        {
+            if (!ByKey.TryGetValue(key, out node) || node.Value.Written != written) return false;
+            node.Value.Checked = System.Diagnostics.Stopwatch.GetTimestamp();
+            Touch(node);
+            image = node.Value.Image;
+            return true;
+        }
+    }
+
+    private static void Touch(LinkedListNode<Entry> node)
+    {
+        if (node == Kept.First) return;
+        Kept.Remove(node);
+        Kept.AddFirst(node);
+    }
 
     /// <summary>The picture kept as <paramref name="key"/> for <paramref name="file"/> as it's written now, else <paramref name="load"/>'s.</summary>
     private static SKImage Get(string key, string file, Func<SKImage> load)
     {
+        if (TryKept(key, file, out var kept)) return kept;
         DateTime written;
         try { written = ModSheets.Written(file); }
         catch (IOException) { return null; }
-        lock (Kept)
-        {
-            for (var node = Kept.First; node != null; node = node.Next)
-                if (node.Value.File == key && node.Value.Written == written)
-                {
-                    Kept.Remove(node);
-                    Kept.AddFirst(node);
-                    return node.Value.Image;
-                }
-        }
         SKImage image = null;
         try { image = load(); }
         catch (Exception ex) { Log.Warn($"Hi-res mod image {file}: {ex.Message}"); }
@@ -120,9 +306,22 @@ public static class HiResImages
         }
         lock (Kept)
         {
-            Kept.AddFirst((key, written, image));
+            if (ByKey.Remove(key, out var old))
+            {
+                Kept.Remove(old);
+                _bytes -= old.Value.Bytes;
+            }
+            var entry = new Entry { Key = key, Written = written, Image = image, Bytes = (long)image.Width * image.Height * 4, Checked = System.Diagnostics.Stopwatch.GetTimestamp() };
+            ByKey[key] = Kept.AddFirst(entry);
+            _bytes += entry.Bytes;
             // Images let go aren't disposed: a frame drawn on another thread may still hold one.
-            while (Kept.Count > 1 && Kept.Sum(k => (long)k.Image.Width * k.Image.Height * 4) > MaxBytes) Kept.RemoveLast();
+            while (Kept.Count > 1 && _bytes > MaxBytes)
+            {
+                var last = Kept.Last;
+                Kept.RemoveLast();
+                ByKey.Remove(last.Value.Key);
+                _bytes -= last.Value.Bytes;
+            }
         }
         return image;
     }

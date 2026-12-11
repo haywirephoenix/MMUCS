@@ -185,9 +185,7 @@ public static class RoomSceneBuilder
     public static HiResActor HiResFrame(AkosData data, AkosFrame frame, int scale, bool mirrored, int[] remap, bool shadowLayer,
         int width, int height, int originX, int originY)
     {
-        if (data.ModCels == null || frame is not { IsEmpty: false }) return null;
-        AkosFrames.HiResFrame plan;
-        lock (data) plan = AkosFrames.HiResPlan(data, frame, scale, mirrored, remap, shadowLayer);
+        var plan = HiResPlanFor(data, frame, scale, mirrored, remap, shadowLayer);
         return plan == null ? null : HiResActor.Build(plan, width, height, originX, originY);
     }
 
@@ -202,41 +200,73 @@ public static class RoomSceneBuilder
     /// With <paramref name="indexed"/> the frames are index images (<see cref="PaletteImages"/>), for a scene with a
     /// <see cref="RoomScene.Palette"/>: they don't change with the colours, so the cache holds for any palette. Their hi-res
     /// mod cels (<see cref="AkosModCel.HiRes"/>) are drawn at their resolution then (<see cref="HiResActor"/>, tinted by the
-    /// palette as it's drawn); without, the cels as they are in game pixels.
+    /// palette as it's drawn); without, the cels as they are in game pixels. With <paramref name="loading"/> an actor whose
+    /// hi-res cels aren't loaded yet isn't waited for: it's drawn from its cels in game pixels (whole, not cached) and counted
+    /// there, its cels loading on a worker (<see cref="HiResImages.TryCel"/>); so is one whose costume's mod cels are still
+    /// being read (<see cref="Costume.ModsPending"/>).
     /// </summary>
     public static List<SceneActor> SceneActors(IReadOnlyList<ActorPicture> pictures, int planes,
         Dictionary<string, ActorImage> cache = null, double slide = 1, byte[] screen = null, byte[] shadowFactors = null, bool indexed = false, byte[] shadowGains = null,
-        bool fullSize = false)
+        bool fullSize = false, System.Runtime.CompilerServices.StrongBox<int> loading = null, ActorFrames frames = null)
     {
         if (indexed) screen = PaletteImages.IndexScreen;
+        if (frames != null)
+        {
+            // Rendered on a worker after the engine has moved on: the tables as they are now, not as it leaves them.
+            shadowFactors = shadowFactors?.ToArray();
+            shadowGains = shadowGains?.ToArray();
+        }
         var list = new List<SceneActor>(pictures.Count);
         for (int i = 0; i < pictures.Count; i++)
         {
             var p = pictures[i];
-            var shadow = shadowFactors != null ? new AkosShadow(p.ShadowMode, shadowFactors, shadowGains) : null;
             string key = p.ShadowMode == 3 && shadowFactors != null
                 ? p.Key + ":" + Convert.ToHexString(shadowFactors) + (shadowGains == null ? "" : ":" + Convert.ToHexString(shadowGains)) : p.Key;
             // fullSize (a debug view): rendered at 100% and scaled as it's drawn, without the engine's scale table's skipped rows.
             int renderScale = fullSize ? 255 : p.Scale;
             if (fullSize) key += ":full";
-            ActorImage image = null;
-            if (cache == null || !cache.TryGetValue(key, out image))
+            var data = p.Costume.Data;
+            bool hiRes = indexed && data.ModCels != null;
+            if (p.Costume.ModsPending)
             {
-                try
-                {
-                    var data = p.Costume.Data;
-                    bool hiRes = indexed && data.ModCels != null;
-                    image = CostumeFrame(data, p.Costume.Block, p.Frame, renderScale, p.Mirrored, screen, screen == null ? null : p.Remap, shadow, hiRes, default) is var (rgba, ox, oy)
-                        ? new ActorImage(SkiaImages.Of(rgba), shadow?.Image is { } layer ? SkiaImages.Of(layer) : null, ox, oy,
-                            shadow?.Light is { } light ? SkiaImages.Of(light) : null,
-                            hiRes ? HiResFrame(data, p.Frame, renderScale, p.Mirrored, p.Remap, shadow?.Mode == 3, rgba.Width, rgba.Height, ox, oy) : null) : null;
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    MMUCS.Core.Diagnostics.Log.Warn($"Game actor {p.Actor} costume {p.Costume.Number}: {ex.Message}");
-                }
-                cache?[key] = image;
+                // The game's cels while the mods' are read: kept apart, as the modded costume's frames can have the same key.
+                if (loading != null) loading.Value++;
+                key += ":game";
             }
+            if (!Kept(key, out var image))
+            {
+                if (hiRes && loading != null && HiResPlanFor(data, p.Frame, renderScale, p.Mirrored, p.Remap, p.ShadowMode == 3 && shadowFactors != null) is { } plan &&
+                    !CelsLoaded(plan))
+                {
+                    // While its hi-res cels load the frame is drawn from the mod's cels in game pixels, whole (not with holes
+                    // where the hi-res cels go), and drawn again once they're in.
+                    loading.Value++;
+                    hiRes = false;
+                    key += ":low";
+                }
+                if (!Kept(key, out image))
+                {
+                    bool withHiRes = hiRes;
+                    ActorImage Render() => RenderActor(p, data, renderScale, screen, shadowFactors, shadowGains, withHiRes);
+                    if (frames == null)
+                    {
+                        image = Render();
+                        cache?[key] = image;
+                    }
+                    else
+                    {
+                        // On a worker; meanwhile the actor's last picture where it is now, or, for one with none yet, the frame held.
+                        frames.Render(key, Render);
+                        image = frames.StandIn(p.Actor, p.Costume.Number);
+                        if (image == null)
+                        {
+                            if (loading != null) loading.Value++;
+                            continue;
+                        }
+                    }
+                }
+            }
+            frames?.Shown(p.Actor, p.Costume.Number, image);
             if (image == null) continue;
             int plane = p.FromBox ? Math.Min(p.ZPlane, planes) : p.ZPlane;
             var (x, y) = Slid(p, slide);
@@ -246,6 +276,47 @@ public static class RoomSceneBuilder
             list.Add(new SceneActor(image.Image, x - image.OriginX * s, y - image.OriginY * s, s, plane, i, p.Actor, image.Shadow, image.Light, image.HiRes));
         }
         return list;
+
+        bool Kept(string key, out ActorImage image)
+        {
+            image = null;
+            return frames != null ? frames.TryGet(key, out image) : cache != null && cache.TryGetValue(key, out image);
+        }
+    }
+
+    /// <summary>An actor's frame rendered (in indices for a scene with a palette), with its shadow and light layers and its hi-res cels' layer; null when it draws nothing.</summary>
+    private static ActorImage RenderActor(ActorPicture p, AkosData data, int scale, byte[] screen, byte[] shadowFactors, byte[] shadowGains, bool hiRes)
+    {
+        try
+        {
+            var shadow = shadowFactors != null ? new AkosShadow(p.ShadowMode, shadowFactors, shadowGains) : null;
+            if (CostumeFrame(data, p.Costume.Block, p.Frame, scale, p.Mirrored, screen, screen == null ? null : p.Remap, shadow, hiRes, default) is not var (rgba, ox, oy))
+                return null;
+            var plan = hiRes ? HiResPlanFor(data, p.Frame, scale, p.Mirrored, p.Remap, shadow?.Mode == 3) : null;
+            return new ActorImage(SkiaImages.Of(rgba), shadow?.Image is { } layer ? SkiaImages.Of(layer) : null, ox, oy,
+                shadow?.Light is { } light ? SkiaImages.Of(light) : null,
+                plan == null ? null : HiResActor.Build(plan, rgba.Width, rgba.Height, ox, oy));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            MMUCS.Core.Diagnostics.Log.Warn($"Game actor {p.Actor} costume {p.Costume.Number}: {ex.Message}");
+            return null;
+        }
+    }
+
+    private static AkosFrames.HiResFrame HiResPlanFor(AkosData data, AkosFrame frame, int scale, bool mirrored, int[] remap, bool shadowLayer)
+    {
+        if (data.ModCels == null || frame is not { IsEmpty: false }) return null;
+        lock (data) return AkosFrames.HiResPlan(data, frame, scale, mirrored, remap, shadowLayer);
+    }
+
+    /// <summary>Whether every hi-res cel of <paramref name="plan"/> is loaded, asking for those that aren't (all at once, so they load together).</summary>
+    private static bool CelsLoaded(AkosFrames.HiResFrame plan)
+    {
+        bool loaded = true;
+        foreach (var step in plan.Steps)
+            if (step.Cel != null) loaded &= HiResImages.TryCel(step.Cel, out _);
+        return loaded;
     }
 
     /// <summary>

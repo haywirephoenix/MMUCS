@@ -27,12 +27,35 @@ namespace MMUCS.Player;
 /// While a script's video plays, its frames are decoded in the background and shown on the page instead,
 /// with their text in <see cref="Text"/>.
 /// </summary>
-public sealed class ScriptedView(ScriptedGame game)
+public sealed class ScriptedView
 {
+    public ScriptedView(ScriptedGame game)
+    {
+        Game = game;
+        // A hi-res cel the frame held back for came in on a worker: capture again, on the thread that captures.
+        var view = new WeakReference<ScriptedView>(this);
+        Action loaded = null;
+        loaded = () =>
+        {
+            if (!view.TryGetTarget(out var v)) HiResImages.Loaded -= loaded;
+            else v.CelLoaded();
+        };
+        HiResImages.Loaded += loaded;
+        _actorFrames.Rendered += CelLoaded;
+    }
+
+    /// <summary>
+    /// Actors' frames rendered on workers (<see cref="ActorFrames"/>), the game window's way: a new frame of an animation no
+    /// longer holds up the capture, the actor shown in its last frame for the tick it takes. Off (the default), each is
+    /// rendered in <see cref="Capture"/>, so a headless run's every capture has its actors as they are.
+    /// </summary>
+    public bool RenderActorsOnWorkers { get; set; }
+
     private readonly Dictionary<int, RoomModel> _rooms = [];
     private readonly Dictionary<(int Object, int Image), RgbaImage> _cursors = [];
     private readonly HashSet<int> _cursorsLoading = []; // objects whose images are loading
     private readonly Dictionary<string, RoomSceneBuilder.ActorImage> _actorImages = [];
+    private readonly ActorFrames _actorFrames = new();
     private readonly Dictionary<ScreenText, SubtitleOverlay> _texts = [];
     private SubtitleRenderer _textsBy;
     private string _sceneKey, _pendingKey;
@@ -48,6 +71,10 @@ public sealed class ScriptedView(ScriptedGame game)
     private readonly Dictionary<(int Object, int Image), HiResImage> _objectHiRes = [];
     private long _settlingSince; // when the frame first had a scene or blasted image loading (Stopwatch ticks), or 0
     private const double HoldSeconds = 0.5; // the longest the last frame is held for a scene or images of the same room
+    private const double NewRoomSeconds = 15; // the longest a new room stays black for its images (some go on failing)
+    private bool _toldNewRoom; // said that a new room showed before its images were all in
+    private System.Threading.SynchronizationContext _capturing; // the thread that captures (Changed goes there)
+    private int _celPosted; // a capture for a loaded cel is on its way
     private byte[] _screen;
     private int _screenVersion = -1;
     private CutsceneFrame _cutscene;
@@ -58,7 +85,18 @@ public sealed class ScriptedView(ScriptedGame game)
     /// <summary>What a video's text (subtitles, credits) is drawn with; none without.</summary>
     public SubtitleRenderer Text { get; set; }
 
-    public ScriptedGame Game { get; } = game;
+    public ScriptedGame Game { get; }
+
+    /// <summary>A hi-res cel or an actor's frame came in (on a worker): a frame held back while they load is captured again.</summary>
+    private void CelLoaded()
+    {
+        if (_settlingSince == 0 || _capturing is not { } capturing || System.Threading.Interlocked.Exchange(ref _celPosted, 1) == 1) return;
+        capturing.Post(_ =>
+        {
+            _celPosted = 0;
+            Changed?.Invoke();
+        }, null);
+    }
 
     /// <summary>The game file whose mods are drawn: none while the game's image mods are off.</summary>
     private string ModsOf => Game.GameFile;
@@ -77,6 +115,9 @@ public sealed class ScriptedView(ScriptedGame game)
             _objectHiRes.Clear();
         }
         _actorImages.Clear();
+        _actorFrames.Clear();
+        _warmed.Clear();
+        HiResImages.ForgetWanted();
         _sceneKey = null;
         Changed?.Invoke();
     }
@@ -109,30 +150,46 @@ public sealed class ScriptedView(ScriptedGame game)
             return new GameFrame { IsRunning = game.IsPlaying, Cutscene = _cutscene, Room = RoomScene.Blank };
         }
         UpdateCutscene(null);
+        _capturing ??= System.Threading.SynchronizationContext.Current;
         UpdateScene();
         UpdateColours();
-        // Every layer of a frame is shown together: the room's scene and the page's blasted objects, stamps and texts
-        // are held as they were while a new scene or blasted image loads, so the F1 menu's controls don't show over
-        // black before its picture, nor the inventory's icons before its background (the cursor stays live).
+        // Every layer of a frame is shown together: the room's scene, its actors' hi-res cels and the page's blasted objects,
+        // stamps and texts are held as they were while a new scene or image loads, so the F1 menu's controls don't show over
+        // black before its picture, nor the inventory's icons before its background (the cursor stays live). A room just
+        // entered stays black until it's all in (up to NewRoomSeconds); in the room shown, the last frame is held up to
+        // HoldSeconds, then what's in is shown (an actor whose hi-res cels are loading drawn from its cels in game pixels).
         int current = game.CurrentRoom;
         bool inRoom = _sceneRoom == current && current != 0;
         bool pending = _pendingKey != null;
-        bool settling = pending || BlastsLoading() || NotUploaded(current);
         WarmCostumes();
-        if (!settling) _settlingSince = 0;
-        else if (_settlingSince == 0) _settlingSince = System.Diagnostics.Stopwatch.GetTimestamp();
-        if (pending && !inRoom) return Black(); // a new room: black until its scene is built, as the engine shows it
-        if (settling && System.Diagnostics.Stopwatch.GetElapsedTime(_settlingSince).TotalSeconds < HoldSeconds)
-            return _held != null && _heldRoom == current ? Held() : Black();
+        if (pending && !inRoom)
+        {
+            Settling(true);
+            return Black(); // a new room: black until its scene is built, as the engine shows it
+        }
 
         // Black (not the window's empty stage) in room 0 or when the room's scene couldn't be built.
         RoomScene room = RoomScene.Blank, upper = null;
+        var loading = new System.Runtime.CompilerServices.StrongBox<int>();
         if (inRoom)
         {
-            room = _scene.WithActors(SceneActors(_scene, game.Vm.Actors.Pictures));
+            room = _scene.WithActors(SceneActors(_scene, game.Vm.Actors.Pictures, loading));
             upper = game.Vm.Actors.UpperPictures.Count > 0
-                ? new RoomScene { Width = _scene.Width, Height = _scene.Height, ZMasks = _scene.ZMasks, Palette = _scene.Palette, Actors = SceneActors(_scene, game.Vm.Actors.UpperPictures) }
+                ? new RoomScene { Width = _scene.Width, Height = _scene.Height, ZMasks = _scene.ZMasks, Palette = _scene.Palette, Actors = SceneActors(_scene, game.Vm.Actors.UpperPictures, loading) }
                 : null;
+        }
+        bool settling = pending | BlastsLoading() | NotUploaded(current, room, upper) | loading.Value > 0;
+        Settling(settling);
+        if (settling)
+        {
+            bool sameRoom = _held != null && _heldRoom == current;
+            double waited = System.Diagnostics.Stopwatch.GetElapsedTime(_settlingSince).TotalSeconds;
+            if (waited < (sameRoom ? HoldSeconds : NewRoomSeconds)) return sameRoom ? Held() : Black();
+            if (!sameRoom && !_toldNewRoom)
+            {
+                _toldNewRoom = true;
+                Log.Warn($"Game room {current}: shown after {NewRoomSeconds} s with images still loading ({loading.Value} actors' cels)");
+            }
         }
         var frame = new GameFrame
         {
@@ -149,6 +206,13 @@ public sealed class ScriptedView(ScriptedGame game)
         };
         (_held, _heldRoom) = (frame, current);
         return frame;
+    }
+
+    /// <summary>Notes when the frame started waiting for something to load (or that it isn't waiting).</summary>
+    private void Settling(bool settling)
+    {
+        if (!settling) (_settlingSince, _toldNewRoom) = (0, false);
+        else if (_settlingSince == 0) _settlingSince = System.Diagnostics.Stopwatch.GetTimestamp();
     }
 
     /// <summary>The last whole frame again, with the cursor where it is now.</summary>
@@ -197,12 +261,18 @@ public sealed class ScriptedView(ScriptedGame game)
     /// Whether a hi-res picture of the room's new scene, or of an object blasted on the page, isn't on the GPU yet
     /// (<see cref="GpuUploads"/>): the frame is held while it goes up, so its first draw doesn't stall a frame.
     /// </summary>
-    private bool NotUploaded(int room)
+    private bool NotUploaded(int room, RoomScene scene, RoomScene upper)
     {
         if (!GpuUploads.Active) return false;
         bool waiting = false;
         if (_built is { } built && built.Room == room)
             foreach (var picture in built.Scene.Pictures()) waiting |= !GpuUploads.IsUp(picture);
+        // The actors' hi-res cels, so a walk's next cel doesn't stall the frame that first draws it.
+        foreach (var actors in new[] { scene?.Actors, upper?.Actors })
+            if (actors != null)
+                foreach (var a in actors)
+                    if (a.HiRes != null)
+                        foreach (var picture in a.HiRes.Pictures()) waiting |= !GpuUploads.IsUp(picture);
         foreach (var b in Game.Vm.BlastObjects)
         {
             HiResImage hiRes;
@@ -212,25 +282,38 @@ public sealed class ScriptedView(ScriptedGame game)
         return waiting;
     }
 
-    private readonly HashSet<int> _warmed = []; // costumes whose hi-res cels have been sent to the GPU
+    private readonly HashSet<(int Costume, int Cel)> _warmed = []; // hi-res cels asked for ahead of being drawn
+
+    /// <summary>How many cels either side of one on show are loaded ahead: an animation's cels are mostly numbered together.</summary>
+    private const int WarmAround = 12;
 
     /// <summary>
-    /// Sends every hi-res cel of the costumes on show to the GPU, decoded on a worker, the first time each costume
-    /// shows: a walk's or a talk's next cels are then up before they're drawn, rather than each stalling its first frame.
+    /// Loads hi-res cels of the costumes on show ahead of their being drawn, on workers (<see cref="HiResImages.Want"/>), so a
+    /// walk's or a talk's next cels are in before they're needed rather than each holding up its first frame: every cel of a
+    /// costume whose cels fit easily in the cache, else the cels numbered near the ones on show (a 4× costume's every cel
+    /// can come to a GB, more than the cache, and loading them all would push out the ones being drawn).
     /// </summary>
     private void WarmCostumes()
     {
-        if (!GpuUploads.Active) return;
         foreach (var pictures in new[] { Game.Vm.Actors.Pictures, Game.Vm.Actors.UpperPictures })
             foreach (var p in pictures)
             {
-                if (p.Costume?.Data?.ModCels is not { } cels || !_warmed.Add(p.Costume.Number)) continue;
-                _ = Task.Run(() =>
+                if (p.Costume is not { ModsPending: false, Data.ModCels: { } cels } costume) continue;
+                if (_warmed.Add((costume.Number, -1)))
                 {
+                    long bytes = 0;
                     foreach (var cel in cels.Values)
-                        if (cel.HiRes != null) GpuUploads.Want(HiResImages.Cel(cel.HiRes));
-                });
+                        if (cel.HiRes is { } h) bytes += (long)h.Width * h.Height * h.Scale * h.Scale * 4;
+                    if (bytes > 0 && bytes <= HiResImages.MaxBytes / 4)
+                        foreach (var cel in cels.Values)
+                            if (cel.HiRes != null) HiResImages.Want(cel.HiRes, warm: true);
+                }
+                foreach (var placed in p.Frame?.Cels ?? [])
+                    for (int n = placed.Cel - WarmAround; n <= placed.Cel + WarmAround; n++)
+                        if (cels.TryGetValue(n, out var cel) && cel.HiRes != null && _warmed.Add((costume.Number, n)))
+                            HiResImages.Want(cel.HiRes, warm: true);
             }
+        if (_warmed.Count > 20000) _warmed.Clear();
     }
 
     /// <summary>The video frames being decoded (tests wait on it).</summary>
@@ -419,12 +502,12 @@ public sealed class ScriptedView(ScriptedGame game)
     private readonly Dictionary<(int Actor, int Costume), AkosFrame> _heldFrames = [];
 
     /// <summary>The actors as the engine drew them in the last frame, each frame rendered once (in indices, for any colours) and kept while it's shown.</summary>
-    private List<SceneActor> SceneActors(RoomScene scene, IReadOnlyList<ActorPicture> pictures)
+    private List<SceneActor> SceneActors(RoomScene scene, IReadOnlyList<ActorPicture> pictures, System.Runtime.CompilerServices.StrongBox<int> loading)
     {
         if (_actorImages.Count > 512) _actorImages.Clear();
         if (_holdActorFrames) pictures = [.. pictures.Select(Held)];
         return RoomSceneBuilder.SceneActors(pictures, scene.ZMasks.Count, _actorImages, Game.ActorSlide, _screen, Game.Vm.Palette.ShadowFactors, indexed: true,
-            shadowGains: Game.Vm.Palette.ShadowGains, fullSize: FullSizeActors);
+            shadowGains: Game.Vm.Palette.ShadowGains, fullSize: FullSizeActors, loading: loading, frames: RenderActorsOnWorkers ? _actorFrames : null);
     }
 
     /// <summary>The picture with the frame its actor had first in this costume while frames are held.</summary>
