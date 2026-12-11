@@ -68,14 +68,6 @@ usage: mprobe [--game FILE] COMMAND ...
                        picture against every game cel of its size, with the runner-up. --out makes MOD a
                        hi-res cel mod: MOD/rooms/<room>/costumes/akos_<offset>/cel_NNN.png, the rest in
                        MOD/_unplaced.
-  upscale MOD [--method xbrz|trace] [--scale N] [--start N] [--limit N]
-                       Upscale the game-size PNGs under MOD/rooms (a hi-res mod laid out as the export, such as
-                       the UpscaledIcons template) to the mod.json "scale" (or --scale), in place, a line per
-                       picture. xbrz (default, scales 2-6) rounds pixel art's edges; trace draws each colour as
-                       smooth shapes, like a vector drawing. The originals go to MOD/_source the first time and
-                       are read from there after, so runs repeat safely. Identical pictures (both discs' copies
-                       of a room) are upscaled once and written to each. --start (0-based) and --limit pick a
-                       chunk of the distinct pictures; the last line says where the next chunk starts. Needs no game.
   sheets EXPORT DIR [--scale N] [--out MOD]
                        The exported sprite sheet (anywhere under EXPORT, the folder export wrote) each upscaled PNG under DIR
                        is, named anything (ComfyUI's output): by its size, a whole number of times a sheet's
@@ -156,10 +148,10 @@ if (argv.Count == 0 || argv[0] is "-h" or "--help")
     Console.WriteLine(Usage);
     return 0;
 }
-// upscale works on a mod folder alone, sheets on folders of pictures.
-if (argv[0] is "upscale" or "sheets")
+// sheets works on folders of pictures.
+if (argv[0] is "sheets")
 {
-    try { return argv[0] == "upscale" ? UpscaleCommand.Run(argv, TakeOption) : SheetsCommand.Run(argv, TakeOption); }
+    try { return SheetsCommand.Run(argv, TakeOption); }
     catch (UsageException ex) { return Fail(ex.Message); }
 }
 if (string.IsNullOrEmpty(game) || !File.Exists(game))
