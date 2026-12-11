@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using MMUCS.Core.Imaging;
 
@@ -63,6 +64,10 @@ public sealed class ObjectImageMods
         }
         return mods;
     }
+
+    /// <summary>Whether any of the mods has a folder for <paramref name="room"/> (object images may be in it).</summary>
+    public bool HasRoom(RoomModel room) =>
+        _mods.Count > 0 && room != null && _mods.Any(m => Directory.Exists(Path.Combine(m.Folder, "rooms", ScummExporters.RoomFolderName(room))));
 
     /// <summary>
     /// The mods' image for image <paramref name="frame"/> (from 0) of <paramref name="obj"/> in <paramref name="room"/>, or

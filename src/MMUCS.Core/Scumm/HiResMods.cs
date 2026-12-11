@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using MMUCS.Core.Imaging;
 
@@ -47,6 +48,10 @@ public sealed class HiResMods
         }
         return mods;
     }
+
+    /// <summary>Whether any of the mods has a folder for <paramref name="room"/> (a background or object images may be in it).</summary>
+    public bool HasRoom(RoomModel room) =>
+        _mods.Count > 0 && room != null && _mods.Any(m => Directory.Exists(Path.Combine(m.Folder, "rooms", ScummExporters.RoomFolderName(room))));
 
     /// <summary>The mods' background for <paramref name="room"/>, or null.</summary>
     public Image Background(RoomModel room)

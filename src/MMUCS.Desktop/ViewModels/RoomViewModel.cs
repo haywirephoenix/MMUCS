@@ -743,7 +743,7 @@ public sealed partial class RoomViewModel : ObservableObject
             return;
         }
 
-        await ReloadImagesAsync();
+        await ReloadImagesAsync(gameFirst: true);
     }
 
     /// <summary>
@@ -935,10 +935,13 @@ public sealed partial class RoomViewModel : ObservableObject
     /// <summary>Each placed costume with the mods' cels, a parse of its own (the room's analysis keeps the game's), or null without any.</summary>
     private readonly Dictionary<ScummBlock, AkosData> _moddedCostumes = [];
 
-    /// <summary>The costume in <paramref name="akos"/> with the mods' cels, while they're shown and it has some; else null.</summary>
-    private AkosData ModdedCostume(ScummBlock akos)
+    /// <summary>
+    /// The costume in <paramref name="akos"/> with the mods' cels, while they're shown (or <paramref name="useMods"/>)
+    /// and it has some; else null.
+    /// </summary>
+    private AkosData ModdedCostume(ScummBlock akos, bool? useMods = null)
     {
-        if (!ShowModImages || CostumeMods is not { } mods || akos == null) return null;
+        if (!(useMods ?? ShowModImages) || CostumeMods is not { } mods || akos == null) return null;
         lock (_moddedCostumes)
         {
             if (_moddedCostumes.TryGetValue(akos, out var cached)) return cached;
@@ -969,18 +972,20 @@ public sealed partial class RoomViewModel : ObservableObject
     /// <summary>
     /// Image <paramref name="frame"/> of an object: a mod's, with where it goes, or the game's (no place: the object's).
     /// A hi-res mod's comes as <c>HiRes</c>, drawn in place of the game's image, which is kept for picking it.
+    /// <paramref name="useMods"/> overrides <see cref="ShowModImages"/> (false: the game's, whatever the toggle says).
     /// </summary>
-    private async Task<(RgbaImage Image, int? X, int? Y, HiResImage HiRes)> ObjectImageAsync(RoomModel room, RoomObject obj, int frame, CancellationToken token)
+    private async Task<(RgbaImage Image, int? X, int? Y, HiResImage HiRes)> ObjectImageAsync(RoomModel room, RoomObject obj, int frame, CancellationToken token, bool? useMods = null)
     {
         int palette = RoomSceneBuilder.PaletteOf(room, obj);
-        if (ShowModImages && HiResMods?.Object(room, obj, frame) is { } hi &&
+        bool showMods = useMods ?? ShowModImages;
+        if (showMods && HiResMods?.Object(room, obj, frame) is { } hi &&
             await Task.Run(() => HiResImages.Get(hi.File), token) is { } picture)
         {
             var game = await ObimCache.GetCachedObimAsync(obj.Block, frame, palette, bakeImage: true, token);
             int x = hi.X ?? obj.X, y = hi.Y ?? obj.Y;
             return (game.ExecutedImage, x, y, new HiResImage(picture, x, y, picture.Width / (float)hi.Scale, picture.Height / (float)hi.Scale));
         }
-        if (ShowModImages && ObjectMods is { } mods && mods.Find(room, obj, frame) != null)
+        if (showMods && ObjectMods is { } mods && mods.Find(room, obj, frame) != null)
         {
             // A mod's see-through pixels (shadows) are blended over the room's background, as the game window does.
             var background = room.Width > 0
@@ -1295,7 +1300,7 @@ public sealed partial class RoomViewModel : ObservableObject
 
     /// <summary>Renders the actors' frames, each in the palette the game shows its costume in, keyed by where they're shown.</summary>
     private Dictionary<RoomObject, (SKImage Image, int X, int Y, int Depth, int Actor, float Scale, int ZPlane)> RenderActors(
-        Dictionary<RoomActor, RoomObject> targets, ImageSet images, CancellationToken token)
+        Dictionary<RoomActor, RoomObject> targets, ImageSet images, bool useMods, CancellationToken token)
     {
         var result = new Dictionary<RoomObject, (SKImage, int, int, int, int, float, int)>();
         foreach (var (actor, target) in targets)
@@ -1308,7 +1313,7 @@ public sealed partial class RoomViewModel : ObservableObject
             // As the player draws it: scaled as the engine scales it, each cel on its own with SCUMM's scale
             // table, so it's drawn at full size (stretching the composed frame left a seam between cannon's
             // gunner pieces), in the costume's default palette.
-            var frame = ModdedCostume(actor.Akos) is { } modded && actor.CanDraw
+            var frame = ModdedCostume(actor.Akos, useMods) is { } modded && actor.CanDraw
                 ? ModdedFrame(actor, modded, token)
                 : RoomSceneBuilder.ActorFrame(actor, token);
             lock (actor.Data)
@@ -1337,7 +1342,12 @@ public sealed partial class RoomViewModel : ObservableObject
         }
     }
 
-    private async Task ReloadImagesAsync()
+    /// <summary>
+    /// Loads the room's images. On a room switch (<paramref name="gameFirst"/>) with mod images shown and a mod for
+    /// this room, the game's images show first, so the room, its objects and the Objects list are ready straight
+    /// away, and the mods' (slow to read: big PNGs) replace them when they're loaded.
+    /// </summary>
+    private async Task ReloadImagesAsync(bool gameFirst = false)
     {
         var room = Room;
         if (room == null)
@@ -1351,6 +1361,35 @@ public sealed partial class RoomViewModel : ObservableObject
         _cts = new CancellationTokenSource();
         var token = _cts.Token;
         IsBusy = true;
+        try
+        {
+            bool mods = ShowModImages;
+            if (gameFirst && mods && RoomHasMods(room))
+            {
+                await LoadImagesAsync(room, useMods: false, token);
+                if (token.IsCancellationRequested) return;
+            }
+            await LoadImagesAsync(room, mods, token);
+        }
+        finally
+        {
+            if (!token.IsCancellationRequested)
+            {
+                IsBusy = false;
+                IsCovered = false;
+                IsSwitchingRoom = false;
+            }
+        }
+    }
+
+    /// <summary>Whether a mod may have images for <paramref name="room"/>: its background, an object's, or a placed costume's cels.</summary>
+    private bool RoomHasMods(RoomModel room) =>
+        HiResMods?.HasRoom(room) == true || ObjectMods?.HasRoom(room) == true ||
+        (CostumeMods is { } costumes && _actorTargets.Keys.Any(a => a.Akos != null && costumes.Has(a.Akos)));
+
+    /// <summary>One load of the room's images, with the mods' (<paramref name="useMods"/>) or the game's, shown when it finishes.</summary>
+    private async Task LoadImagesAsync(RoomModel room, bool useMods, CancellationToken token)
+    {
         // This load's object and costume images; freed again unless the load finishes and shows them.
         var images = new ImageSet();
         bool shown = false;
@@ -1366,7 +1405,7 @@ public sealed partial class RoomViewModel : ObservableObject
             // The hi-res mods' background, decoded off the UI thread (a wide room's takes a moment). Its picture
             // is shared with the game window's cache, so it isn't one of this load's images to free.
             HiResImage hiResBackground = null;
-            if (ShowModImages && roomBackgroundImage != null && HiResMods?.Background(room) is { } hb &&
+            if (useMods && roomBackgroundImage != null && HiResMods?.Background(room) is { } hb &&
                 await Task.Run(() => HiResImages.Get(hb.File), token) is { } bgPicture)
                 hiResBackground = new HiResImage(bgPicture, 0, 0, room.Width, room.Height);
             if (token.IsCancellationRequested)
@@ -1375,7 +1414,7 @@ public sealed partial class RoomViewModel : ObservableObject
             }
 
             var targets = _actorTargets;
-            var costumes = await Task.Run(() => RenderActors(targets, images, token), token);
+            var costumes = await Task.Run(() => RenderActors(targets, images, useMods, token), token);
             if (token.IsCancellationRequested)
             {
                 return;
@@ -1404,7 +1443,7 @@ public sealed partial class RoomViewModel : ObservableObject
                     // switches the room's palette from scripts before it shows one (RoomPalettes).
                     // The image for its state on entry (state N shows image N); the first when it starts hidden.
                     int frame = RoomObjectStates.FrameFor(StateOf(obj), info.TotalFrames > 0 ? info.TotalFrames : 1);
-                    var (Image, X, Y, HiRes) = await ObjectImageAsync(room, obj, frame, token);
+                    var (Image, X, Y, HiRes) = await ObjectImageAsync(room, obj, frame, token, useMods);
                     if (token.IsCancellationRequested)
                     {
                         return;
@@ -1498,13 +1537,6 @@ public sealed partial class RoomViewModel : ObservableObject
             if (!shown)
             {
                 images.Release();
-            }
-
-            if (!token.IsCancellationRequested)
-            {
-                IsBusy = false;
-                IsCovered = false;
-                IsSwitchingRoom = false;
             }
         }
     }
