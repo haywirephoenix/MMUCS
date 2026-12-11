@@ -19,7 +19,7 @@ public sealed class ActorFrames
 
     private readonly Dictionary<string, RoomSceneBuilder.ActorImage> _images = new(StringComparer.Ordinal);
     private readonly HashSet<string> _rendering = new(StringComparer.Ordinal);
-    private readonly Dictionary<int, (int Costume, RoomSceneBuilder.ActorImage Image)> _shown = [];
+    private readonly Dictionary<int, (int Costume, RoomSceneBuilder.ActorImage Image, float Scale)> _shown = [];
     private int _generation;
 
     /// <summary>A frame was rendered (on a worker).</summary>
@@ -91,7 +91,7 @@ public sealed class ActorFrames
     }
 
     /// <summary>Notes the frame <paramref name="actor"/> is shown in (a stand-in isn't its own: its last frame stays as it was).</summary>
-    public void Shown(int actor, int costume, RoomSceneBuilder.ActorImage image, bool standIn = false)
+    public void Shown(int actor, int costume, RoomSceneBuilder.ActorImage image, bool standIn = false, float scale = 1)
     {
         if (standIn)
         {
@@ -100,9 +100,18 @@ public sealed class ActorFrames
         }
         lock (_images)
         {
-            _shown[actor] = (costume, image);
+            _shown[actor] = (costume, image, scale);
             _switching.Remove(actor);
         }
+    }
+
+    /// <summary>
+    /// The scale <paramref name="actor"/>'s last frame was drawn at (its picture's scale to the room), so a stand-in is drawn
+    /// as it was: a costume just put on can be drawn at another scale (Guybrush's pick-up, at 255 where he walks at 207).
+    /// </summary>
+    public float? ShownScale(int actor)
+    {
+        lock (_images) return _shown.TryGetValue(actor, out var shown) ? shown.Scale : null;
     }
 
     /// <summary>Keeps a frame rendered elsewhere (in the capture) as <paramref name="key"/>.</summary>

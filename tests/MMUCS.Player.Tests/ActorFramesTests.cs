@@ -31,8 +31,9 @@ public class ActorFramesTests
         Assert.Same(image, got);
         Assert.Equal(1, renders);
 
-        frames.Shown(3, 7, image);
+        frames.Shown(3, 7, image, scale: 0.8f);
         Assert.Same(image, frames.StandIn(3, 7));
+        Assert.Equal(0.8f, frames.ShownScale(3)); // a stand-in is drawn at the scale it was shown at
         // A costume just put on: the last frame of the one before, only for a moment.
         Assert.Same(image, frames.StandIn(3, 8));
         Thread.Sleep(TimeSpan.FromSeconds(ActorFrames.MaxSwitchSeconds + 0.1));
