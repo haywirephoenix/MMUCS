@@ -37,25 +37,7 @@ public partial class ModdingToolsWindow : Window
         string start = Directory.Exists(Vm.Actors.DestinationFolder ?? "") ? Vm.Actors.DestinationFolder : Vm.ModsFolder;
         if (await PickFolderAsync("Mod folder to write", start) is { } path) Vm.Actors.DestinationFolder = path;
     }
-
-    private async void OnBrowseSheetsFolder(object sender, RoutedEventArgs e)
-    {
-        if (await PickFolderAsync("The folder the export wrote", Vm.Sheets.SheetsFolder) is { } path) Vm.Sheets.SheetsFolder = path;
-    }
-
-    private async void OnBrowseSheetsSource(object sender, RoutedEventArgs e)
-    {
-        if (await PickFolderAsync("Folder of upscaled sheets", Vm.Sheets.SourceFolder) is { } path) Vm.Sheets.SourceFolder = path;
-    }
-
-    private async void OnBrowseSheetsDestination(object sender, RoutedEventArgs e)
-    {
-        string start = Directory.Exists(Vm.Sheets.DestinationFolder ?? "") ? Vm.Sheets.DestinationFolder : Vm.ModsFolder;
-        if (await PickFolderAsync("Mod folder to write", start) is { } path) Vm.Sheets.DestinationFolder = path;
-    }
-
-    private async void OnOpenSheetsDestination(object sender, RoutedEventArgs e) => await OpenFolderAsync(Vm.Sheets.DestinationFolder);
-
+    
     private async void OnOpenPackFolder(object sender, RoutedEventArgs e)
     {
         if (Vm.Pack.Selected is { } row) await OpenFolderAsync(row.Mod.Folder);

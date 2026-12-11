@@ -15,7 +15,7 @@ using MMUCS.Player.Mods;
 
 namespace MMUCS.Desktop.ViewModels;
 
-public enum ModdingTool { Backgrounds = 0, Actors = 1, Icons = 2, CheckMods = 3, Sheets = 4, Pack = 5 }
+public enum ModdingTool { Backgrounds = 0, Actors = 1, Icons = 2, CheckMods = 3, Pack = 4 }
 
 public sealed partial class ModdingToolItem(ModdingTool tool, string title, string summary) : ObservableObject
 {
@@ -66,19 +66,17 @@ public sealed partial class ModdingToolsViewModel : ObservableObject
     [
         new(ModdingTool.Backgrounds, "Backgrounds", "Upscaled backgrounds into a hi-res mod"),
         new(ModdingTool.Actors, "Actors", "Upscaled costume cels into a hi-res mod"),
-        new(ModdingTool.Sheets, "Sheets", "Upscaled sprite sheets cut into a hi-res mod"),
         new(ModdingTool.Icons, "Icons", "Inventory icons and cursors into a hi-res mod"),
         new(ModdingTool.Pack, "Pack", "Pack a mod's images to load faster, or unpack them"),
         new(ModdingTool.CheckMods, "Check mods", "What each mod replaces, and what's wrong"),
     ];
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsBackgrounds), nameof(IsActors), nameof(IsSheets), nameof(IsIcons), nameof(IsPack), nameof(IsCheckMods))]
+    [NotifyPropertyChangedFor(nameof(IsBackgrounds), nameof(IsActors), nameof(IsIcons), nameof(IsPack), nameof(IsCheckMods))]
     public partial ModdingToolItem SelectedTool { get; set; }
 
     public bool IsBackgrounds => SelectedTool?.Tool == ModdingTool.Backgrounds;
     public bool IsActors => SelectedTool?.Tool == ModdingTool.Actors;
-    public bool IsSheets => SelectedTool?.Tool == ModdingTool.Sheets;
     public bool IsIcons => SelectedTool?.Tool == ModdingTool.Icons;
     public bool IsCheckMods => SelectedTool?.Tool == ModdingTool.CheckMods;
     public bool IsPack => SelectedTool?.Tool == ModdingTool.Pack;
@@ -87,7 +85,7 @@ public sealed partial class ModdingToolsViewModel : ObservableObject
     public ActorsToolViewModel Actors { get; }
 
     /// <summary>The Sheets tool.</summary>
-    public SheetsToolViewModel Sheets { get; }
+    // public SheetsToolViewModel Sheets { get; }
 
     public PackToolViewModel Pack { get; }
 
@@ -199,7 +197,6 @@ public sealed partial class ModdingToolsViewModel : ObservableObject
             (() => settings?.ModdingIconsModel, v => Save(s => s.ModdingIconsModel = v)),
             (() => settings?.ModdingIconsMod, v => Save(s => s.ModdingIconsMod = v)));
         Actors = new ActorsToolViewModel(this, root, settings);
-        Sheets = new SheetsToolViewModel(this, settings);
         Pack = new PackToolViewModel(this, gameFile);
         SelectedTool = Tools.First(t => t.Tool == start);
     }
@@ -214,7 +211,6 @@ public sealed partial class ModdingToolsViewModel : ObservableObject
     partial void OnIsBusyChanged(bool value)
     {
         Actors?.BusyChanged();
-        Sheets?.BusyChanged();
         Pack?.BusyChanged();
         BackgroundsUpscale?.BusyChanged();
         ActorsUpscale?.BusyChanged();
