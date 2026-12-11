@@ -376,8 +376,13 @@ public sealed class CostumeCelMods
 
     /// <summary>
     /// ARGB pixels as the costume's own indices (see the class summary); <paramref name="game"/> (the game's cel,
-    /// or null) picks the shadow colour.
+    /// or null) picks the shadow colour. The game's fixed colours (0 and 8–23, <see cref="FixedColours"/>) are left out
+    /// unless the game's cel draws in them, as the engine's own nearest-colour search leaves them out: the scripts' fades
+    /// leave them lit, so a pixel matched to one would stay lit in a fade, over a hi-res cel too, whose tint follows them.
     /// </summary>
+    /// <summary>The colours below this the game keeps for itself (v8: 0–23, ScummVM <c>remapPaletteColor</c>'s search starts after them).</summary>
+    public const int FixedColours = 24;
+
     internal static IndexedSurface Quantize(AkosData d, uint[] argb, int width, int height, IndexedSurface game)
     {
         var akpl = d.Palette.Span;
@@ -387,12 +392,15 @@ public sealed class CostumeCelMods
         int count = passthrough ? 256 : akpl.Length;
         var choices = new List<(byte Local, int R, int G, int B)>();
         var shadows = new List<byte>();
+        var drawn = new bool[256];
+        if (game != null) foreach (byte v in game.Pixels) drawn[v] = true;
         for (int l = 0; l < count && l < 256; l++)
         {
             if (l == transparent) continue;
             int global = AkosFrames.Global((byte)l, akpl, passthrough);
             if (global is > 0 and < 8) { shadows.Add((byte)l); continue; }
             if (global >= colors.Length) continue;
+            if (global < FixedColours && !drawn[l]) continue;
             var c = colors[global];
             choices.Add(((byte)l, (int)Math.Round(c.R * 255), (int)Math.Round(c.G * 255), (int)Math.Round(c.B * 255)));
         }
