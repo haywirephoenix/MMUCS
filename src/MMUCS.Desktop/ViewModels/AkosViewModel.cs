@@ -234,7 +234,7 @@ public sealed partial class AkosViewModel : ObservableObject
             Title = $"AKOS @0x{akosBlock.Offset:X8}";
             Info  = $"{data.Header.CelsCount} cels, {data.AnimCount} anims × {data.DirectionCount} dirs, codec {data.Header.Codec}";
 
-            var apals = akosBlock.Parent?.FindChild(ScummTag.ROOM)?.FindChild(ScummTag.PALS)?.FindChild(ScummTag.WRAP)?.FindChildrenRecursive(ScummTag.APAL);
+            var apals = AkosParser.PaletteRoom(akosBlock)?.FindChild(ScummTag.ROOM)?.FindChild(ScummTag.PALS)?.FindChild(ScummTag.WRAP)?.FindChildrenRecursive(ScummTag.APAL);
             MaxPaletteIndex = Math.Max(0, (apals?.Count ?? 1) - 1);
             _suppressPaletteReload = true;
             PaletteIndex = data.DefaultPaletteIndex;

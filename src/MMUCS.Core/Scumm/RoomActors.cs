@@ -1524,6 +1524,28 @@ public static partial class RoomActors
         return anims;
     }
 
+    /// <summary>
+    /// The costumes the code <paramref name="s"/> dresses an actor in with a constant (as <see cref="CostumeSets"/> finds
+    /// them), each with the room it loaded with a constant before (loadRoom, "current-room 14"), or null when it loaded none
+    /// first: global script 226 loads room 14 and then dresses actor 12 in the ship (costume 169, kept in room 30).
+    /// </summary>
+    internal static List<(int Costume, int? Room)> CostumesAfterLoadRoom(ReadOnlySpan<byte> s)
+    {
+        var result = new List<(int, int?)>();
+        var sets = CostumeSets(s);
+        if (sets.Count == 0) return result;
+        var loads = RoomsEntered(s);
+        foreach (var (pos, _, costume) in sets)
+        {
+            int? room = null;
+            foreach (var load in loads)
+                if (load.Pos < pos) room = load.Room;
+                else break;
+            result.Add((costume, room));
+        }
+        return result;
+    }
+
     /// <summary>actorOps setCurActor / setCostume pairs with a constant costume: (position, actor key, costume).</summary>
     private static List<(int Pos, int Actor, int Costume)> CostumeSets(ReadOnlySpan<byte> s)
     {

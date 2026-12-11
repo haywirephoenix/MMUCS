@@ -16,6 +16,12 @@ namespace MMUCS.Core.Scumm;
 /// then do (the banjo duel's close-ups, started by script 216 in palette 1); so is an object turned on
 /// just before the switch (smglcave's cave-dark-anim-object). Loading a room puts its palette 0 back.
 /// Everything else is in palette 0.
+/// <para>
+/// A costume is drawn in the palettes of the room it's kept in, unless the scripts show it only in another (<see cref="ShownIn"/>):
+/// global script 226 loads room 14 (fortbase) and dresses actor 12 in the ship, costume 169, which room 30 (voodoo-i) keeps.
+/// Its pixels are the room palette's indices as they are (a passthrough costume), so it's drawn, exported and has its mod
+/// cels matched in room 14's colours; in room 30's it was orange and olive. A costume with its own colours (RGBS) keeps them.
+/// </para>
 /// </summary>
 public sealed partial class RoomPalettes
 {
@@ -36,6 +42,19 @@ public sealed partial class RoomPalettes
 
     private readonly Dictionary<(int Room, int Costume), int> _costumes = [];
     private readonly Dictionary<(int Room, string Name), int> _objects = [];
+    private readonly Dictionary<int, int> _shownIn = [];
+    private readonly Dictionary<int, ScummBlock> _rooms = [];
+
+    /// <summary>
+    /// The room whose palettes costume <paramref name="costume"/> is drawn in when that isn't the room it's kept in: the room
+    /// the scripts load before they dress an actor in it, where every script that dresses one in it loads a room first (one
+    /// that doesn't shows it in its own room or, a global script, in any) and none loads the room it's kept in. Null otherwise:
+    /// Guybrush's costumes, which global scripts dress him in wherever he is, stay in their own room's.
+    /// </summary>
+    public int? ShownIn(int? costume) => costume is int c && _shownIn.TryGetValue(c, out int room) ? room : null;
+
+    /// <summary>The LFLF of room <paramref name="room"/> (its first copy, where both discs have it), or null.</summary>
+    public ScummBlock Room(int room) => _rooms.GetValueOrDefault(room);
 
     /// <summary>The palette costume <paramref name="costume"/> is drawn in in room <paramref name="room"/> (0 unless a
     /// script shows it in another).</summary>
@@ -80,17 +99,38 @@ public sealed partial class RoomPalettes
         var globals = new Dictionary<int, Script>();
         var locals = new Dictionary<(int Room, int No), Script>();
         var withSwitch = new List<Script>();
+        // Each costume's rooms loaded before a script dresses an actor in it, and the costumes a script dresses one in
+        // without loading a room first: a room's own script shows it in its room, a global one in whatever room the game is in.
+        var loaded = new Dictionary<int, List<int>>();
+        var unloaded = new HashSet<int>();
+        var kept = new Dictionary<int, int>();
         foreach (var lflf in root.FindChildrenRecursive(ScummTag.LFLF))
         {
             int room = RoomScripts.RoomNo(lflf) ?? -1;
+            _rooms.TryAdd(room, lflf);
+            foreach (var akos in lflf.Children)
+                if (akos.Tag == ScummTag.AKOS && RoomActors.CostumeNumber(akos) is int c && c > 0) kept.TryAdd(c, room);
             foreach (var e in RoomScripts.List(lflf))
             {
+                foreach (var (costume, then) in RoomActors.CostumesAfterLoadRoom(e.Block.DataSpan))
+                {
+                    if (then is int r)
+                    {
+                        if (!loaded.TryGetValue(costume, out var rooms)) loaded[costume] = rooms = [];
+                        if (!rooms.Contains(r)) rooms.Add(r);
+                    }
+                    else unloaded.Add(costume);
+                }
                 var s = new Script(e, room);
                 if (e.Group == "Global" && e.Title.StartsWith("Global script ") && int.TryParse(e.Title[14..], out int g)) globals.TryAdd(g, s);
                 else if (e.Group == "Local" && int.TryParse(e.Title[13..], out int l)) locals.TryAdd((room, l), s);
                 if (SwitchesPalette(e.Block.DataSpan)) withSwitch.Add(s);
             }
         }
+
+        foreach (var (costume, rooms) in loaded)
+            if (!unloaded.Contains(costume) && kept.TryGetValue(costume, out int home) && !rooms.Contains(home) && _rooms.ContainsKey(rooms[0]))
+                _shownIn[costume] = rooms[0];
 
         var done = new HashSet<(ScriptEntry, int, int)>();
         // A global script runs in the room the game is in; a local one in its own.

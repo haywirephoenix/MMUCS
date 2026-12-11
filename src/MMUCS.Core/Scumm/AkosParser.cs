@@ -21,12 +21,13 @@ public class AkosParser
             SourceKey = akosBlock.SourceKey
         };
 
-        var roomBlock = akosBlock.Parent.FindChild(ScummTag.ROOM);
+        // The room it's shown in (RoomPalettes.ShownIn: the ship of room 14 is kept in room 30), and the palette the game
+        // shows it in there: 0 unless a script switches the room's palette for it (skulisle's costume 381 is shown in palette 1).
+        var lflf = PaletteRoom(akosBlock);
+        var roomBlock = lflf.FindChild(ScummTag.ROOM);
         var apals = roomBlock.FindChildrenRecursive(ScummTag.APAL);
-        // The palette the game shows it in: 0 unless a script switches the room's palette for it
-        // (skulisle's costume 381 is shown in palette 1).
         data.DefaultPaletteIndex = apals.Count == 0 ? 0 : Math.Clamp(
-            RoomPalettes.For(akosBlock).Costume(RoomScripts.RoomNo(akosBlock.Parent) ?? -1, RoomActors.CostumeNumber(akosBlock)), 0, apals.Count - 1);
+            RoomPalettes.For(akosBlock).Costume(RoomScripts.RoomNo(lflf) ?? -1, RoomActors.CostumeNumber(akosBlock)), 0, apals.Count - 1);
         ScummBlock apal = apals.Count > 0 ? apals[data.DefaultPaletteIndex] : null;
 
         if (apal != null)
@@ -77,11 +78,22 @@ public class AkosParser
         return data;
     }
     
+    /// <summary>
+    /// The LFLF whose palettes the costume in <paramref name="akosBlock"/> is drawn in: the room it's kept in, or the one the
+    /// scripts show it in when that's another (<see cref="RoomPalettes.ShownIn"/>).
+    /// </summary>
+    public static ScummBlock PaletteRoom(ScummBlock akosBlock)
+    {
+        if (akosBlock?.Parent is not { } own) return null;
+        var palettes = RoomPalettes.For(akosBlock);
+        return palettes.ShownIn(RoomActors.CostumeNumber(akosBlock)) is int room && palettes.Room(room) is { } shown ? shown : own;
+    }
+
     public static void UpdatePaletteOnly(AkosData data, ScummBlock akosBlock, int paletteIndex)
     {
         ScummColor[] targetPalette = null;
 
-        var roomBlock = akosBlock.Parent?.FindChild(ScummTag.ROOM);
+        var roomBlock = PaletteRoom(akosBlock)?.FindChild(ScummTag.ROOM);
         if (roomBlock != null)
         {
             var palsBlock = roomBlock.FindChild(ScummTag.PALS);
