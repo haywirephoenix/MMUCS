@@ -22,8 +22,8 @@ public abstract class CelArt
     public abstract void Draw(SKCanvas canvas, SKMatrix matrix, SKPaint paint = null);
 
     /// <summary>
-    /// It as a shader in the canvas's units, drawn through <paramref name="matrix"/>: see-through outside it. <paramref name="canvas"/>
-    /// is what it's drawn on, for how finely to sample it.
+    /// It as a shader in the canvas's units, drawn through <paramref name="matrix"/>: its edges carried on outside it, so it's
+    /// drawn only over its area, whose edges it keeps solid. <paramref name="canvas"/> is what it's drawn on, for how finely to sample it.
     /// </summary>
     public abstract SKShader Shader(SKCanvas canvas, SKMatrix matrix);
 }
@@ -49,7 +49,9 @@ public sealed class ImageCelArt(SKImage image) : CelArt
         canvas.Concat(in matrix);
         var sampling = HiResImage.SamplingOn(canvas, 1);
         canvas.Restore();
-        return Image.ToShader(SKShaderTileMode.Decal, SKShaderTileMode.Decal, sampling, matrix);
+        // Clamped, not see-through outside: smooth sampling (and the mipmaps under half size) would fade its edge rows into
+        // nothing, and where two cels meet (Guybrush's head on his body, cannon's gunner pieces) the room showed between them.
+        return Image.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, sampling, matrix);
     }
 }
 
@@ -162,13 +164,10 @@ half4 main(float2 p) {
                 canvas.DrawImage(step.Punch, Picture, Nearest, PunchOut);
                 continue;
             }
-            if (palette == null || Tinted(step.Art.Shader(canvas, step.Matrix), palette, fade) is not { } tinted)
-            {
-                step.Art.Draw(canvas, step.Matrix);
-                continue;
-            }
-            using (tinted)
-            using (var fill = new SKPaint { Shader = tinted })
+            // Tinted takes the art's shader (and disposes it); without the effect, the art untinted.
+            var shader = (palette == null ? null : Tinted(step.Art.Shader(canvas, step.Matrix), palette, fade)) ?? step.Art.Shader(canvas, step.Matrix);
+            using (shader)
+            using (var fill = new SKPaint { Shader = shader })
                 canvas.DrawRect(step.Area, fill);
         }
         canvas.Restore();
@@ -184,7 +183,12 @@ half4 main(float2 p) {
         canvas.SaveLayer(Picture, paint);
         foreach (var step in Steps)
             if (step.Art == null) canvas.DrawImage(step.Punch, Picture, Nearest, PunchOut);
-            else step.Shadow?.Draw(canvas, step.Matrix);
+            else if (step.Shadow != null)
+            {
+                using var shader = step.Shadow.Shader(canvas, step.Matrix);
+                using var fill = new SKPaint { Shader = shader };
+                canvas.DrawRect(step.Area, fill);
+            }
         canvas.Restore();
         canvas.Restore();
     }
