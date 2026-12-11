@@ -66,13 +66,20 @@ public sealed class ActorFrames
     public const double MaxSwitchSeconds = 0.3;
 
     private readonly Dictionary<int, long> _switching = [];
-    private int _standIns;
+    private int _standIns, _switches;
 
     /// <summary>
     /// How many actors were drawn as a stand-in since this was last asked (and starts counting again): the view captures
     /// again when one's frame comes in, as nothing else would until the game next changes.
     /// </summary>
     public int TakeStandIns() => System.Threading.Interlocked.Exchange(ref _standIns, 0); // actor → when it was first stood in for a costume just put on
+
+    /// <summary>
+    /// How many stand-ins of a costume before were given out since this was last asked (and starts counting again): the
+    /// view holds its whole last frame for them, as the scripts change more than the one actor with a costume (Van Helgen
+    /// hidden as Guybrush puts on the glove slap, which draws them both), so his last pose in the new scene isn't the picture.
+    /// </summary>
+    public int TakeSwitches() => System.Threading.Interlocked.Exchange(ref _switches, 0);
 
     /// <summary>
     /// What <paramref name="actor"/>, in <paramref name="costume"/>, is drawn as while its frame is on its way: its last frame
@@ -86,7 +93,9 @@ public sealed class ActorFrames
             if (shown.Costume == costume) return shown.Image;
             long now = System.Diagnostics.Stopwatch.GetTimestamp();
             if (!_switching.TryGetValue(actor, out long since)) _switching[actor] = since = now;
-            return System.Diagnostics.Stopwatch.GetElapsedTime(since, now).TotalSeconds < MaxSwitchSeconds ? shown.Image : null;
+            if (System.Diagnostics.Stopwatch.GetElapsedTime(since, now).TotalSeconds >= MaxSwitchSeconds) return null;
+            System.Threading.Interlocked.Increment(ref _switches);
+            return shown.Image;
         }
     }
 

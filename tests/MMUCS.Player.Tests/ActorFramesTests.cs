@@ -34,10 +34,14 @@ public class ActorFramesTests
         frames.Shown(3, 7, image, scale: 0.8f, x: 150, y: 342);
         Assert.Same(image, frames.StandIn(3, 7));
         Assert.Equal((7, 150f, 342f, 0.8f), frames.ShownAt(3)); // a stand-in is drawn at the scale and (for a costume switch) place it was shown at
-        // A costume just put on: the last frame of the one before, only for a moment.
+        Assert.Equal(0, frames.TakeSwitches()); // in its own costume: no switch
+        // A costume just put on: the last frame of the one before, only for a moment, and counted, so the view holds its frame.
         Assert.Same(image, frames.StandIn(3, 8));
+        Assert.Equal(1, frames.TakeSwitches());
+        Assert.Equal(0, frames.TakeSwitches());
         Thread.Sleep(TimeSpan.FromSeconds(ActorFrames.MaxSwitchSeconds + 0.1));
         Assert.Null(frames.StandIn(3, 8));
+        Assert.Equal(0, frames.TakeSwitches());
         // A stand-in shown isn't the actor's own frame; its own one, in the new costume, is.
         frames.Shown(3, 8, image, standIn: true, x: 320, y: 240);
         Assert.Null(frames.StandIn(3, 8));
