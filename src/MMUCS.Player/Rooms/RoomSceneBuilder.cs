@@ -98,6 +98,7 @@ public static class RoomSceneBuilder
         }
 
         var planes = RoomScene.Planes(room, shown);
+        var secondHalf = hiResBackground != null ? RoomDecoders.SecondHalf(room.Room) : null;
         return new IndexedRoom
         {
             Width = room.Width, Height = room.Height,
@@ -106,6 +107,8 @@ public static class RoomSceneBuilder
             ZMasks = [.. planes.Select(p => RoomScene.MaskImage(p, room.Width, room.Height))],
             HiResBackground = hiResBackground,
             Palette = hiResBackground != null ? ObimCache.ExtractPaletteContext(room.Room, 0).rawBytes : null,
+            SecondPalette = secondHalf?.Palette,
+            SecondPaletteX = secondHalf?.FromX ?? int.MaxValue,
         };
     }
 

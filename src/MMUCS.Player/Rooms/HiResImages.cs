@@ -386,7 +386,9 @@ public static class HiResImages
 /// darkens the room; a light that brightens some indices brightens the parts of the picture they cover. Where an
 /// index's colours say little (a black colour, whose ratio is 0 ÷ 0) the picture follows how bright the scripts made
 /// that index (<see cref="FadeStrip"/>), so a fade to black leaves nothing showing over black pixels, while the game's
-/// fixed colours a fade leaves alone stay lit.
+/// fixed colours a fade leaves alone stay lit. A picture made in two palettes side by side (the banjo duel's background,
+/// <see cref="RoomDecoders.SecondHalf"/>) has two rows in its base and fade strips: the second for the game's pixels from
+/// <c>split</c> on.
 /// </summary>
 public static class HiResTint
 {
@@ -403,14 +405,16 @@ uniform shader screenPalette;
 uniform shader fade;
 uniform float2 size;
 uniform float transparent;
+uniform float split;
 
 float4 ratioAt(float2 ip) {
     ip = clamp(ip, float2(0.0), size - 1.0);
     float i = floor(indices.eval(ip + 0.5).a * 255.0 + 0.5);
     float2 q = float2(i + 0.5, 0.5);
-    float3 b = basePalette.eval(q).rgb;
+    float2 made = float2(i + 0.5, ip.x >= split ? 1.5 : 0.5);
+    float3 b = basePalette.eval(made).rgb;
     float3 s = screenPalette.eval(q).rgb;
-    float3 f = fade.eval(q).rgb;
+    float3 f = fade.eval(made).rgb;
     float say = i == transparent ? 0.0 : max(max(max(b.r, b.g), b.b), 1.0 - min(min(f.r, f.g), f.b));
     return float4((s + 0.02 * f) / (b + 0.02), say);
 }
@@ -454,9 +458,11 @@ half4 main(float2 p) {
     /// strips), sampled from its mipmaps when <paramref name="mipmapped"/>; null when the shader isn't available.
     /// <paramref name="fade"/> (<see cref="FadeStrip"/>; null: none) is each index's tint where its colours give none (a black one);
     /// <paramref name="transparent"/> is the index an object's image leaves see-through (-1: none), whose tint is its neighbours'.
+    /// From game pixel x <paramref name="split"/> on, the base and fade strips' second rows are used (a strip of one row has
+    /// only the one).
     /// </summary>
     public static SKShader Create(SKImage image, float x, float y, float width, float height, SKImage indices, SKImage basePalette, SKImage screenPalette,
-        SKImage fade = null, bool mipmapped = false, int transparent = -1)
+        SKImage fade = null, bool mipmapped = false, int transparent = -1, int split = int.MaxValue)
     {
         if (Effect.Value is not { } effect || image == null || indices == null) return null;
         var builder = new SKRuntimeShaderBuilder(effect);
@@ -468,6 +474,7 @@ half4 main(float2 p) {
         builder.Children["screenPalette"] = screenPalette.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, Nearest);
         builder.Uniforms["size"] = new[] { width, height };
         builder.Uniforms["transparent"] = (float)transparent;
+        builder.Uniforms["split"] = split == int.MaxValue ? 1e9f : split;
         builder.Children["fade"] = (fade ?? NoFade.Value).ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, Nearest);
         return builder.Build(SKMatrix.CreateTranslation(x, y));
     }
@@ -483,14 +490,20 @@ half4 main(float2 p) {
     /// triples), else <paramref name="screenPalette"/> ÷ <paramref name="basePalette"/> where the base colour isn't black.
     /// A black colour has no ratio; it takes the scripts' scale, or full brightness when that isn't known.
     /// </summary>
-    public static SKImage FadeStrip(byte[] basePalette, byte[] screenPalette, byte[] intensity = null)
+    /// With <paramref name="secondBase"/> (a picture's second palette, <see cref="Create"/>'s split) it has a second row, from that.
+    public static SKImage FadeStrip(byte[] basePalette, byte[] screenPalette, byte[] intensity = null, byte[] secondBase = null)
     {
         if (intensity != null) return Strip(intensity);
         if (basePalette == null || screenPalette == null) return NoFade.Value;
-        var fade = (byte[])Full.Clone();
-        for (int i = 0; i < 768 && i < basePalette.Length && i < screenPalette.Length; i++)
-            if (basePalette[i] > 0) fade[i] = (byte)Math.Min(255, screenPalette[i] * 255 / basePalette[i]);
-        return Strip(fade);
+        return secondBase == null ? Strip(Fade(basePalette)) : Strip(Fade(basePalette), Fade(secondBase));
+
+        byte[] Fade(byte[] made)
+        {
+            var fade = (byte[])Full.Clone();
+            for (int i = 0; i < 768 && i < made.Length && i < screenPalette.Length; i++)
+                if (made[i] > 0) fade[i] = (byte)Math.Min(255, screenPalette[i] * 255 / made[i]);
+            return fade;
+        }
     }
 
     /// <summary>Whether <paramref name="intensity"/> (<see cref="FadeStrip"/>'s; null: not known) dims any index a picture covers.</summary>
@@ -502,18 +515,26 @@ half4 main(float2 p) {
         return false;
     }
 
-    /// <summary>A palette (256 RGB triples) as a 256×1 strip.</summary>
-    public static SKImage Strip(byte[] palette)
+    /// <summary>A palette (256 RGB triples) as a 256×1 strip; with <paramref name="second"/>, 256×2, that palette the second row.</summary>
+    public static SKImage Strip(byte[] palette, byte[] second = null)
     {
-        var rgba = new byte[256 * 4];
-        for (int i = 0; i < 256 && i * 3 + 2 < palette.Length; i++)
+        int rows = second == null ? 1 : 2;
+        var rgba = new byte[256 * 4 * rows];
+        for (int row = 0; row < rows; row++)
         {
-            rgba[i * 4] = palette[i * 3];
-            rgba[i * 4 + 1] = palette[i * 3 + 1];
-            rgba[i * 4 + 2] = palette[i * 3 + 2];
-            rgba[i * 4 + 3] = 255;
+            var p = row == 0 ? palette : second;
+            for (int i = 0, o = row * 1024; i < 256; i++)
+            {
+                if (i * 3 + 2 < p.Length)
+                {
+                    rgba[o + i * 4] = p[i * 3];
+                    rgba[o + i * 4 + 1] = p[i * 3 + 1];
+                    rgba[o + i * 4 + 2] = p[i * 3 + 2];
+                }
+                rgba[o + i * 4 + 3] = (byte)(i * 3 + 2 < p.Length ? 255 : 0);
+            }
         }
-        return SKImage.FromPixelCopy(new SKImageInfo(256, 1, SKColorType.Rgba8888, SKAlphaType.Unpremul), rgba, 256 * 4);
+        return SKImage.FromPixelCopy(new SKImageInfo(256, rows, SKColorType.Rgba8888, SKAlphaType.Unpremul), rgba, 256 * 4);
     }
 
     /// <summary>A surface's indices as an alpha image (index ÷ 255).</summary>

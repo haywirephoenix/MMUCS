@@ -39,6 +39,16 @@ public sealed class IndexedRoom
     /// <summary>The colours the background was made in (256 RGB triples; the room's palette 0): what a hi-res background's tint starts from.</summary>
     public byte[] Palette { get; init; }
 
+    /// <summary>
+    /// The colours a background made of two screens in two palettes was made in from <see cref="SecondPaletteX"/> on (the
+    /// banjo duel's right screen, in palette 1: <see cref="RoomDecoders.SecondHalf"/>), or null. Its hi-res picture's right
+    /// half is tinted from these, so when script 216 shows it in palette 1 it's drawn as it was made, not recoloured again.
+    /// </summary>
+    public byte[] SecondPalette { get; init; }
+
+    /// <summary>Where <see cref="SecondPalette"/> starts, in game pixels.</summary>
+    public int SecondPaletteX { get; init; } = int.MaxValue;
+
     private (SKImage Indices, bool[] Used)? _backgroundTint;
     private SKImage _backgroundIndices;
 
@@ -98,7 +108,9 @@ public sealed class IndexedRoom
         if (HiResBackground != null && Background is { } under && Palette != null)
         {
             _backgroundTint ??= (HiResTint.Indices(under), HiResTint.Used(under));
-            hiRes = HiRes(HiResBackground, 0, 0, under.Width, under.Height, _backgroundTint.Value, Palette, palette, intensity, fade, ref screen);
+            var backgroundFade = SecondPalette == null || intensity != null ? fade : HiResTint.FadeStrip(Palette, palette, null, SecondPalette);
+            hiRes = HiRes(HiResBackground, 0, 0, under.Width, under.Height, _backgroundTint.Value, Palette, palette, intensity, backgroundFade, ref screen,
+                second: SecondPalette, split: SecondPaletteX);
         }
         else if (Background is { } plain && indexed)
             background = _backgroundIndices ??= PaletteImages.Indices(plain);
@@ -129,19 +141,22 @@ public sealed class IndexedRoom
     /// <summary>
     /// A hi-res picture placed in the room, tinted when the screen shows its indices in other colours than its base ones or
     /// the scripts dimmed them (<paramref name="intensity"/>); <paramref name="roomFade"/> is the room's fade strip, for a
-    /// picture made in the room's colours.
+    /// picture made in the room's colours. A picture made in <paramref name="second"/>'s colours from game pixel x
+    /// <paramref name="split"/> on is tinted from those there.
     /// </summary>
     private HiResImage HiRes(SKImage image, float x, float y, float width, float height, (SKImage Indices, bool[] Used) tint,
-        byte[] basePalette, byte[] screenPalette, byte[] intensity, SKImage roomFade, ref SKImage screen, int transparent = -1)
+        byte[] basePalette, byte[] screenPalette, byte[] intensity, SKImage roomFade, ref SKImage screen, int transparent = -1,
+        byte[] second = null, int split = int.MaxValue)
     {
         SKShader tinted = null, mipmapped = null;
-        if (HiResTint.Differs(tint.Used, basePalette, screenPalette) || HiResTint.Dimmed(tint.Used, intensity))
+        if (HiResTint.Differs(tint.Used, basePalette, screenPalette) || second != null && HiResTint.Differs(tint.Used, second, screenPalette)
+            || HiResTint.Dimmed(tint.Used, intensity))
         {
             screen ??= HiResTint.Strip(screenPalette);
-            var basis = HiResTint.Strip(basePalette);
+            var basis = HiResTint.Strip(basePalette, second);
             var fade = intensity != null || ReferenceEquals(basePalette, Palette) ? roomFade : HiResTint.FadeStrip(basePalette, screenPalette);
-            tinted = HiResTint.Create(image, x, y, width, height, tint.Indices, basis, screen, fade, transparent: transparent);
-            mipmapped = HiResTint.Create(image, x, y, width, height, tint.Indices, basis, screen, fade, mipmapped: true, transparent: transparent);
+            tinted = HiResTint.Create(image, x, y, width, height, tint.Indices, basis, screen, fade, transparent: transparent, split: split);
+            mipmapped = HiResTint.Create(image, x, y, width, height, tint.Indices, basis, screen, fade, mipmapped: true, transparent: transparent, split: split);
         }
         return new HiResImage(image, x, y, width, height, tinted, mipmapped);
     }

@@ -92,6 +92,18 @@ public static class RoomDecoders
         return (backgroundImage != null);
     }
     
+    /// <summary>
+    /// A background made of two screens side by side, each in its own palette: the palette its right one is in (256 RGB
+    /// triples) and the x it starts at, or null. COMI's banjo duel (room 25) is the one: its left screen is in palette 0,
+    /// its right in palette 1, which script 216 switches to when it shows it.
+    /// </summary>
+    public static (byte[] Palette, int FromX)? SecondHalf(ScummBlock room)
+    {
+        if (room?.Offset != 45980903) return null;
+        var apals = room.FindChild(ScummTag.PALS)?.FindChild(ScummTag.WRAP)?.FindChildrenRecursive(ScummTag.APAL);
+        return apals is { Count: > 1 } ? (apals[1].DataSpan.ToArray(), 640) : null;
+    }
+
     public static (byte[] paletteBytes, RgbaImage image) ResolveImageAndPalette(ScummBlock room, ScummBlock rmhd, IndexedSurface surface, int paletteIndex)
     {
         var apals = room.FindChild(ScummTag.PALS)?.FindChild(ScummTag.WRAP)?.FindChildrenRecursive(ScummTag.APAL);
@@ -101,12 +113,11 @@ public static class RoomDecoders
         byte[] paletteBytes = apals[idx].DataSpan.ToArray();
     
         RgbaImage image;
-        // Handle COMI Dual-Palette Edge-Case (banjo) - potentially convert to lookup in future
-        if (room.Offset == 45980903 && apals.Count > 1)
+        if (SecondHalf(room) is var (right, from))
         {
             int transparentIndex = (int)rmhd.DataSpan.U32LE(20);
             image = ScummImageUtils.CreateImageDualPalette(
-                surface.Pixels, surface.Width, surface.Height, surface.Pitch, apals[0].DataSpan, apals[1].DataSpan, 640, (byte)transparentIndex);
+                surface.Pixels, surface.Width, surface.Height, surface.Pitch, apals[0].DataSpan, right, from, (byte)transparentIndex);
         }
         else
         {

@@ -360,6 +360,43 @@ public class RoomSceneTests
         finally { Directory.Delete(dir, true); }
     }
 
+    [Fact]
+    public void A_hi_res_background_made_in_two_palettes_side_by_side_is_tinted_from_each_on_its_own_side()
+    {
+        // The banjo duel's background: its left screen in palette 0, its right in palette 1, which the scripts switch to to show
+        // it. The hi-res picture was made the same way, so in palette 1 its right half is drawn as it is and its left half tinted.
+        var bg = new IndexedSurface { Width = 16, Height = 4, Pitch = 16, Pixels = Enumerable.Repeat((byte)1, 64).ToArray() };
+        var left = new byte[768]; var right = new byte[768];
+        (left[3], left[4], left[5]) = ((byte)200, (byte)100, (byte)50);
+        (right[3], right[4], right[5]) = ((byte)50, (byte)100, (byte)200);
+        using var art = SKImage.FromBitmap(new SKBitmap(16, 4) { Pixels = Enumerable.Repeat(new SKColor(128, 128, 128), 64).ToArray() });
+        var room = new IndexedRoom { Width = 16, Height = 4, Background = bg, HiResBackground = art, Palette = left, SecondPalette = right, SecondPaletteX = 8 };
+
+        using (var shown = Draw(room.Colour(right)))
+        {
+            Assert.Equal(new SKColor(128, 128, 128), shown.GetPixel(13, 2));
+            Assert.True(shown.GetPixel(2, 2).Blue > 200 && shown.GetPixel(2, 2).Red < 60, $"left half {shown.GetPixel(2, 2)}");
+        }
+        using (var shown = Draw(room.Colour(left)))
+        {
+            Assert.Equal(new SKColor(128, 128, 128), shown.GetPixel(2, 2));
+            Assert.True(shown.GetPixel(13, 2).Red > 200 && shown.GetPixel(13, 2).Blue < 60, $"right half {shown.GetPixel(13, 2)}");
+        }
+    }
+
+    [Fact]
+    public void The_banjo_duel_s_right_screen_is_in_palette_1()
+    {
+        if (Game == null) return;
+        var root = ScummProject.Load(ScummProject.FindRelatedFiles(Game), null);
+        var banjo = Room(root, 25);
+        var second = RoomDecoders.SecondHalf(banjo.Room);
+        Assert.NotNull(second);
+        Assert.Equal(640, second.Value.FromX);
+        Assert.Equal(ObimCache.ExtractPaletteContext(banjo.Room, 1).rawBytes, second.Value.Palette);
+        Assert.Null(RoomDecoders.SecondHalf(Room(root, 14).Room));
+    }
+
     /// <summary><paramref name="expected"/> when <paramref name="index"/> has its colour (a palette can hold one colour twice), else the index.</summary>
     private static int PaletteMatch(byte[] palette, int index, int expected) =>
         palette.AsSpan(index * 3, 3).SequenceEqual(palette.AsSpan(expected * 3, 3)) ? expected : index;
