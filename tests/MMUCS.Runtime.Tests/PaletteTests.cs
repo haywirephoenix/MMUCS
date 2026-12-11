@@ -46,6 +46,35 @@ public class PaletteTests
     }
 
     [Fact]
+    public void Intensity_is_kept_per_colour_for_black_colours_too()
+    {
+        var p = new ScreenPalette();
+        var rgb = Ramp();
+        rgb[50 * 3] = rgb[50 * 3 + 1] = rgb[50 * 3 + 2] = 0; // a black colour: dimming it changes no colour
+        p.Set(rgb);
+        Assert.All(p.Intensity, b => Assert.Equal(255, b));
+
+        int version = p.Version;
+        p.Darken(0, 0, 0, 24, 255);
+        Assert.True(p.Version > version);
+        Assert.Equal([0, 0, 0], p.Intensity[(50 * 3)..(50 * 3 + 3)]);
+        Assert.Equal([0, 0, 0], p.Intensity[(100 * 3)..(100 * 3 + 3)]);
+        Assert.Equal([255, 255, 255], p.Intensity[(10 * 3)..(10 * 3 + 3)]); // the game's fixed colours stay lit
+
+        // Only a black colour brought back: no colour changes, but the intensity does, and so does the version.
+        p.Darken(0, 0, 0, 24, 255);
+        version = p.Version;
+        p.Darken(255, 128, 510, 50, 50);
+        Assert.True(p.Version > version);
+        Assert.Equal([255, 128, 255], p.Intensity[(50 * 3)..(50 * 3 + 3)]);
+
+        p.SetColour(100, 1, 2, 3); // a set colour shows as it is
+        Assert.Equal([255, 255, 255], p.Intensity[(100 * 3)..(100 * 3 + 3)]);
+        p.Set(Ramp()); // and so does a new palette
+        Assert.All(p.Intensity, b => Assert.Equal(255, b));
+    }
+
+    [Fact]
     public void Saturation_turns_grey_and_a_transform_moves_over_frames()
     {
         var p = new ScreenPalette();

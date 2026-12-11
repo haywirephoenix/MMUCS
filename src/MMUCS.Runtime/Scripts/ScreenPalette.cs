@@ -29,6 +29,14 @@ public sealed class ScreenPalette
     /// <summary>The colours the intensity and saturation instructions scale (ScummVM <c>_darkenPalette</c>).</summary>
     public byte[] Base { get; } = new byte[Colours * 3];
 
+    /// <summary>
+    /// How bright each colour is shown against its <see cref="Base"/>, an RGB triple of 0–255 for each (255: as it is):
+    /// the last <c>palette-intensity</c> (or <c>palette-saturation</c>'s lightness) over it, until the colour is set again.
+    /// Unlike <see cref="Current"/> ÷ <see cref="Base"/> it's known for a black colour too, so a host tinting pictures
+    /// made in the room's colours (a hi-res mod's) knows a black colour faded out with the rest.
+    /// </summary>
+    public byte[] Intensity { get; } = Filled(Colours * 3, 255);
+
     /// <summary>The shadow tables, 256 colours each (ScummVM <c>_shadowPalette</c>).</summary>
     public byte[] Shadows { get; } = new byte[ShadowSlots * Colours];
 
@@ -65,6 +73,8 @@ public sealed class ScreenPalette
         bool changed = !rgb[..n].SequenceEqual(Current.AsSpan(0, n));
         rgb[..n].CopyTo(Current);
         Current.AsSpan().CopyTo(Base);
+        if (Intensity.AsSpan().ContainsAnyExcept((byte)255)) changed = true;
+        Intensity.AsSpan().Fill(255);
         _transformLeft = 0;
         if (changed) Version++;
     }
@@ -77,6 +87,7 @@ public sealed class ScreenPalette
         Base[o] = (byte)r;
         Base[o + 1] = (byte)g;
         Base[o + 2] = (byte)b;
+        SetIntensity(o, 255, 255, 255);
         Write(o, (byte)r, (byte)g, (byte)b);
     }
 
@@ -91,6 +102,7 @@ public sealed class ScreenPalette
         for (int i = start; i <= end; i++)
         {
             int o = i * 3;
+            SetIntensity(o, redScale, greenScale, blueScale);
             Write(o, Scale(Base[o], redScale), Scale(Base[o + 1], greenScale), Scale(Base[o + 2], blueScale));
         }
 
@@ -126,6 +138,7 @@ public sealed class ScreenPalette
                 b = Hls(m1, m2, h - 120);
             }
             else r = g = b = r * lightScale / 255;
+            SetIntensity(o, lightScale, lightScale, lightScale);
             Write(o, (byte)r, (byte)g, (byte)b); // the engine stores a byte: larger values wrap
         }
 
@@ -249,6 +262,24 @@ public sealed class ScreenPalette
     }
 
     private void Changed() => Version++;
+
+    /// <summary>Sets colour <paramref name="o"/> ÷ 3's <see cref="Intensity"/> (each clamped to 0–255), a change when it's another.</summary>
+    private void SetIntensity(int o, int r, int g, int b)
+    {
+        byte br = (byte)Math.Clamp(r, 0, 255), bg = (byte)Math.Clamp(g, 0, 255), bb = (byte)Math.Clamp(b, 0, 255);
+        if (Intensity[o] == br && Intensity[o + 1] == bg && Intensity[o + 2] == bb) return;
+        Intensity[o] = br;
+        Intensity[o + 1] = bg;
+        Intensity[o + 2] = bb;
+        Changed();
+    }
+
+    private static byte[] Filled(int length, byte value)
+    {
+        var bytes = new byte[length];
+        Array.Fill(bytes, value);
+        return bytes;
+    }
 
     private static void Check(int start, int end, string what)
     {
