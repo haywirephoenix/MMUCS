@@ -21,7 +21,7 @@ namespace MMUCS.Desktop;
 /// for quick testing, and the whole of MMUCS Player (the MMUCSPlayer executable, src/MMUCS.PlayerApp, the game for players, which takes the
 /// same flags without <c>--game</c>). It loads FILE (or the game opened last, here or in MMUCS, else one the player
 /// picks), without the main window, the hierarchy's costume pass or the single-instance hand-off, opens the game
-/// window and waits for Play (or Space), pressing it itself only for <c>--load</c> and <c>--replay</c>. Closing it quits.
+/// window and waits for Play (or Space), pressing it itself only for <c>--boot</c>, <c>--load</c> and <c>--replay</c>. Closing it quits.
 /// <c>--boot N</c> gives the boot script parameter N (ScummVM's <c>-b</c>), which COMI uses to start in a room.
 /// <c>--load SAVE</c> loads a save once the game has booted: a slot's number (the F1 menu's), <c>quick</c> (or 0)
 /// for the quick save (F6's), or a save file's path.
@@ -116,10 +116,10 @@ internal static class GameOnly
             if (bootAt < 0) boot = replay.Value.Boot;
             Log.Info($"Game: replaying {Path.GetFullPath(rec)} ({replay.Value.Events.Count} inputs, boot param {boot})");
         }
-        _ = OpenAsync(desktop, file == null ? null : Path.GetFullPath(file), settings, boot, load, record, verbose, replay?.Events);
+        _ = OpenAsync(desktop, file == null ? null : Path.GetFullPath(file), settings, boot, bootAt >= 0, load, record, verbose, replay?.Events);
     }
 
-    private static async Task OpenAsync(IClassicDesktopStyleApplicationLifetime desktop, string file, AppSettings settings, int bootParam, string load, string record, bool verbose,
+    private static async Task OpenAsync(IClassicDesktopStyleApplicationLifetime desktop, string file, AppSettings settings, int bootParam, bool bootGiven, string load, string record, bool verbose,
         System.Collections.Generic.List<InputRecording.Event> replay)
     {
         Window picking = null;
@@ -153,8 +153,8 @@ internal static class GameOnly
             await vm.Loading;
             if (replay != null) vm.Scripted.StartReplay(replay);
             // The game waits for Play (or Space), so the window is up and responsive before the first room loads;
-            // a save to load or a recording to replay needs it running, so those start it.
-            if ((replay != null || load != null) && vm.PlayCommand.CanExecute(null)) vm.PlayCommand.Execute(null);
+            // a room to boot into, a save to load or a recording to replay asks for it running, so those start it.
+            if ((bootGiven || replay != null || load != null) && vm.PlayCommand.CanExecute(null)) vm.PlayCommand.Execute(null);
             if (load != null)
             {
                 string path = load is "quick" or "0" ? vm.Scripted.QuickSavePath
