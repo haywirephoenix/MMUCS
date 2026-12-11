@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -175,15 +176,22 @@ public static class HiResImages
         private string _sheet;
         private bool _found;
 
-        /// <summary>The sheet's picture the cel is cut from, or null for a PNG of its own (looked up once, on a worker).</summary>
+        /// <summary>The sheet's picture the cel is cut from, or null for a PNG of its own (looked up once, on a worker: it can read the folder's layouts).</summary>
         public string Sheet
         {
             get
             {
-                if (!_found) (_sheet, _found) = (ModSheets.Find(Cel.File)?.Picture, true);
+                if (!Volatile.Read(ref _found))
+                {
+                    _sheet = ModSheets.Find(Cel.File)?.Picture;
+                    Volatile.Write(ref _found, true);
+                }
                 return _sheet;
             }
         }
+
+        /// <summary>The sheet, if it's been looked up (null else): what's asked under the list's lock, which mustn't read a file.</summary>
+        public string KnownSheet => Volatile.Read(ref _found) ? _sheet : null;
     }
 
     private static readonly LinkedList<Request> Urgent = [], Later = [];
@@ -256,15 +264,23 @@ public static class HiResImages
         }
     }
 
+    /// <summary>
+    /// How far down the list a worker looks for a cel on the sheet it just decoded: cels are asked for a costume at a time,
+    /// in order, so a sheet's are together. Looking further held the list's lock for tens of ms with a room's two thousand
+    /// queued (each cel's sheet looked up), and the capture, asking for cels, waited on it.
+    /// </summary>
+    private const int SameSheetLook = 32;
+
     /// <summary>The next cel to load: the first urgent one (one on the same sheet as the last, while its picture is decoded), else a warmed one.</summary>
     private static Request Next(string sheet)
     {
         var list = Urgent.First != null ? Urgent : Later;
         var node = list.First;
         if (node == null) return null;
+        int looked = 0;
         if (sheet != null)
-            for (var n = node; n != null; n = n.Next)
-                if (string.Equals(n.Value.Sheet, sheet, StringComparison.OrdinalIgnoreCase))
+            for (var n = node; n != null && looked++ < SameSheetLook; n = n.Next)
+                if (string.Equals(n.Value.KnownSheet, sheet, StringComparison.OrdinalIgnoreCase))
                 {
                     node = n;
                     break;
