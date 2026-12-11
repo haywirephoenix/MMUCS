@@ -112,6 +112,23 @@ public static class HiResImages
         return new PngImage { Width = info.Width, Height = info.Height, Argb = argb };
     }
 
+    /// <summary>
+    /// 0xAARRGGBB pixels as a PNG by Skia (<see cref="ModPacker.Encoder"/>: smaller than <see cref="PngWriter"/>'s, which
+    /// doesn't filter), unpremultiplied as they are; null when Skia won't.
+    /// </summary>
+    public static byte[] EncodePng(uint[] argb, int width, int height)
+    {
+        if (!BitConverter.IsLittleEndian) return null;
+        var pinned = System.Runtime.InteropServices.GCHandle.Alloc(argb, System.Runtime.InteropServices.GCHandleType.Pinned);
+        try
+        {
+            using var pixmap = new SKPixmap(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Unpremul), pinned.AddrOfPinnedObject(), width * 4);
+            using var data = pixmap.Encode(new SKPngEncoderOptions(SKPngEncoderFilterFlags.AllFilters, 6));
+            return data?.ToArray();
+        }
+        finally { pinned.Free(); }
+    }
+
     /// <summary>A mod image with no PNG of its own, cut from the sprite sheet that has it (<see cref="ModSheets"/>).</summary>
     private static SKImage FromSheet(string file)
     {

@@ -15,7 +15,7 @@ using MMUCS.Player.Mods;
 
 namespace MMUCS.Desktop.ViewModels;
 
-public enum ModdingTool { Backgrounds = 0, Actors = 1, Icons = 2, CheckMods = 3, Sheets = 4 }
+public enum ModdingTool { Backgrounds = 0, Actors = 1, Icons = 2, CheckMods = 3, Sheets = 4, Pack = 5 }
 
 public sealed partial class ModdingToolItem(ModdingTool tool, string title, string summary) : ObservableObject
 {
@@ -68,11 +68,12 @@ public sealed partial class ModdingToolsViewModel : ObservableObject
         new(ModdingTool.Actors, "Actors", "Upscaled costume cels into a hi-res mod"),
         new(ModdingTool.Sheets, "Sheets", "Upscaled sprite sheets cut into a hi-res mod"),
         new(ModdingTool.Icons, "Icons", "Upscale a mod's icons and verb coin"),
+        new(ModdingTool.Pack, "Pack", "Pack a mod's images to load faster, or unpack them"),
         new(ModdingTool.CheckMods, "Check mods", "What each mod replaces, and what's wrong"),
     ];
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsBackgrounds), nameof(IsActors), nameof(IsSheets), nameof(IsIcons), nameof(IsCheckMods))]
+    [NotifyPropertyChangedFor(nameof(IsBackgrounds), nameof(IsActors), nameof(IsSheets), nameof(IsIcons), nameof(IsPack), nameof(IsCheckMods))]
     public partial ModdingToolItem SelectedTool { get; set; }
 
     public bool IsBackgrounds => SelectedTool?.Tool == ModdingTool.Backgrounds;
@@ -80,6 +81,7 @@ public sealed partial class ModdingToolsViewModel : ObservableObject
     public bool IsSheets => SelectedTool?.Tool == ModdingTool.Sheets;
     public bool IsIcons => SelectedTool?.Tool == ModdingTool.Icons;
     public bool IsCheckMods => SelectedTool?.Tool == ModdingTool.CheckMods;
+    public bool IsPack => SelectedTool?.Tool == ModdingTool.Pack;
 
     /// <summary>The Actors tool.</summary>
     public ActorsToolViewModel Actors { get; }
@@ -89,6 +91,7 @@ public sealed partial class ModdingToolsViewModel : ObservableObject
 
     /// <summary>The Icons tool.</summary>
     public IconsToolViewModel Icons { get; }
+    public PackToolViewModel Pack { get; }
 
     /// <summary>The neural upscalers, shared by every section that upscales (their programs and models).</summary>
     public IReadOnlyList<NeuralUpscalerViewModel> Upscalers { get; }
@@ -193,6 +196,7 @@ public sealed partial class ModdingToolsViewModel : ObservableObject
         Actors = new ActorsToolViewModel(this, root, settings);
         Sheets = new SheetsToolViewModel(this, settings);
         Icons = new IconsToolViewModel(this, settings);
+        Pack = new PackToolViewModel(this, gameFile);
         SelectedTool = Tools.First(t => t.Tool == start);
     }
 
@@ -200,6 +204,7 @@ public sealed partial class ModdingToolsViewModel : ObservableObject
     {
         // Check mods runs the first time it's shown; Check runs it again.
         if (value?.Tool == ModdingTool.CheckMods && !_checkedOnce && CanCheck) _ = CheckAsync();
+        if (value?.Tool == ModdingTool.Pack) Pack?.Shown();
     }
 
     partial void OnIsBusyChanged(bool value)
@@ -207,6 +212,7 @@ public sealed partial class ModdingToolsViewModel : ObservableObject
         Actors?.BusyChanged();
         Sheets?.BusyChanged();
         Icons?.BusyChanged();
+        Pack?.BusyChanged();
         BackgroundsUpscale?.BusyChanged();
         ActorsUpscale?.BusyChanged();
         if (Upscalers != null) foreach (var u in Upscalers) u.BusyChanged();

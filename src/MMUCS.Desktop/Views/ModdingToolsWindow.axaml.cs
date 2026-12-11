@@ -64,6 +64,11 @@ public partial class ModdingToolsWindow : Window
 
     private async void OnOpenIconsFolder(object sender, RoutedEventArgs e) => await OpenFolderAsync(Vm.Icons.ModFolder);
 
+    private async void OnOpenPackFolder(object sender, RoutedEventArgs e)
+    {
+        if (Vm.Pack.Selected is { } row) await OpenFolderAsync(row.Mod.Folder);
+    }
+
     private async void OnOpenActorsDestination(object sender, RoutedEventArgs e) => await OpenFolderAsync(Vm.Actors.DestinationFolder);
 
     private async Task<string> PickFolderAsync(string title, string start)
