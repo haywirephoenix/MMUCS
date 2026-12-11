@@ -125,6 +125,18 @@ public class ModUpscalerTests
             done.Clear();
             await ModUpscaler.RunAsync(some, mod, options with { Force = true, Start = 1, Limit = 1 }, done.Add);
             Assert.Equal(objects, done.Single().Job);
+
+            // Packed: the sheet's picture is in the folder's pack, not beside it, and the job is still done.
+            Assert.Empty(ModPacker.Pack(costumeDir, 2).Problems);
+            Assert.False(File.Exists(Path.Combine(mod, costume.Output)));
+            Assert.True(File.Exists(Path.Combine(costumeDir, ModPack.FileName)));
+            Assert.True(ModUpscaler.IsDone(mod, costume));
+            done.Clear();
+            await ModUpscaler.RunAsync([costume], mod, options, done.Add);
+            Assert.True(done.Single().Skipped);
+            // A pack that won't read doesn't count.
+            File.WriteAllText(Path.Combine(costumeDir, ModPack.FileName), "not a pack");
+            Assert.False(ModUpscaler.IsDone(mod, costume));
         }
         finally
         {

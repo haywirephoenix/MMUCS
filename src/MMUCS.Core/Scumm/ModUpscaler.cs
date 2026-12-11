@@ -110,8 +110,26 @@ public static class ModUpscaler
     /// <summary>The stem of a job's sheet pictures ("sheet", or "icons" for the icons).</summary>
     private static string SheetStem(Job job) => job.Kind == Kind.Icons ? IconsSheetName : ScummExporters.SheetName;
 
-    /// <summary>Whether <paramref name="job"/> is already in the mod at <paramref name="modFolder"/>.</summary>
-    public static bool IsDone(string modFolder, Job job) => File.Exists(Path.Combine(modFolder, job.Output));
+    /// <summary>
+    /// Whether <paramref name="job"/> is already in the mod at <paramref name="modFolder"/>: its picture is there, or its
+    /// folder is packed (<see cref="ModPack"/>) and the pack has it, a sheet by its picture's name or an image of its own.
+    /// </summary>
+    public static bool IsDone(string modFolder, Job job)
+    {
+        string file = Path.Combine(modFolder, job.Output);
+        if (File.Exists(file)) return true;
+        string pack = Path.Combine(Path.GetDirectoryName(file), ModPack.FileName);
+        if (!File.Exists(pack)) return false;
+        string name = Path.GetFileName(file);
+        try
+        {
+            var packed = ModPack.Open(pack);
+            return packed.Sheets.Any(s => string.Equals(s.Picture, name, StringComparison.OrdinalIgnoreCase)) ||
+                   packed.Entries.Any(e => !e.FromSheet && string.Equals(e.Name, name, StringComparison.OrdinalIgnoreCase));
+        }
+        // A pack that won't read doesn't count: the job is done again, beside it.
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException) { return false; }
+    }
 
     /// <summary>A picture to upscale and write: its file in the mod, its pixels, and its layout (a sheet's; null for a background).</summary>
     private sealed record Picture(string File, RgbaImage Image, SpriteSheet.Layout Layout);
