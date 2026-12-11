@@ -299,7 +299,8 @@ public sealed class ScriptStore
     public bool CostumeModsInBackground { get; set; }
 
     private int _modsGeneration; // which CostumeMods a background read is for: a read for older ones is dropped
-    private static readonly System.Threading.SemaphoreSlim Reading = new(2); // costumes read in the background at once
+    // Costumes read in the background at once: half the cores, as a room's dozens are read on entering it (most have one sheet).
+    private static readonly System.Threading.SemaphoreSlim Reading = new(Math.Clamp(Environment.ProcessorCount / 2, 2, 6));
 
     /// <summary>Gives out costumes with <paramref name="mods"/>' cels from now on (null: the game's own), forgetting those given out before.</summary>
     public void ReplaceCostumeMods(CostumeCelMods mods)
@@ -316,32 +317,53 @@ public sealed class ScriptStore
     public Costume Costume(int number)
     {
         if (_root == null || number <= 0) return null;
+        CostumeCelMods mods;
+        int generation;
         lock (_costumes)
         {
             if (_costumes.TryGetValue(number, out var cached)) return cached;
-            Costume costume = null;
-            if (RoomActors.CostumeBlock(_root, number) is { } akos)
+            (mods, generation) = (CostumeMods, _modsGeneration);
+        }
+        // Parsed, and its mods looked for, outside the lock: a worker reading a room's costumes ahead mustn't hold up the
+        // engine's or the view's own asks. Two threads asking at once both make it, and the first one in is kept.
+        Costume costume = null;
+        bool background = false;
+        if (RoomActors.CostumeBlock(_root, number) is { } akos)
+        {
+            try
             {
-                try
+                var data = AkosParser.Parse(akos);
+                if (mods != null)
                 {
-                    var data = AkosParser.Parse(akos);
-                    if (CostumeMods is { } mods)
+                    if (CostumeModsInBackground && mods.Has(akos)) background = true;
+                    else
                     {
-                        if (CostumeModsInBackground && mods.Has(akos))
-                        {
-                            int generation = _modsGeneration;
-                            _ = System.Threading.Tasks.Task.Run(() => ReadMods(number, akos, mods, generation));
-                            return _costumes[number] = new Costume(number, akos, data, ModsPending: true);
-                        }
                         mods.Apply(data, akos);
                         LogProblems(mods);
                     }
-                    costume = new Costume(number, akos, data);
                 }
-                catch (Exception ex) when (ex is IndexOutOfRangeException or ArgumentException or NullReferenceException) { }
+                costume = new Costume(number, akos, data, ModsPending: background);
             }
-            return _costumes[number] = costume;
+            catch (Exception ex) when (ex is IndexOutOfRangeException or ArgumentException or NullReferenceException) { background = false; }
         }
+        lock (_costumes)
+        {
+            if (_costumes.TryGetValue(number, out var cached)) return cached;
+            if (generation != _modsGeneration) return costume; // the mods changed meanwhile: not kept (asked again, it's made with the new ones)
+            _costumes[number] = costume;
+        }
+        if (background) _ = System.Threading.Tasks.Task.Run(() => ReadMods(number, costume.Block, mods, generation));
+        return costume;
+    }
+
+    /// <summary>The numbers of the costumes kept in <paramref name="room"/>'s file (its LFLF's AKOS blocks), those its scenes mostly use.</summary>
+    public List<int> RoomCostumes(int room)
+    {
+        var numbers = new List<int>();
+        if (RoomBlock(room) is not { } lflf) return numbers;
+        foreach (var child in lflf.Children)
+            if (child.Tag == ScummTag.AKOS && RoomActors.CostumeNumber(child) is int n && n > 0) numbers.Add(n);
+        return numbers;
     }
 
     /// <summary>On a worker: costume <paramref name="number"/> with <paramref name="mods"/>' cels, given out from now on in place of its game cels.</summary>

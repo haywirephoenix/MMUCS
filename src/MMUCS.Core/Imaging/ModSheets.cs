@@ -202,9 +202,15 @@ public static class ModSheets
         }
     }
 
+    /// <summary>
+    /// A faster decoder for the sheets' pictures than <see cref="PngReader"/> (the player gives Skia's, some 2.5× faster on a
+    /// 4× sheet), or null; it returns null for a file it won't decode, which <see cref="PngReader"/> then reads.
+    /// </summary>
+    public static Func<string, PngImage> Decoder { get; set; }
+
     private static PngImage Decode(string file)
     {
-        var png = PngReader.Load(file);
+        var png = Decoder?.Invoke(file) ?? PngReader.Load(file);
         var argb = png.IsIndexed ? png.ToArgb() : png.Argb;
         TidyAlpha(argb);
         return new PngImage { Width = png.Width, Height = png.Height, Argb = argb };
