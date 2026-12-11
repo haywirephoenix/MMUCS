@@ -18,12 +18,14 @@ var benchmarks = new (string Name, string About, Action Run)[]
     ("library", "room 3 (an image library): opening, lazy icons, toggles over Full-screen objects", RoomMemory.RunLibrary),
     ("tree", "the hierarchy: per-row work, and unfolding a large room with and without colours", Hierarchy.Run),
     ("replay", "a game window recording drawn as the window draws it: frame costs and memory per room", GameReplay.Run),
+    ("mods", "the image mods beside the game: reading them, a modded costume's first use, hi-res picture lookups", ModImages.Run),
+    ("modplay", "a room played in real time with the image mods: hitches with costume mods read in the step and on workers", ModPlay.Run),
     ("audio", "the sound device: reading the play position, clock against real time (plays sound)", Audio.Run),
 };
 
 string name = args.Length > 0 ? args[0] : null;
 string game = args.Length > 1 ? args[1] : Environment.GetEnvironmentVariable("MMUCS_GAME");
-var chosen = name == "all" ? [.. benchmarks.Where(b => b.Name is not ("audio" or "replay"))] : benchmarks.Where(b => b.Name == name).ToArray();
+var chosen = name == "all" ? [.. benchmarks.Where(b => b.Name is not ("audio" or "replay" or "mods" or "modplay"))] : benchmarks.Where(b => b.Name == name).ToArray();
 if (chosen.Length == 0 || string.IsNullOrEmpty(game) || !File.Exists(game))
 {
     Console.WriteLine("usage: MMUCS.Benchmarks <benchmark|all> [path/to/COMI.LA0]   (or set MMUCS_GAME)");

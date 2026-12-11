@@ -1,0 +1,75 @@
+using System.Diagnostics;
+using MMUCS.Core.Scumm;
+using MMUCS.Player;
+using MMUCS.Runtime;
+
+namespace MMUCS.Benchmarks;
+
+/// <summary>
+/// The game booted into a room (<c>--boot N</c>, default 9: the cannon room, Guybrush and the pirates) and run in real time
+/// with the image mods beside it, as the window runs it: a jiffy ticked (the engine's step, which the window's thread waits
+/// for) and a frame captured every 1/60 s. Run twice: with a costume's mod cels read in the step, as the window did, and read
+/// on workers (<see cref="ScriptedGame.CostumeModsInBackground"/>, and actors' frames rendered on workers too, as the window does). Prints the longest ticks and captures (the hitches), and
+/// how long the room stayed black. Options after the game: <c>--boot N</c>, <c>--seconds S</c> (default 8), <c>--only step|workers</c>.
+/// </summary>
+public static class ModPlay
+{
+    public static void Run()
+    {
+        var args = Environment.GetCommandLineArgs();
+        string Opt(string name) => Array.IndexOf(args, name) is var i and >= 0 && i + 1 < args.Length ? args[i + 1] : null;
+        int boot = int.TryParse(Opt("--boot"), out int b) ? b : 9;
+        double seconds = double.TryParse(Opt("--seconds"), System.Globalization.CultureInfo.InvariantCulture, out var s) ? s : 8;
+        var root = ScummProject.Load(ScummProject.FindRelatedFiles(Host.GameFile), null);
+        // --only step|workers: one way per run, so neither finds the other's pictures already decoded.
+        string only = Opt("--only");
+        foreach (bool background in new[] { false, true })
+            if (only == null || only == (background ? "workers" : "step")) Play(root, boot, seconds, background);
+    }
+
+    private static void Play(ScummBlock root, int boot, double seconds, bool background)
+    {
+        using var game = new ScriptedGame { BootParam = boot, CostumeModsInBackground = background };
+        game.Load(root, Host.GameFile);
+        var view = new ScriptedView(game) { RenderActorsOnWorkers = background };
+        var ticks = new List<double>();
+        var captures = new List<double>();
+        double firstPicture = -1;
+        int black = 0, frames = 0;
+        var clock = Stopwatch.StartNew();
+        long played = Stopwatch.GetTimestamp();
+        game.Play(); // boots: the first room's costumes are given out in this step
+        double booting = Stopwatch.GetElapsedTime(played).TotalMilliseconds;
+        long jiffies = 0;
+        while (clock.Elapsed.TotalSeconds < seconds)
+        {
+            long due = (long)(clock.Elapsed.TotalSeconds * 60);
+            if (jiffies >= due)
+            {
+                Thread.Sleep(1);
+                continue;
+            }
+            jiffies++;
+            long t = Stopwatch.GetTimestamp();
+            game.Tick();
+            ticks.Add(Stopwatch.GetElapsedTime(t).TotalMilliseconds);
+            t = Stopwatch.GetTimestamp();
+            var frame = view.Capture();
+            captures.Add(Stopwatch.GetElapsedTime(t).TotalMilliseconds);
+            if (captures[^1] > 8)
+                Console.WriteLine($"    slow capture: {captures[^1]:F0} ms at {clock.Elapsed.TotalSeconds:F2} s ({(frame.Room is { } r && !ReferenceEquals(r, Player.Rooms.RoomScene.Blank) ? $"room, {r.Actors.Count} actors" : "black")})");
+            frames++;
+            bool shown = frame.Room is { } room && !ReferenceEquals(room, Player.Rooms.RoomScene.Blank) && room.Actors.Count > 0;
+            if (!shown) black++;
+            else if (firstPicture < 0) firstPicture = clock.Elapsed.TotalSeconds;
+        }
+        static string Worst(List<double> ms) => ms.Count == 0 ? "-" :
+            $"max {ms.Max(),6:F0} ms, p99 {ms.Order().ElementAt((int)(ms.Count * 0.99)),5:F1} ms, over 16 ms {ms.Count(m => m > 16),3}";
+        Console.WriteLine($"  costume mods {(background ? "read on workers" : "read in the step   ")}: room {game.CurrentRoom}, {frames} frames in {seconds} s " +
+                          $"({jiffies} jiffies, {frames * 1000 / Math.Max(1, clock.ElapsedMilliseconds) * 1.0:F0}/s)");
+        Console.WriteLine($"    boot step (Play): {booting:F0} ms");
+        Console.WriteLine($"    ticks:    {Worst(ticks)}");
+        Console.WriteLine($"    captures: {Worst(captures)}");
+        Console.WriteLine($"    first frame with the room and its actors after {firstPicture:F1} s; {black} frames black or without actors");
+    }
+}
