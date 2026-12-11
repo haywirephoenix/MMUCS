@@ -138,7 +138,7 @@ internal static class GameOnly
             }
             var files = ScummProject.FindRelatedFiles(file);
             var root = await Task.Run(() => ScummProject.Load(files, null));
-            var vm = new GameViewModel(root, files.Count > 0 ? Path.GetFullPath(files[0]) : file, settings, modsInBackground: record == null && replay == null);
+            var vm = new GameViewModel(root, files.Count > 0 ? Path.GetFullPath(files[0]) : file, settings); // recording and replaying load as play does, so a recording shows what was seen
             vm.Scripted.BootParam = bootParam;
             vm.Scripted.Verbose = verbose;
             if (record != null) StartRecording(desktop, vm.Scripted, record, bootParam, file);

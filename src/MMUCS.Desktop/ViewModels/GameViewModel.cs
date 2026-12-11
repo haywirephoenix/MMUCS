@@ -34,8 +34,8 @@ public sealed partial class GameViewModel : ObservableObject, IDisposable
     /// <param name="gameFile">The game file opened, whose NUT fonts the game's text is drawn in (none without it).</param>
     /// <param name="settings">Where the font choice is kept (shared with the media player).</param>
     /// <param name="modsInBackground">
-    /// Costumes' mod cels are read on workers while the game plays (<see cref="ScriptedGame.CostumeModsInBackground"/>);
-    /// off for a recording or a replay, whose costumes must carry their mods from their first frame as mprobe's do.
+    /// Costumes' mod cels are read on workers while the game plays (<see cref="ScriptedGame.CostumeModsInBackground"/>), and each
+    /// room's costumes loaded on entering it; off, each costume carries its mods from its first frame (read in the engine's step).
     /// </param>
     public GameViewModel(ScummBlock root, string gameFile = null, AppSettings settings = null, bool modsInBackground = true)
     {
