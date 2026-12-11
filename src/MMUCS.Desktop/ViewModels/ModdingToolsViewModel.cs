@@ -189,13 +189,16 @@ public sealed partial class ModdingToolsViewModel : ObservableObject
         ];
         BackgroundsUpscale = new ModelUpscaleViewModel(this, root, (true, true, false, false), "UpscaledBackgrounds",
             (() => settings?.ModdingBackgroundsModel, v => Save(s => s.ModdingBackgroundsModel = v)),
-            (() => settings?.ModdingBackgroundsMod, v => Save(s => s.ModdingBackgroundsMod = v)));
+            (() => settings?.ModdingBackgroundsMod, v => Save(s => s.ModdingBackgroundsMod = v)),
+            (() => settings?.ModdingBackgroundsPack ?? true, v => Save(s => s.ModdingBackgroundsPack = v)));
         ActorsUpscale = new ModelUpscaleViewModel(this, root, (false, false, true, false), "UpscaledActors",
             (() => settings?.ModdingActorsModel, v => Save(s => s.ModdingActorsModel = v)),
-            (() => settings?.ModdingActorsMod, v => Save(s => s.ModdingActorsMod = v)));
+            (() => settings?.ModdingActorsMod, v => Save(s => s.ModdingActorsMod = v)),
+            (() => settings?.ModdingActorsPack ?? true, v => Save(s => s.ModdingActorsPack = v)));
         IconsUpscale = new ModelUpscaleViewModel(this, root, (false, false, false, true), "UpscaledIcons",
             (() => settings?.ModdingIconsModel, v => Save(s => s.ModdingIconsModel = v)),
-            (() => settings?.ModdingIconsMod, v => Save(s => s.ModdingIconsMod = v)));
+            (() => settings?.ModdingIconsMod, v => Save(s => s.ModdingIconsMod = v)),
+            (() => settings?.ModdingIconsPack ?? true, v => Save(s => s.ModdingIconsPack = v)));
         Actors = new ActorsToolViewModel(this, root, settings);
         Pack = new PackToolViewModel(this, gameFile);
         SelectedTool = Tools.First(t => t.Tool == start);
@@ -320,10 +323,33 @@ public sealed partial class ModdingToolsViewModel : ObservableObject
                            (IsUnderModsFolder(dest) ? " Turn it on in the game window's Mods view." : " Move it into the _mods folder beside the game to use it.");
             HasWritten = true;
             OnPropertyChanged(nameof(DestinationHint));
+            if (BackgroundsUpscale.PackWhenDone) WriteSummary += await PackWrittenAsync(dest, cts.Token);
         }
         catch (OperationCanceledException) { WriteSummary = "Cancelled: the mod is part written."; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { WriteSummary = $"Couldn't write: {ex.Message}"; }
         finally { End(); }
+    }
+
+    /// <summary>
+    /// Packs the mod a tool has just written at <paramref name="dest"/> (<see cref="ModPacker"/>), on the window's progress,
+    /// while the tool is still busy: what it did, as a sentence to add to the tool's summary ("" when there was nothing to pack).
+    /// </summary>
+    public async Task<string> PackWrittenAsync(string dest, CancellationToken token)
+    {
+        if (!Directory.Exists(dest)) return "";
+        int scale = MMUCS.Core.Imaging.Upscaling.Upscaler.ModScale(dest) ?? 1;
+        ProgressIndeterminate = false;
+        var progress = new Progress<(int Done, int Total)>(p => Report(p.Done, p.Total, "Packing the mod"));
+        Pack?.Stale();
+        try
+        {
+            var r = await Task.Run(() => MMUCS.Core.Imaging.ModPacker.PackMod(dest, scale, progress, token), token);
+            if (r.Folders == 0 && r.Problems.Count == 0) return "";
+            return $" Packed {r.Images:N0} image{(r.Images == 1 ? "" : "s")} in {r.Folders} folder{(r.Folders == 1 ? "" : "s")}." +
+                   (r.Problems.Count == 0 ? "" : $" {r.Problems.Count} folder{(r.Problems.Count == 1 ? " wasn't" : "s weren't")} packed ({r.Problems[0]}{(r.Problems.Count > 1 ? "; Pack shows the rest" : "")}).");
+        }
+        catch (OperationCanceledException) { return " Packing was cancelled: the folders packed so far are packed, the rest are as they were."; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { return $" Couldn't pack it: {ex.Message}"; }
     }
 
     internal bool IsUnderModsFolder(string dest) => ModsFolder != null &&

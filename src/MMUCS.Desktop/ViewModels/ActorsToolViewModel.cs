@@ -190,6 +190,7 @@ public sealed partial class ActorsToolViewModel : ObservableObject
                            (_parent.IsUnderModsFolder(dest) ? " Turn it on in the game window's Mods view." : " Move it into the _mods folder beside the game to use it.");
             HasWritten = true;
             OnPropertyChanged(nameof(DestinationHint));
+            if (_parent.ActorsUpscale.PackWhenDone) WriteSummary += await _parent.PackWrittenAsync(dest, cts.Token);
         }
         catch (OperationCanceledException) { WriteSummary = "Cancelled: the mod is part written."; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { WriteSummary = $"Couldn't write: {ex.Message}"; }

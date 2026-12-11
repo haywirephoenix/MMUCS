@@ -126,6 +126,8 @@
               <Button Content="Match" Command="{Binding MatchCommand}" IsEnabled="{Binding CanMatch}" MinWidth="90" Classes="accent" />
               <Button Content="Write mod" Command="{Binding WriteCommand}" IsEnabled="{Binding CanWrite}" MinWidth="90" />
               <Button Content="Open folder" Click="OnOpenDestination" IsVisible="{Binding HasWritten}" />
+              <CheckBox Content="Pack the mod when done" IsChecked="{Binding BackgroundsUpscale.PackWhenDone}" IsEnabled="{Binding IsIdle}" Margin="8,0,0,0"
+                        ToolTip.Tip="Packs the mod's images into images.mmpack files once they're written, so the game loads them faster (see Pack)." />
             </StackPanel>
             <TextBlock Text="{Binding MatchSummary}" TextWrapping="Wrap" FontSize="12" IsVisible="{Binding MatchSummary, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
             <TextBlock Text="{Binding WriteSummary}" TextWrapping="Wrap" FontSize="12" FontWeight="SemiBold"
@@ -214,6 +216,8 @@
               <Button Content="Match" Command="{Binding Actors.MatchCommand}" IsEnabled="{Binding Actors.CanMatch}" MinWidth="90" Classes="accent" />
               <Button Content="Write mod" Command="{Binding Actors.WriteCommand}" IsEnabled="{Binding Actors.CanWrite}" MinWidth="90" />
               <Button Content="Open folder" Click="OnOpenActorsDestination" IsVisible="{Binding Actors.HasWritten}" />
+              <CheckBox Content="Pack the mod when done" IsChecked="{Binding ActorsUpscale.PackWhenDone}" IsEnabled="{Binding IsIdle}" Margin="8,0,0,0"
+                        ToolTip.Tip="Packs the mod's images into images.mmpack files once they're written, so the game loads them faster (see Pack)." />
             </StackPanel>
             <TextBlock Text="{Binding Actors.MatchSummary}" TextWrapping="Wrap" FontSize="12" IsVisible="{Binding Actors.MatchSummary, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
             <TextBlock Text="{Binding Actors.WriteSummary}" TextWrapping="Wrap" FontSize="12" FontWeight="SemiBold"

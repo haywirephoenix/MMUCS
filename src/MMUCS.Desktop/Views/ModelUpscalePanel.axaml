@@ -63,7 +63,11 @@
         <NumericUpDown Value="{Binding Start}" Minimum="0" Increment="1" FormatString="0" Width="110" IsEnabled="{Binding OnlySome}" />
         <TextBlock Classes="hint" VerticalAlignment="Center" Text="To try a few, or go in chunks: the start moves on after each." />
       </StackPanel>
-      <CheckBox Grid.Row="10" Grid.Column="2" Content="Redo: upscale again what's already in the mod" IsChecked="{Binding Force}" Margin="0,6,0,0" />
+      <StackPanel Grid.Row="10" Grid.Column="2" Orientation="Horizontal" Spacing="16" Margin="0,6,0,0">
+        <CheckBox Content="Redo: upscale again what's already in the mod" IsChecked="{Binding Force}" />
+        <CheckBox Content="Pack the mod when done" IsChecked="{Binding PackWhenDone}"
+                  ToolTip.Tip="Packs the mod's images into images.mmpack files once they're written, so the game loads them faster (see Pack)." />
+      </StackPanel>
     </Grid>
 
     <StackPanel Grid.Row="2" Spacing="6" Margin="0,12,0,6">

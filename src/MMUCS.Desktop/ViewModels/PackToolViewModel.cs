@@ -54,6 +54,9 @@ public sealed partial class PackToolViewModel : ObservableObject
         OnPropertyChanged(nameof(CanUnpack));
     }
 
+    /// <summary>Another tool packed a mod: the list is made again the next time the tool is shown.</summary>
+    internal void Stale() => _listed = false;
+
     /// <summary>Lists the mods the first time the tool is shown.</summary>
     internal void Shown()
     {

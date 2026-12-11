@@ -53,7 +53,11 @@ public static class ModPacker
 
     /// <summary>Packs every folder of <paramref name="mod"/> (<see cref="Folders"/>) with images not packed, several at once.</summary>
     public static Result PackMod(GameMods.Mod mod, IProgress<(int Done, int Total)> progress = null, CancellationToken token = default) =>
-        Each(mod.Folder, Folders(mod.Folder).Where(d => Directory.EnumerateFiles(d, "*.png").Any()).ToList(), dir => Pack(dir, mod.Scale), progress, token);
+        PackMod(mod.Folder, mod.Scale, progress, token);
+
+    /// <summary>Packs every folder of the mod at <paramref name="modFolder"/> (its scale <paramref name="scale"/>) with images not packed, several at once.</summary>
+    public static Result PackMod(string modFolder, int scale, IProgress<(int Done, int Total)> progress = null, CancellationToken token = default) =>
+        Each(modFolder, Folders(modFolder).Where(d => Directory.EnumerateFiles(d, "*.png").Any()).ToList(), dir => Pack(dir, scale), progress, token);
 
     /// <summary>Unpacks every packed folder of <paramref name="modFolder"/>, several at once.</summary>
     public static Result UnpackMod(string modFolder, IProgress<(int Done, int Total)> progress = null, CancellationToken token = default) =>

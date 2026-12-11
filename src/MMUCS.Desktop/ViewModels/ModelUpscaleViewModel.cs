@@ -29,10 +29,12 @@ public sealed partial class ModelUpscaleViewModel : ObservableObject
     private readonly (bool Backgrounds, bool Objects, bool Costumes, bool Icons) _kinds;
     private readonly string _modName;
     private readonly Action<string> _saveChoice, _saveMod;
+    private readonly Action<bool> _savePack;
     private bool _restoring;
 
     internal ModelUpscaleViewModel(ModdingToolsViewModel parent, ScummBlock root, (bool Backgrounds, bool Objects, bool Costumes, bool Icons) kinds, string modName,
-                                   (Func<string> Get, Action<string> Set) choice, (Func<string> Get, Action<string> Set) mod)
+                                   (Func<string> Get, Action<string> Set) choice, (Func<string> Get, Action<string> Set) mod,
+                                   (Func<bool> Get, Action<bool> Set) pack)
     {
         _parent = parent;
         _root = root;
@@ -46,6 +48,8 @@ public sealed partial class ModelUpscaleViewModel : ObservableObject
             u.ModelFetched += name => { if (u == Upscaler) Model = Models.FirstOrDefault(m => m.Name == name) ?? Model; };
         }
         DestinationFolder = !string.IsNullOrWhiteSpace(mod.Get()) ? mod.Get() : DefaultDestination;
+        PackWhenDone = pack.Get();
+        _savePack = pack.Set;
         Restore(choice.Get());
     }
 
@@ -93,6 +97,14 @@ public sealed partial class ModelUpscaleViewModel : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanRun), nameof(DestinationHint))]
     public partial string DestinationFolder { get; set; }
+
+    /// <summary>
+    /// Pack the mod when it's written (<see cref="ModdingToolsViewModel.PackWrittenAsync"/>): this section's, whether it's
+    /// upscaled with a model or written from images of one's own.
+    /// </summary>
+    [ObservableProperty] public partial bool PackWhenDone { get; set; }
+
+    partial void OnPackWhenDoneChanged(bool value) => _savePack?.Invoke(value);
 
     /// <summary>Upscale again what's already in the mod.</summary>
     [ObservableProperty] public partial bool Force { get; set; }
@@ -249,6 +261,7 @@ public sealed partial class ModelUpscaleViewModel : ObservableObject
                       (_parent.IsUnderModsFolder(dest) ? " The game window shows them the next time it draws them." : " Move the mod into the _mods folder beside the game to use it.");
             if (OnlySome && next < total) Start = next;
             HasWritten = written > 0 || skipped > 0;
+            if (PackWhenDone && written > 0) Summary += await _parent.PackWrittenAsync(dest, cts.Token);
         }
         catch (OperationCanceledException) { Summary = $"Cancelled after {written} upscaled: those are in the mod, the rest aren't."; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { Summary = $"Couldn't upscale: {ex.Message}"; }

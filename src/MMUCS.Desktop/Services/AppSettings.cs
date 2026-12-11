@@ -78,6 +78,10 @@ public sealed class AppSettings
     public string ModdingActorsMod { get; set; }
     public string ModdingIconsModel { get; set; }
     public string ModdingIconsMod { get; set; }
+    /// <summary>Whether Backgrounds, Actors and Icons pack the mod they write when they're done (ModPacker).</summary>
+    public bool ModdingBackgroundsPack { get; set; } = true;
+    public bool ModdingActorsPack { get; set; } = true;
+    public bool ModdingIconsPack { get; set; } = true;
 
     // Export wizard
     public string LastExportFolder { get; set; }
