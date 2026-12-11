@@ -356,13 +356,22 @@ public sealed class ScriptStore
         return costume;
     }
 
-    /// <summary>The numbers of the costumes kept in <paramref name="room"/>'s file (its LFLF's AKOS blocks), those its scenes mostly use.</summary>
+    /// <summary>
+    /// The costumes <paramref name="room"/>'s scenes may show: those kept in its file (its LFLF's AKOS blocks), then those its
+    /// scripts dress an actor in that are kept elsewhere (as Guybrush's special animations are).
+    /// </summary>
     public List<int> RoomCostumes(int room)
     {
         var numbers = new List<int>();
         if (RoomBlock(room) is not { } lflf) return numbers;
         foreach (var child in lflf.Children)
             if (child.Tag == ScummTag.AKOS && RoomActors.CostumeNumber(child) is int n && n > 0) numbers.Add(n);
+        try
+        {
+            foreach (int n in RoomActors.CostumesDressedIn(lflf))
+                if (!numbers.Contains(n)) numbers.Add(n);
+        }
+        catch (Exception ex) when (ex is IndexOutOfRangeException or ArgumentException) { }
         return numbers;
     }
 

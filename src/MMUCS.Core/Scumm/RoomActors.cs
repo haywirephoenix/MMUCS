@@ -639,6 +639,32 @@ public static partial class RoomActors
         return player;
     }
 
+    /// <summary>
+    /// The costumes <paramref name="lflf"/>'s scripts dress an actor in with a constant: their own setCostume ops, and the
+    /// costumes they pass to scripts that dress the actor given (the game's and the room's). Those its scenes may switch an
+    /// actor to, wherever they're kept (Guybrush's special animations are in other rooms' files).
+    /// </summary>
+    public static List<int> CostumesDressedIn(ScummBlock lflf)
+    {
+        var scripts = Walk(lflf, 4).Where(b => IsScriptTag(b.Tag)).ToList();
+        var globalDressers = DressersFor(lflf);
+        var localDressers = new Dictionary<int, IReadOnlyList<ParamCostume>>();
+        foreach (var b in scripts.Where(b => b.Tag == ScummTag.LSCR && b.DataLength >= 4))
+            if (ParamCostumes(b.DataSpan) is { Count: > 0 } pcs) localDressers[(int)b.DataSpan.U32LE(0)] = pcs;
+        IReadOnlyList<ParamCostume> Dresser(int no) =>
+            (no >= 2000 ? localDressers : globalDressers).TryGetValue(no, out var pcs) ? pcs : null;
+        var costumes = new List<int>();
+        var seen = new HashSet<int>();
+        foreach (var b in scripts)
+        {
+            foreach (var (_, _, costume) in CostumeSets(b.DataSpan))
+                if (costume > 0 && seen.Add(costume)) costumes.Add(costume);
+            foreach (var (_, _, _, pc, _) in DressingCalls(b.DataSpan, Dresser))
+                if (pc.Costume > 0 && seen.Add(pc.Costume)) costumes.Add(pc.Costume);
+        }
+        return costumes;
+    }
+
     /// <summary>The costume number of an AKOS block, from the index (null without an index).</summary>
     public static int? CostumeNumber(ScummBlock akos)
     {
