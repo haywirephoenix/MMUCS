@@ -170,6 +170,12 @@ public sealed class ScriptedView
     /// <summary>The object image being loaded (the cursor's or a blasted object's), if any (tests wait on it).</summary>
     public Task CursorLoading { get; private set; } = Task.CompletedTask;
 
+    /// <summary>
+    /// Whether the last capture wasn't the game as it is: black or held while a room's scene or images load, or an actor drawn
+    /// as a stand-in or from its cels in game pixels while its hi-res ones load (tests capture again until it's false).
+    /// </summary>
+    public bool IsWaiting => _settlingSince != 0 || _actorsWaiting;
+
     /// <summary>What the game shows now, ready to draw on any thread.</summary>
     public GameFrame Capture()
     {

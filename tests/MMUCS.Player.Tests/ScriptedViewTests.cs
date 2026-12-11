@@ -228,13 +228,11 @@ public class ScriptedViewTests
         var view = new ScriptedView(game) { FullSizeActors = false };
         game.Play();
         for (int i = 0; i < 60 * 3; i++) game.Tick();
-        view.Capture();
-        await view.Building;
-        var engine = Assert.Single(Assert.IsType<RoomScene>(view.Capture().Room).Actors, a => a.Actor == 1);
+        var engine = Assert.Single(Assert.IsType<RoomScene>((await Settled(view)).Room).Actors, a => a.Actor == 1);
 
         // Smooth scaling (the default): rendered at 100% and drawn at his scale, the same size and place as the engine's scaled picture, to a pixel or two.
         view.FullSizeActors = true;
-        var full = Assert.Single(Assert.IsType<RoomScene>(view.Capture().Room).Actors, a => a.Actor == 1);
+        var full = Assert.Single(Assert.IsType<RoomScene>((await Settled(view)).Room).Actors, a => a.Actor == 1);
         int scale = Assert.Single(game.Vm.Actors.Pictures, p => p.Actor == 1).Scale;
         if (scale < 255) Assert.True(full.Image.Width > engine.Image.Width);
         Assert.Equal(engine.Image.Width * engine.Scale, full.Image.Width * full.Scale, 2.5);
@@ -244,7 +242,7 @@ public class ScriptedViewTests
 
         // Held: his picture stays the frame he had while the game runs on.
         view.HoldActorFrames = true;
-        var held = Assert.Single(Assert.IsType<RoomScene>(view.Capture().Room).Actors, a => a.Actor == 1).Image;
+        var held = Assert.Single(Assert.IsType<RoomScene>((await Settled(view)).Room).Actors, a => a.Actor == 1).Image;
         for (int i = 0; i < 60 * 2; i++)
         {
             game.Tick();
@@ -275,10 +273,7 @@ public class ScriptedViewTests
         }
         Assert.Single(game.Vm.Subtitles);
         for (int i = 0; i < 12; i++) game.Tick(); // a frame after it went up, so it's in what the frame drew
-        view.Capture();
-        await view.Building;
-
-        var frame = view.Capture();
+        var frame = await Settled(view);
         var text = Assert.Single(frame.RoomTexts, t => t is { IsEmpty: false }); // over the talking actor, so it moves with the room
         Assert.Equal(frame.RoomTexts.Count, frame.RoomTextShifts.Count);
         Assert.DoesNotContain(frame.Texts, t => t is { IsEmpty: false });
@@ -377,6 +372,24 @@ public class ScriptedViewTests
 
     /// <summary>A root with nothing in it: enough for the input mapping, which needs no game data.</summary>
     private static ScummBlock TinyGame() => new() { Tag = 0, TagName = "empty" };
+
+    /// <summary>
+    /// The frame once the room's scene and its actors' hi-res cels are in: a room just entered is black until they are, and
+    /// they load on workers (the game doesn't tick meanwhile).
+    /// </summary>
+    private static async Task<GameFrame> Settled(ScriptedView view)
+    {
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        while (true)
+        {
+            var frame = view.Capture();
+            await view.Building;
+            await view.CursorLoading;
+            if (!view.IsWaiting) return frame;
+            if (started.Elapsed.TotalSeconds > 20) Assert.Fail($"Room {view.Game.CurrentRoom}'s images were still loading after 20 s");
+            await Task.Delay(10);
+        }
+    }
 
     private static SKBitmap Draw(GameFrame frame, string name)
     {
