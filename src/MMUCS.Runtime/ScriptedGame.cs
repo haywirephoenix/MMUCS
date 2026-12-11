@@ -416,12 +416,19 @@ public sealed class ScriptedGame : IDisposable
         }
     }
 
+    /// <summary>
+    /// A costume's mod cels are read on a worker, the costume given out with its game cels meanwhile
+    /// (<see cref="ScriptStore.CostumeModsInBackground"/>), so the host's thread doesn't wait seconds for a hi-res costume
+    /// in the engine's step. Set it before <see cref="Load"/>. Off, a costume carries its mods from its first frame, as headless runs need.
+    /// </summary>
+    public bool CostumeModsInBackground { get; set; }
+
     /// <summary>Gets the game's scripts and tables ready; <see cref="Play"/> boots it. Without <paramref name="gameFile"/> videos are skipped.</summary>
     public void Load(ScummBlock root, string gameFile = null)
     {
         Root = root ?? throw new ArgumentNullException(nameof(root));
         GameFile = gameFile;
-        Scripts = new ScriptStore(root) { CostumeMods = gameFile == null ? null : CostumeCelMods.Load(gameFile) };
+        Scripts = new ScriptStore(root) { CostumeMods = gameFile == null ? null : CostumeCelMods.Load(gameFile), CostumeModsInBackground = CostumeModsInBackground };
         _widescreen = gameFile == null || GameMods.AnyWidescreen(gameFile);
         Music = null;
         MusicOutput = null;

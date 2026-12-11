@@ -25,8 +25,11 @@ public static class ModSheets
 
     private static readonly Folder None = new(new Dictionary<string, Frame>(), []);
 
-    /// <summary>The most the kept sheet pictures take (their pixels): a few 4× sheets.</summary>
-    public const long MaxBytes = 256L << 20;
+    /// <summary>
+    /// The most the kept sheet pictures take (their pixels): a sixteenth of the memory the process may use, from 256 MB to 1 GB
+    /// (a 4× costume sheet is some 50 MB decoded, and a costume can have twenty).
+    /// </summary>
+    public static readonly long MaxBytes = Math.Clamp(GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / 16, 256L << 20, 1024L << 20);
 
     /// <summary>An alpha this low or lower is see-through: an upscaler's faint specks round an image.</summary>
     public const int AlphaFloor = 8;
@@ -35,6 +38,7 @@ public static class ModSheets
     public const int AlphaCeiling = 247;
 
     private static readonly Dictionary<string, (string Stamp, Folder Folder)> Folders = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<string, Lazy<PngImage>> Decoding = new(StringComparer.OrdinalIgnoreCase);
     private static readonly LinkedList<(string File, DateTime Written, PngImage Image)> Kept = [];
 
     /// <summary>Whether <paramref name="png"/> is a sheet's picture: it has a layout file beside it.</summary>
@@ -57,6 +61,40 @@ public static class ModSheets
         var folder = Read(dir, layouts);
         lock (Folders) Folders[dir] = (stamp, folder);
         return folder;
+    }
+
+    /// <summary>
+    /// Reads the sheets of every enabled mod beside <paramref name="gameFile"/> ahead of the game (their layouts, and their
+    /// pictures' headers, not their pixels), on several threads, so the game's first look at each folder finds them read.
+    /// <paramref name="progress"/> hears how many folders are read of how many. Returns how many sheet images there are.
+    /// </summary>
+    public static int ReadAll(string gameFile, Action<int, int> progress = null, System.Threading.CancellationToken token = default)
+    {
+        var dirs = new List<string>();
+        foreach (var mod in GameMods.Load(gameFile))
+        {
+            string rooms = Path.Combine(mod.Folder, "rooms");
+            if (!mod.Enabled || !Directory.Exists(rooms)) continue;
+            try
+            {
+                foreach (string room in Directory.EnumerateDirectories(rooms))
+                {
+                    string objects = Path.Combine(room, "objects"), costumes = Path.Combine(room, "costumes");
+                    if (Directory.Exists(objects)) dirs.Add(objects);
+                    if (Directory.Exists(costumes)) dirs.AddRange(Directory.EnumerateDirectories(costumes));
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+        int done = 0, images = 0;
+        progress?.Invoke(0, dirs.Count);
+        System.Threading.Tasks.Parallel.ForEach(dirs, new System.Threading.Tasks.ParallelOptions { CancellationToken = token, MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) }, dir =>
+        {
+            System.Threading.Interlocked.Add(ref images, In(dir).Frames.Count);
+            int n = System.Threading.Interlocked.Increment(ref done);
+            if (n % 16 == 0 || n == dirs.Count) progress?.Invoke(n, dirs.Count);
+        });
+        return images;
     }
 
     /// <summary>The sheet's picture beside a layout file.</summary>
@@ -142,16 +180,34 @@ public static class ModSheets
                     Kept.AddFirst(node);
                     return node.Value.Image;
                 }
-        var png = PngReader.Load(file);
-        var argb = png.IsIndexed ? png.ToArgb() : (uint[])png.Argb.Clone();
-        TidyAlpha(argb);
-        var image = new PngImage { Width = png.Width, Height = png.Height, Argb = argb };
-        lock (Kept)
+        // One decode of a sheet however many threads ask for it at once (Apply reads a costume's sheets in parallel, the view its cels).
+        Lazy<PngImage> decoding;
+        string key = file + "|" + written.Ticks;
+        lock (Decoding)
+            if (!Decoding.TryGetValue(key, out decoding))
+                Decoding[key] = decoding = new Lazy<PngImage>(() => Decode(file), System.Threading.LazyThreadSafetyMode.ExecutionAndPublication);
+        try
         {
-            Kept.AddFirst((file, written, image));
-            while (Kept.Count > 1 && Kept.Sum(k => (long)k.Image.Width * k.Image.Height * 4) > MaxBytes) Kept.RemoveLast();
+            var image = decoding.Value;
+            lock (Kept)
+            {
+                if (!Kept.Any(k => ReferenceEquals(k.Image, image))) Kept.AddFirst((file, written, image));
+                while (Kept.Count > 1 && Kept.Sum(k => (long)k.Image.Width * k.Image.Height * 4) > MaxBytes) Kept.RemoveLast();
+            }
+            return image;
         }
-        return image;
+        finally
+        {
+            lock (Decoding) Decoding.Remove(key);
+        }
+    }
+
+    private static PngImage Decode(string file)
+    {
+        var png = PngReader.Load(file);
+        var argb = png.IsIndexed ? png.ToArgb() : png.Argb;
+        TidyAlpha(argb);
+        return new PngImage { Width = png.Width, Height = png.Height, Argb = argb };
     }
 
     /// <summary>

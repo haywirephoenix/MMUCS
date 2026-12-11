@@ -181,18 +181,31 @@ public sealed class CostumeCelMods
         if (d == null) return;
         var found = Find(akos);
         if (found.Count == 0) { d.ModCels = null; return; }
-        var cels = new Dictionary<int, AkosModCel>();
-        foreach (var (number, cel) in found)
+        var cels = new System.Collections.Concurrent.ConcurrentDictionary<int, AkosModCel>();
+        // A sheet's cels together, each sheet's picture decoded once (a hi-res costume's sheets are some 50 MB each decoded, too
+        // many to keep), and the sheets on several cores: a costume of 700 cels on 20 sheets is read in a few seconds, not twenty.
+        var bySheet = found.Values.Where(c => c.Number < d.CelOffsets.Length)
+            .GroupBy(c => ModSheets.Find(c.File)?.Picture ?? c.File, StringComparer.OrdinalIgnoreCase).ToList();
+        System.Threading.Tasks.Parallel.ForEach(bySheet, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = Workers }, sheet =>
         {
-            if (number >= d.CelOffsets.Length) continue;
-            try { cels[number] = Read(d, cel); }
-            catch (Exception ex) when (ex is IOException or InvalidDataException or FormatException or IndexOutOfRangeException)
+            foreach (var cel in sheet)
             {
-                lock (Problems) Problems.Add($"{cel.Mod}: {Path.GetFileName(cel.File)}: {ex.Message}");
+                try { cels[cel.Number] = Read(d, cel); }
+                catch (Exception ex) when (ex is IOException or InvalidDataException or FormatException or IndexOutOfRangeException)
+                {
+                    lock (Problems) Problems.Add($"{cel.Mod}: {Path.GetFileName(cel.File)}: {ex.Message}");
+                }
             }
-        }
-        d.ModCels = cels.Count == 0 ? null : cels;
+        });
+        // In cel order, as the cels were found: a view going through them goes through the sheets in turn.
+        d.ModCels = cels.IsEmpty ? null : cels.OrderBy(kv => kv.Key).ToDictionary(kv => kv.Key, kv => kv.Value);
     }
+
+    /// <summary>How many of a costume's sheets <see cref="Apply"/> reads at once: half the cores, up to 4 (each holds a sheet's picture).</summary>
+    private static int Workers => Math.Clamp(Environment.ProcessorCount / 2, 1, 4);
+
+    /// <summary>Whether the mods have any cel for the costume in <paramref name="akos"/>.</summary>
+    public bool Has(ScummBlock akos) => _mods.Count > 0 && Find(akos).Count > 0;
 
     /// <summary>
     /// <paramref name="cel"/>'s PNG as the costume in <paramref name="d"/> draws it: in its own colours, at its offset,

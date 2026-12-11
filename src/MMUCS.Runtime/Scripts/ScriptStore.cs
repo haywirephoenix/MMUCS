@@ -122,8 +122,12 @@ public sealed record ObjectPlace(int Slot, int Id, int Parent, int ParentState, 
     public ObjectPlace Own() => this with { Hotspots = Hotspots.ToArray() };
 }
 
-/// <summary>A costume the scripts can give an actor: its number, its AKOS block and what's parsed from it.</summary>
-public sealed record Costume(int Number, ScummBlock Block, AkosData Data);
+/// <summary>
+/// A costume the scripts can give an actor: its number, its AKOS block and what's parsed from it. <paramref name="ModsPending"/>:
+/// the mods have cels for it that are still being read in the background (<see cref="ScriptStore.CostumeModsInBackground"/>), so
+/// it has the game's cels for now; the store gives out the modded costume in its place once they're in.
+/// </summary>
+public sealed record Costume(int Number, ScummBlock Block, AkosData Data, bool ModsPending = false);
 
 /// <summary>
 /// Finds the game's scripts by the numbers the scripts use: global scripts through the DSCR directory,
@@ -285,12 +289,25 @@ public sealed class ScriptStore
     /// </summary>
     public CostumeCelMods CostumeMods { get; set; }
 
+    /// <summary>
+    /// Reads a costume's mod cels on a worker instead of in <see cref="Costume"/> (the game window's, whose thread waits for the
+    /// engine's steps: a hi-res costume's hundreds of cels take seconds). Until they're in, the costume is given out with the
+    /// game's cels and <see cref="MMUCS.Runtime.Scripts.Costume.ModsPending"/>, for the view to hold its picture; then with them. Off (the
+    /// default), <see cref="Costume"/> reads them itself, so a headless run (mprobe, the tests, a replay) sees the mods from
+    /// the costume's first frame.
+    /// </summary>
+    public bool CostumeModsInBackground { get; set; }
+
+    private int _modsGeneration; // which CostumeMods a background read is for: a read for older ones is dropped
+    private static readonly System.Threading.SemaphoreSlim Reading = new(2); // costumes read in the background at once
+
     /// <summary>Gives out costumes with <paramref name="mods"/>' cels from now on (null: the game's own), forgetting those given out before.</summary>
     public void ReplaceCostumeMods(CostumeCelMods mods)
     {
         lock (_costumes)
         {
             CostumeMods = mods;
+            _modsGeneration++;
             _costumes.Clear();
         }
     }
@@ -310,18 +327,60 @@ public sealed class ScriptStore
                     var data = AkosParser.Parse(akos);
                     if (CostumeMods is { } mods)
                     {
-                        mods.Apply(data, akos);
-                        lock (mods.Problems)
+                        if (CostumeModsInBackground && mods.Has(akos))
                         {
-                            foreach (var problem in mods.Problems) MMUCS.Core.Diagnostics.Log.Warn($"Costume mods: {problem}");
-                            mods.Problems.Clear();
+                            int generation = _modsGeneration;
+                            _ = System.Threading.Tasks.Task.Run(() => ReadMods(number, akos, mods, generation));
+                            return _costumes[number] = new Costume(number, akos, data, ModsPending: true);
                         }
+                        mods.Apply(data, akos);
+                        LogProblems(mods);
                     }
                     costume = new Costume(number, akos, data);
                 }
                 catch (Exception ex) when (ex is IndexOutOfRangeException or ArgumentException or NullReferenceException) { }
             }
             return _costumes[number] = costume;
+        }
+    }
+
+    /// <summary>On a worker: costume <paramref name="number"/> with <paramref name="mods"/>' cels, given out from now on in place of its game cels.</summary>
+    private async System.Threading.Tasks.Task ReadMods(int number, ScummBlock akos, CostumeCelMods mods, int generation)
+    {
+        Costume modded = null;
+        await Reading.WaitAsync();
+        try
+        {
+            var data = AkosParser.Parse(akos);
+            long start = System.Diagnostics.Stopwatch.GetTimestamp();
+            mods.Apply(data, akos);
+            LogProblems(mods);
+            double ms = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            if (ms > 500) MMUCS.Core.Diagnostics.Log.Info($"Costume mods: costume {number}'s {data.ModCels?.Count ?? 0} cels read in {ms / 1000:F1} s");
+            modded = new Costume(number, akos, data);
+        }
+        catch (Exception ex)
+        {
+            MMUCS.Core.Diagnostics.Log.Warn($"Costume mods: costume {number}: {ex.Message}");
+        }
+        finally
+        {
+            Reading.Release();
+            lock (_costumes)
+            {
+                // Its game cels stay when the mods' won't read: still given out, no longer waited for.
+                if (generation == _modsGeneration && _costumes.TryGetValue(number, out var given) && given is { ModsPending: true })
+                    _costumes[number] = modded ?? (given with { ModsPending = false });
+            }
+        }
+    }
+
+    private static void LogProblems(CostumeCelMods mods)
+    {
+        lock (mods.Problems)
+        {
+            foreach (var problem in mods.Problems) MMUCS.Core.Diagnostics.Log.Warn($"Costume mods: {problem}");
+            mods.Problems.Clear();
         }
     }
 
