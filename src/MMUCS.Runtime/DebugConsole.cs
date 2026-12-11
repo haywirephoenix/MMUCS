@@ -67,10 +67,13 @@ public sealed class DebugConsole
         if (command.Name != "help" && _vm() == null) return "No game is loaded yet.";
         try
         {
-            // A change to the engine runs on its thread, between frames.
-            return _game != null && command.Changes(args)
-                ? _game.RunDebug(() => command.Run(args))
-                : command.Run(args);
+            // A change to the engine runs on its thread, between frames (and is recorded, so a replay goes where it went).
+            if (_game != null && command.Changes(args))
+            {
+                _game.RecordConsole(line);
+                return _game.RunDebug(() => command.Run(args));
+            }
+            return command.Run(args);
         }
         catch (UsageException) { return $"Usage: {command.Usage}"; }
         catch (Exception ex) when (ex is ScriptException or InvalidOperationException or ArgumentException)

@@ -219,6 +219,9 @@ static class BootCommand
                     case "load":
                         LoadSave(e.File);
                         break;
+                    case "console":
+                        Line($"CONSOLE {e.File}: {new MMUCS.Runtime.DebugConsole(vm).Execute(e.File)}");
+                        break;
                 }
             }
             foreach (var input in inputs.Where(x => x.Jiffy == i))

@@ -179,7 +179,7 @@ public sealed class ScriptedGame : IDisposable
     /// <summary>
     /// Plays a recording's inputs (<see cref="InputRecording.Read"/>) into the game at the jiffies they were
     /// recorded at, as mprobe boot's <c>--replay</c> does: the pointer, buttons, keys, answers to system messages,
-    /// skipped videos and loaded saves. Start it before the game boots, so the jiffies count from boot.
+    /// skipped videos, loaded saves and debug console commands that changed the game. Start it before the game boots, so the jiffies count from boot.
     /// </summary>
     public void StartReplay(System.Collections.Generic.IEnumerable<InputRecording.Event> events)
     {
@@ -187,6 +187,14 @@ public sealed class ScriptedGame : IDisposable
         _answers = new(all.Where(e => e.Kind == "answer"));
         _replay = [.. all.Where(e => e.Kind != "answer")];
         _replayAt = 0;
+    }
+
+    private DebugConsole _replayConsole;
+
+    /// <summary>A debug console command that changes the game, written to the recording (<see cref="Recorder"/>).</summary>
+    internal void RecordConsole(string line)
+    {
+        if (Loop != null) Recorder?.Console(Loop.Jiffies, line);
     }
 
     private void EndReplay(string why)
@@ -235,6 +243,10 @@ public sealed class ScriptedGame : IDisposable
                     break;
                 case "load":
                     if (!LoadFile(e.File)) Log.Warn($"Game: replay: couldn't load {e.File}");
+                    break;
+                case "console":
+                    _replayConsole ??= new DebugConsole(this);
+                    Trace($"REPLAY console {e.File}: {_replayConsole.Execute(e.File)}");
                     break;
                 case "end":
                     _replayAt++;
@@ -1000,6 +1012,12 @@ public sealed class ScriptedGame : IDisposable
         }
         if (IsVideoPlaying)
         {
+            // What was recorded while the video played and doesn't reach the game (the pointer, a key or button let go, as
+            // the Escape that skipped it is): played, so the skip behind it isn't held up.
+            for (; _replay != null && _replayAt < _replay.Count && _replay[_replayAt] is { Kind: "move" or "key-up" or "release" } idle && idle.Jiffy <= Loop.Jiffies; _replayAt++)
+                if (idle.Kind == "key-up") Loop.ReleaseKey(idle.X);
+                else if (idle.Kind == "release") Loop.Release(idle.Button);
+                else Loop.Mouse = (idle.X, idle.Y);
             if (_replay != null && _replayAt < _replay.Count && _replay[_replayAt] is { Kind: "skip-video" } skip && skip.Jiffy <= Loop.Jiffies)
             {
                 _replayAt++;

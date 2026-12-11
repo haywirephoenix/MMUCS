@@ -29,6 +29,7 @@ public sealed class InputRecording : IDisposable
         ? new DirectoryInfo(DefaultFolder).GetFiles("*" + Extension).OrderByDescending(f => f.LastWriteTimeUtc).FirstOrDefault()?.FullName
         : null;
 
+    /// <param name="File">A load's save; a console event's command line.</param>
     public readonly record struct Event(long Jiffy, string Kind, int X = 0, int Y = 0, string File = null)
     {
         public MouseButton Button => X == 1 ? MouseButton.Right : MouseButton.Left;
@@ -101,6 +102,9 @@ public sealed class InputRecording : IDisposable
 
     public void SkipVideo(long jiffy) => Write(jiffy, "skip-video");
 
+    /// <summary>A debug console command that changes the game (room 9, var …), run as it was between frames.</summary>
+    public void Console(long jiffy, string line) => Write(jiffy, $"console {line.Trim()}");
+
     /// <summary>A save loaded: copied beside the recording, which names the copy.</summary>
     public void Load(long jiffy, string saveFile)
     {
@@ -154,6 +158,7 @@ public sealed class InputRecording : IDisposable
                 "key" or "key-up" or "answer" => new Event(jiffy, parts[1], Int(arg)),
                 "skip-video" or "end" => new Event(jiffy, parts[1]),
                 "load" when arg.Length > 0 => new Event(jiffy, "load", File: System.IO.Path.Combine(folder, arg)),
+                "console" when arg.Length > 0 => new Event(jiffy, "console", File: arg),
                 _ => throw Bad(),
             });
         }
