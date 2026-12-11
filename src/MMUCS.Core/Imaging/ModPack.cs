@@ -1,0 +1,249 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using K4os.Compression.LZ4;
+using MMUCS.Core.Scumm;
+
+namespace MMUCS.Core.Imaging;
+
+/// <summary>
+/// A mod folder's images packed into one file, <see cref="FileName"/> (made and undone by <see cref="ModPacker"/>): each
+/// image's pixels as they were, 0xAARRGGBB, compressed apiece with LZ4 (some four times faster to decode than the PNG
+/// they came from, at about its size), so one cel is read without its sheet. A sheet packed keeps its layout file's text,
+/// and its images their place on it, so unpacking gives the sheet back. A hi-res costume cel also keeps what reading its
+/// costume works out from its pixels (<see cref="CostumeCelMods.DownScale"/>: the cel in game pixels, what it covers and
+/// its shadow), so a costume's mods are read without decoding a hi-res pixel. <see cref="ModSheets"/> reads a pack beside
+/// a folder's sheets: its images are found at their own paths, as a sheet's are, and a file in the folder comes first.
+/// </summary>
+public sealed class ModPack
+{
+    /// <summary>A packed folder's pack.</summary>
+    public const string FileName = "images.mmpack";
+
+    private const string Magic = "MMUCS-PACK";
+    private const int Version = 1;
+
+    /// <summary>A sheet packed: its picture's file name, its layout file's text, and its scale.</summary>
+    public sealed record Sheet(string Picture, string Layout, int Scale);
+
+    /// <summary>
+    /// An image packed: its file name; the sheet it was on (-1: a PNG of its own) and its place there in game pixels; its
+    /// scale and size in pixels; where its pixels are; and where its game-pixel cel is (<see cref="SmallLength"/> 0: none),
+    /// worked out for <see cref="SmallScale"/> and <see cref="SmallOverGame"/> by <see cref="CostumeCelMods.DownScaleVersion"/>.
+    /// </summary>
+    public sealed class Entry
+    {
+        public ModPack Pack { get; internal set; }
+        public string Name { get; init; }
+        public int Sheet { get; init; } = -1;
+        public int X { get; init; }
+        public int Y { get; init; }
+        public int W { get; init; }
+        public int H { get; init; }
+        public int Scale { get; init; } = 1;
+        public int Width { get; init; }
+        public int Height { get; init; }
+        public long PixelsAt { get; internal set; }
+        public int PixelsLength { get; internal set; }
+        public long SmallAt { get; internal set; }
+        public int SmallLength { get; internal set; }
+        public int SmallVersion { get; init; }
+        public int SmallScale { get; init; }
+        public bool SmallOverGame { get; init; }
+
+        /// <summary>Whether it was on a sheet: its alpha is tidied as it's read, as a sheet's picture's is (<see cref="ModSheets.TidyAlpha(uint[])"/>).</summary>
+        public bool FromSheet => Sheet >= 0;
+    }
+
+    /// <summary>The pack's file.</summary>
+    public string Path { get; private init; }
+
+    public IReadOnlyList<Sheet> Sheets { get; private init; }
+
+    public IReadOnlyList<Entry> Entries { get; private init; }
+
+    /// <summary>The pack at <paramref name="path"/>, its index read (not its pixels); <see cref="InvalidDataException"/> when it isn't one.</summary>
+    public static ModPack Open(string path)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 1 << 16);
+        using var r = new BinaryReader(stream, Encoding.UTF8);
+        try
+        {
+            if (r.ReadString() != Magic) throw new InvalidDataException($"{System.IO.Path.GetFileName(path)} isn't an MMUCS pack");
+            int version = r.ReadInt32();
+            if (version != Version) throw new InvalidDataException($"{System.IO.Path.GetFileName(path)} is a version {version} pack: this MMUCS reads version {Version}");
+            var sheets = new Sheet[r.ReadInt32()];
+            for (int i = 0; i < sheets.Length; i++) sheets[i] = new Sheet(r.ReadString(), r.ReadString(), r.ReadInt32());
+            var entries = new Entry[r.ReadInt32()];
+            var pack = new ModPack { Path = path, Sheets = sheets, Entries = entries };
+            for (int i = 0; i < entries.Length; i++)
+            {
+                entries[i] = new Entry
+                {
+                    Pack = pack, Name = r.ReadString(), Sheet = r.ReadInt32(),
+                    X = r.ReadInt32(), Y = r.ReadInt32(), W = r.ReadInt32(), H = r.ReadInt32(), Scale = r.ReadInt32(),
+                    Width = r.ReadInt32(), Height = r.ReadInt32(),
+                    PixelsAt = r.ReadInt64(), PixelsLength = r.ReadInt32(),
+                    SmallAt = r.ReadInt64(), SmallLength = r.ReadInt32(),
+                    SmallVersion = r.ReadInt32(), SmallScale = r.ReadInt32(), SmallOverGame = r.ReadBoolean(),
+                };
+                if (entries[i].Sheet >= sheets.Length || entries[i].Width <= 0 || entries[i].Height <= 0 || entries[i].PixelsAt + entries[i].PixelsLength > stream.Length)
+                    throw new InvalidDataException($"{System.IO.Path.GetFileName(path)}: {entries[i].Name} is damaged");
+            }
+            return pack;
+        }
+        catch (EndOfStreamException) { throw new InvalidDataException($"{System.IO.Path.GetFileName(path)} is cut short"); }
+    }
+
+    /// <summary><paramref name="entry"/>'s pixels as they were packed (0xAARRGGBB; a sheet's not tidied yet).</summary>
+    public static uint[] Pixels(Entry entry)
+    {
+        var packed = Read(entry.Pack.Path, entry.PixelsAt, entry.PixelsLength);
+        var argb = new uint[entry.Width * entry.Height];
+        if (LZ4Codec.Decode(packed, MemoryMarshal.AsBytes(argb.AsSpan())) != argb.Length * 4)
+            throw new InvalidDataException($"{System.IO.Path.GetFileName(entry.Pack.Path)}: {entry.Name}'s pixels are damaged");
+        return argb;
+    }
+
+    /// <summary>
+    /// <paramref name="entry"/>'s cel in game pixels, when it was worked out for <paramref name="scale"/> and
+    /// <paramref name="overGame"/> by this MMUCS's <see cref="CostumeCelMods.DownScale"/>; else null (it's worked out again).
+    /// </summary>
+    public static CostumeCelMods.Small Small(Entry entry, int scale, bool overGame)
+    {
+        if (entry.SmallLength == 0 || entry.SmallVersion != CostumeCelMods.DownScaleVersion || entry.SmallScale != scale || entry.SmallOverGame != overGame)
+            return null;
+        var packed = Read(entry.Pack.Path, entry.SmallAt, entry.SmallLength);
+        int raw = BitConverter.ToInt32(packed);
+        var bytes = new byte[raw];
+        if (LZ4Codec.Decode(packed.AsSpan(4), bytes) != raw) return null;
+        using var r = new BinaryReader(new MemoryStream(bytes));
+        int w = r.ReadInt32(), h = r.ReadInt32(), n = w * h;
+        var argb = new uint[n];
+        r.Read(MemoryMarshal.AsBytes(argb.AsSpan()));
+        bool[] Bits()
+        {
+            var bits = new bool[n];
+            r.Read(MemoryMarshal.AsBytes(bits.AsSpan()));
+            return bits;
+        }
+        var covers = Bits();
+        var shadow = Bits();
+        var erased = r.ReadBoolean() ? Bits() : null;
+        return new CostumeCelMods.Small(argb, w, h, covers, shadow, erased);
+    }
+
+    private static byte[] Read(string path, long at, int length)
+    {
+        using var handle = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        var bytes = new byte[length];
+        if (RandomAccess.Read(handle, bytes, at) != length) throw new InvalidDataException($"{System.IO.Path.GetFileName(path)} is cut short");
+        return bytes;
+    }
+
+    /// <summary>Pixels packed: LZ4 HC (slower to pack, as quick to read and smaller than plain LZ4).</summary>
+    internal static byte[] PackPixels(ReadOnlySpan<uint> argb) => Compress(MemoryMarshal.AsBytes(argb));
+
+    /// <summary>Whether <paramref name="packed"/> (from <see cref="PackPixels"/>) decompresses to <paramref name="argb"/>.</summary>
+    internal static bool UnpacksTo(byte[] packed, uint[] argb)
+    {
+        var back = new uint[argb.Length];
+        return LZ4Codec.Decode(packed, MemoryMarshal.AsBytes(back.AsSpan())) == argb.Length * 4 && back.AsSpan().SequenceEqual(argb);
+    }
+
+    /// <summary>A game-pixel cel packed, as <see cref="Small"/> reads it.</summary>
+    internal static byte[] PackSmall(CostumeCelMods.Small small)
+    {
+        var ms = new MemoryStream();
+        using (var w = new BinaryWriter(ms, Encoding.UTF8, leaveOpen: true))
+        {
+            w.Write(small.Width);
+            w.Write(small.Height);
+            w.Write(MemoryMarshal.AsBytes(small.Argb.AsSpan()));
+            w.Write(MemoryMarshal.AsBytes(small.Covers.AsSpan()));
+            w.Write(MemoryMarshal.AsBytes(small.Shadow.AsSpan()));
+            w.Write(small.Erased != null);
+            if (small.Erased != null) w.Write(MemoryMarshal.AsBytes(small.Erased.AsSpan()));
+        }
+        var raw = ms.ToArray();
+        var packed = Compress(raw);
+        var result = new byte[packed.Length + 4];
+        BitConverter.TryWriteBytes(result, raw.Length);
+        packed.CopyTo(result, 4);
+        return result;
+    }
+
+    private static byte[] Compress(ReadOnlySpan<byte> source)
+    {
+        var target = new byte[LZ4Codec.MaximumOutputSize(source.Length)];
+        int n = LZ4Codec.Encode(source, target, LZ4Level.L09_HC);
+        return target[..n];
+    }
+
+    /// <summary>An entry to write: what it is, and its packed pixels and game-pixel cel (null: none).</summary>
+    internal sealed record Item(Entry Entry, byte[] Pixels, byte[] Small);
+
+    /// <summary>Writes a pack of <paramref name="sheets"/> and <paramref name="items"/> to <paramref name="path"/>.</summary>
+    internal static void Write(string path, IReadOnlyList<Sheet> sheets, IReadOnlyList<Item> items)
+    {
+        using var stream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20);
+        using var w = new BinaryWriter(stream, Encoding.UTF8);
+        w.Write(Magic);
+        w.Write(Version);
+        w.Write(sheets.Count);
+        foreach (var s in sheets)
+        {
+            w.Write(s.Picture);
+            w.Write(s.Layout);
+            w.Write(s.Scale);
+        }
+        // The index first, with room for the blobs' places, which are known once it's written.
+        w.Write(items.Count);
+        var places = new long[items.Count];
+        for (int i = 0; i < items.Count; i++)
+        {
+            var e = items[i].Entry;
+            w.Write(e.Name);
+            w.Write(e.Sheet);
+            w.Write(e.X);
+            w.Write(e.Y);
+            w.Write(e.W);
+            w.Write(e.H);
+            w.Write(e.Scale);
+            w.Write(e.Width);
+            w.Write(e.Height);
+            places[i] = stream.Position;
+            w.Write(0L);
+            w.Write(0);
+            w.Write(0L);
+            w.Write(0);
+            w.Write(e.SmallVersion);
+            w.Write(e.SmallScale);
+            w.Write(e.SmallOverGame);
+        }
+        var at = new (long Pixels, long Small)[items.Count];
+        for (int i = 0; i < items.Count; i++)
+        {
+            at[i].Pixels = stream.Position;
+            w.Write(items[i].Pixels);
+            at[i].Small = stream.Position;
+            if (items[i].Small != null) w.Write(items[i].Small);
+        }
+        for (int i = 0; i < items.Count; i++)
+        {
+            stream.Position = places[i];
+            w.Write(at[i].Pixels);
+            w.Write(items[i].Pixels.Length);
+            w.Write(items[i].Small == null ? 0L : at[i].Small);
+            w.Write(items[i].Small?.Length ?? 0);
+        }
+    }
+
+    /// <summary>An entry's packed pixels as they're stored (to carry one over into a new pack without unpacking it).</summary>
+    internal static byte[] StoredPixels(Entry entry) => Read(entry.Pack.Path, entry.PixelsAt, entry.PixelsLength);
+
+    /// <summary>An entry's packed game-pixel cel as it's stored, or null.</summary>
+    internal static byte[] StoredSmall(Entry entry) => entry.SmallLength == 0 ? null : Read(entry.Pack.Path, entry.SmallAt, entry.SmallLength);
+}

@@ -172,7 +172,10 @@ public sealed class ModCheck
             string under = Path.Combine(mod.Folder, "rooms");
             int shown = 0;
             var copyFolders = new SortedSet<string>(StringComparer.Ordinal);
-            foreach (var png in Directory.EnumerateFiles(under, "*.png", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
+            // The PNGs, and the packs (ModPack), which are checked as a sheet is.
+            var files = Directory.EnumerateFiles(under, "*.png", SearchOption.AllDirectories)
+                .Concat(Directory.EnumerateFiles(under, ModPack.FileName, SearchOption.AllDirectories));
+            foreach (var png in files.Order(StringComparer.Ordinal))
             {
                 var parts = Path.GetRelativePath(under, png).Split(Path.DirectorySeparatorChar);
                 // Costume cels are checked with their costumes.
@@ -181,9 +184,9 @@ public sealed class ModCheck
                 if (parts.Length != 3 || parts[1] != "objects") { mod.Add(Level.Warning, $"{rel}: not used: an object image goes at rooms/<room>/objects/<file>.png."); continue; }
                 if (copies.ContainsKey(parts[0])) { copyFolders.Add(parts[0]); continue; }
                 if (!rooms.TryGetValue(parts[0], out var room)) { mod.Add(Level.Warning, $"{rel}: not used: the game has no room folder called {parts[0]}."); continue; }
-                if (ModSheets.IsSheet(png))
+                if (ModSheets.IsSheet(png) || Path.GetFileName(png) == ModPack.FileName)
                 {
-                    // A sheet (ModSheets): the images it gives that have no PNG of their own.
+                    // A sheet or a pack (ModSheets): the images it gives that have no PNG of their own.
                     string dir = Path.GetDirectoryName(png);
                     foreach (string frameFile in ModSheets.In(dir).Frames.Where(f => f.Value.Picture == png && !File.Exists(Path.Combine(dir, f.Key))).Select(f => f.Key))
                     {

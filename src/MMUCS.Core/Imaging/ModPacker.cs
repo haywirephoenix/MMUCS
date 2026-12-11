@@ -1,0 +1,301 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.Json.Nodes;
+using System.Threading;
+using System.Threading.Tasks;
+using MMUCS.Core.Scumm;
+
+namespace MMUCS.Core.Imaging;
+
+/// <summary>
+/// Packs a mod's images (<see cref="ModPack"/>), and unpacks them again: each costume folder and each room's objects folder
+/// of the mod becomes one <see cref="ModPack.FileName"/> in place of its PNGs, sheets and their layouts (meta.json files
+/// stay). Unpacking writes them back: the same pixels, but not the same bytes (a sheet's PNG is encoded again, and what
+/// lay between its images, the bleed round each, comes back see-through). A file put in a packed folder comes before the
+/// pack's own; packing the folder again takes it in.
+/// </summary>
+public static class ModPacker
+{
+    /// <summary>A PNG encoder faster or smaller than <see cref="PngWriter"/> (the desktop gives Skia's): 0xAARRGGBB pixels to a file; null when it can't.</summary>
+    public static Func<uint[], int, int, byte[]> Encoder { get; set; }
+
+    /// <summary>What packing or unpacking a mod did: folders done, images, bytes before and after, and what was left as it was.</summary>
+    public sealed record Result(int Folders, int Images, long BytesBefore, long BytesAfter, IReadOnlyList<string> Problems);
+
+    /// <summary>The folders of <paramref name="modFolder"/> that hold images to pack: its rooms' objects folders and costume folders.</summary>
+    public static List<string> Folders(string modFolder)
+    {
+        var dirs = new List<string>();
+        string rooms = Path.Combine(modFolder, "rooms");
+        if (!Directory.Exists(rooms)) return dirs;
+        foreach (string room in Directory.EnumerateDirectories(rooms).Order(StringComparer.Ordinal))
+        {
+            string objects = Path.Combine(room, "objects"), costumes = Path.Combine(room, "costumes");
+            if (Directory.Exists(objects)) dirs.Add(objects);
+            if (Directory.Exists(costumes)) dirs.AddRange(Directory.EnumerateDirectories(costumes).Order(StringComparer.Ordinal));
+        }
+        return dirs;
+    }
+
+    /// <summary>Whether <paramref name="modFolder"/> has packed folders, and how many have images not packed (PNGs).</summary>
+    public static (int Packed, int Loose) State(string modFolder)
+    {
+        int packed = 0, loose = 0;
+        foreach (string dir in Folders(modFolder))
+        {
+            if (File.Exists(Path.Combine(dir, ModPack.FileName))) packed++;
+            if (Directory.EnumerateFiles(dir, "*.png").Any()) loose++;
+        }
+        return (packed, loose);
+    }
+
+    /// <summary>Packs every folder of <paramref name="mod"/> (<see cref="Folders"/>) with images not packed, several at once.</summary>
+    public static Result PackMod(GameMods.Mod mod, IProgress<(int Done, int Total)> progress = null, CancellationToken token = default) =>
+        Each(mod.Folder, Folders(mod.Folder).Where(d => Directory.EnumerateFiles(d, "*.png").Any()).ToList(), dir => Pack(dir, mod.Scale), progress, token);
+
+    /// <summary>Unpacks every packed folder of <paramref name="modFolder"/>, several at once.</summary>
+    public static Result UnpackMod(string modFolder, IProgress<(int Done, int Total)> progress = null, CancellationToken token = default) =>
+        Each(modFolder, Folders(modFolder).Where(d => File.Exists(Path.Combine(d, ModPack.FileName))).ToList(), Unpack, progress, token);
+
+    private static Result Each(string modFolder, List<string> dirs, Func<string, Result> one, IProgress<(int, int)> progress, CancellationToken token)
+    {
+        int folders = 0, images = 0, done = 0;
+        long before = 0, after = 0;
+        var problems = new List<string>();
+        progress?.Report((0, dirs.Count));
+        Parallel.ForEach(dirs, new ParallelOptions { CancellationToken = token, MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount / 2, 1, 6) }, dir =>
+        {
+            Result r;
+            try { r = one(dir); }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+            {
+                r = new Result(0, 0, 0, 0, [ex.Message]);
+            }
+            lock (problems)
+            {
+                folders += r.Folders;
+                images += r.Images;
+                before += r.BytesBefore;
+                after += r.BytesAfter;
+                string where = Path.GetRelativePath(modFolder, dir).Replace('\\', '/');
+                problems.AddRange(r.Problems.Select(p => $"{where}: {p}"));
+            }
+            progress?.Report((Interlocked.Increment(ref done), dirs.Count));
+        });
+        problems.Sort(StringComparer.Ordinal);
+        return new Result(folders, images, before, after, problems);
+    }
+
+    /// <summary>
+    /// Packs the images of the folder <paramref name="dir"/> (with what its pack already has) into its pack, and takes the
+    /// files packed away once the pack reads back the same. <paramref name="modScale"/> is the mod's scale, a lone PNG's.
+    /// A folder whose sheets have problems is left as it is.
+    /// </summary>
+    public static Result Pack(string dir, int modScale)
+    {
+        modScale = Math.Max(1, modScale);
+        var problems = new List<string>();
+        string packFile = Path.Combine(dir, ModPack.FileName);
+        var old = File.Exists(packFile) ? ModPack.Open(packFile) : null;
+
+        // The sheets, as the game reads them: a folder with a broken one is left for its author to see to.
+        var layouts = Directory.EnumerateFiles(dir, "*" + SpriteSheet.LayoutExtension).Order(StringComparer.Ordinal).ToList();
+        var sheetFrames = ModSheets.In(dir);
+        if (sheetFrames.Problems.Count > 0) return new Result(0, 0, 0, 0, [.. sheetFrames.Problems.Select(p => $"{p} (not packed)")]);
+        var pictures = layouts.Select(l => l[..^SpriteSheet.LayoutExtension.Length] + ".png").ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var loose = Directory.EnumerateFiles(dir, "*.png").Where(f => !pictures.Contains(f)).Order(StringComparer.Ordinal).ToList();
+        if (loose.Count == 0 && layouts.Count == 0) return new Result(0, 0, 0, 0, []);
+
+        bool costume = string.Equals(Path.GetFileName(Path.GetDirectoryName(dir)), "costumes", StringComparison.OrdinalIgnoreCase);
+        var offsets = costume ? CostumeCelMods.ReadOffsets(dir, null) : null;
+        var sheets = new List<ModPack.Sheet>();
+        var items = new List<ModPack.Item>();
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase); // the names that come first (a game-pixel cel is worked out for those)
+        long before = 0;
+
+        // An image packed: its pixels compressed (and checked to come back the same) and, for a hi-res cel that comes first,
+        // what CostumeCelMods.Read works out from its pixels, worked out once here. Many at once: it's the slow part.
+        ModPack.Item Make(ModPack.Entry entry, uint[] raw, bool tidy, bool first)
+        {
+            byte[] small = null;
+            int smallScale = 0;
+            bool over = false;
+            if (first && costume && entry.Scale > 1 && entry.Name.StartsWith("cel_", StringComparison.OrdinalIgnoreCase))
+            {
+                var argb = (uint[])raw.Clone();
+                if (tidy) ModSheets.TidyAlpha(argb);
+                over = offsets.GetValueOrDefault(Path.GetFileNameWithoutExtension(entry.Name)).OverGame;
+                var erased = over ? ModOverlay.TakeErased(argb) : null;
+                small = ModPack.PackSmall(CostumeCelMods.DownScale(argb, entry.Width, entry.Height, entry.Scale, erased));
+                smallScale = entry.Scale;
+            }
+            var pixels = ModPack.PackPixels(raw);
+            if (!ModPack.UnpacksTo(pixels, raw)) throw new InvalidDataException($"{entry.Name} didn't come back the same from LZ4");
+            var e = new ModPack.Entry
+            {
+                Name = entry.Name, Sheet = entry.Sheet, X = entry.X, Y = entry.Y, W = entry.W, H = entry.H, Scale = entry.Scale,
+                Width = entry.Width, Height = entry.Height,
+                SmallVersion = small == null ? 0 : CostumeCelMods.DownScaleVersion, SmallScale = smallScale, SmallOverGame = over,
+            };
+            return new ModPack.Item(e, pixels, small);
+        }
+        var parallel = new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) };
+
+        // Lone PNGs first: they come before a sheet's image of the same name, as in the folder.
+        var looseFirst = loose.Select(f => names.Add(Path.GetFileName(f))).ToArray();
+        var looseItems = new ModPack.Item[loose.Count];
+        Parallel.For(0, loose.Count, parallel, i =>
+        {
+            var png = PngReader.Load(loose[i]);
+            int w = png.Width, h = png.Height;
+            looseItems[i] = Make(new ModPack.Entry
+            {
+                Name = Path.GetFileName(loose[i]), Scale = modScale, W = (w + modScale - 1) / modScale, H = (h + modScale - 1) / modScale, Width = w, Height = h,
+            }, png.ToArgb(), tidy: false, looseFirst[i]);
+        });
+        items.AddRange(looseItems);
+        before += loose.Sum(f => new FileInfo(f).Length);
+
+        // Then the sheets, each image cut from its picture as it was (its alpha tidied as it's read).
+        foreach (string layoutFile in layouts)
+        {
+            string picture = layoutFile[..^SpriteSheet.LayoutExtension.Length] + ".png";
+            var layout = SpriteSheet.ReadLayout(layoutFile);
+            var png = ModSheets.Decoder?.Invoke(picture) ?? PngReader.Load(picture);
+            var argb = png.ToArgb();
+            int s = png.Width / layout.Width;
+            before += new FileInfo(picture).Length + new FileInfo(layoutFile).Length;
+            int index = sheets.Count;
+            sheets.Add(new ModPack.Sheet(Path.GetFileName(picture), File.ReadAllText(layoutFile), s));
+            var frameNames = layout.Frames.Select(r => r.File.Replace('\\', '/')).Select(n => n[(n.LastIndexOf('/') + 1)..]).ToArray();
+            var frameFirst = frameNames.Select(n => names.Add(n)).ToArray();
+            var sheetItems = new ModPack.Item[layout.Frames.Count];
+            Parallel.For(0, layout.Frames.Count, parallel, i =>
+            {
+                var r = layout.Frames[i];
+                int w = r.W * s, h = r.H * s;
+                var cut = new uint[w * h];
+                for (int y = 0; y < h; y++) Array.Copy(argb, (r.Y * s + y) * png.Width + r.X * s, cut, y * w, w);
+                sheetItems[i] = Make(new ModPack.Entry { Name = frameNames[i], Sheet = index, X = r.X, Y = r.Y, W = r.W, H = r.H, Scale = s, Width = w, Height = h }, cut, tidy: true, frameFirst[i]);
+            });
+            items.AddRange(sheetItems);
+        }
+
+        // Then what the pack had that the folder hasn't now: a lone image not there again, a sheet not unpacked.
+        if (old != null)
+        {
+            before += new FileInfo(packFile).Length;
+            var sheetMap = new Dictionary<int, int>();
+            for (int i = 0; i < old.Sheets.Count; i++)
+                if (!sheets.Any(sh => sh.Picture.Equals(old.Sheets[i].Picture, StringComparison.OrdinalIgnoreCase)))
+                {
+                    sheetMap[i] = sheets.Count;
+                    sheets.Add(old.Sheets[i]);
+                }
+            foreach (var e in old.Entries)
+            {
+                int sheet = -1;
+                if (e.FromSheet && !sheetMap.TryGetValue(e.Sheet, out sheet)) continue;
+                if (!e.FromSheet && loose.Any(f => Path.GetFileName(f).Equals(e.Name, StringComparison.OrdinalIgnoreCase))) continue;
+                bool first = names.Add(e.Name);
+                var copy = new ModPack.Entry
+                {
+                    Name = e.Name, Sheet = sheet, X = e.X, Y = e.Y, W = e.W, H = e.H, Scale = e.Scale, Width = e.Width, Height = e.Height,
+                    SmallVersion = first ? e.SmallVersion : 0, SmallScale = first ? e.SmallScale : 0, SmallOverGame = e.SmallOverGame,
+                };
+                items.Add(new ModPack.Item(copy, ModPack.StoredPixels(e), first ? ModPack.StoredSmall(e) : null));
+            }
+        }
+
+        // Written beside, read back, then put in place: the files go only once the pack is known good.
+        string temp = packFile + ".tmp";
+        ModPack.Write(temp, sheets, items);
+        try
+        {
+            var check = ModPack.Open(temp);
+            if (check.Entries.Count != items.Count) throw new InvalidDataException("the pack didn't read back whole");
+            for (int i = 0; i < items.Count; i++)
+                if (!ModPack.StoredPixels(check.Entries[i]).AsSpan().SequenceEqual(items[i].Pixels) ||
+                    !(ModPack.StoredSmall(check.Entries[i]) ?? []).AsSpan().SequenceEqual(items[i].Small ?? []))
+                    throw new InvalidDataException($"{items[i].Entry.Name} didn't read back the same");
+        }
+        catch
+        {
+            File.Delete(temp);
+            throw;
+        }
+        File.Move(temp, packFile, overwrite: true);
+        // Stamped now, so a reader that knew the pack it replaced reads this one (ModSheets.In goes by its time and size).
+        File.SetLastWriteTimeUtc(packFile, DateTime.UtcNow);
+        foreach (string file in loose) File.Delete(file);
+        foreach (string layoutFile in layouts)
+        {
+            File.Delete(layoutFile[..^SpriteSheet.LayoutExtension.Length] + ".png");
+            File.Delete(layoutFile);
+        }
+        return new Result(1, names.Count, before, new FileInfo(packFile).Length, problems);
+    }
+
+    /// <summary>
+    /// Writes the images of <paramref name="dir"/>'s pack back as files (a sheet as its picture and layout, the rest as a
+    /// PNG apiece) and takes the pack away. A file already there is kept (it came before the pack's).
+    /// </summary>
+    public static Result Unpack(string dir)
+    {
+        string packFile = Path.Combine(dir, ModPack.FileName);
+        var pack = ModPack.Open(packFile);
+        long before = new FileInfo(packFile).Length, after = 0;
+        var problems = new List<string>();
+        int kept = 0;
+        var written = new List<string>();
+
+        for (int i = 0; i < pack.Sheets.Count; i++)
+        {
+            var sheet = pack.Sheets[i];
+            string picture = Path.Combine(dir, sheet.Picture), layoutFile = SpriteSheet.LayoutOf(picture);
+            if (File.Exists(picture) || File.Exists(layoutFile)) { kept++; continue; }
+            var root = JsonNode.Parse(sheet.Layout) ?? throw new InvalidDataException($"{sheet.Picture}'s layout is damaged");
+            int w = (int)root["width"] * sheet.Scale, h = (int)root["height"] * sheet.Scale;
+            var argb = new uint[w * h];
+            foreach (var e in pack.Entries.Where(e => e.Sheet == i))
+            {
+                var px = ModPack.Pixels(e);
+                for (int y = 0; y < e.Height; y++) Array.Copy(px, y * e.Width, argb, (e.Y * sheet.Scale + y) * w + e.X * sheet.Scale, e.Width);
+            }
+            WritePng(picture, argb, w, h);
+            File.WriteAllText(layoutFile, sheet.Layout);
+            written.Add(picture);
+            written.Add(layoutFile);
+        }
+        foreach (var e in pack.Entries.Where(e => !e.FromSheet))
+        {
+            string file = Path.Combine(dir, e.Name);
+            if (File.Exists(file)) { kept++; continue; }
+            WritePng(file, ModPack.Pixels(e), e.Width, e.Height);
+            written.Add(file);
+        }
+        if (kept > 0) problems.Add($"{kept} of its images were in the folder already: those were kept, not the pack's.");
+        after = written.Sum(f => new FileInfo(f).Length);
+        File.Delete(packFile);
+        return new Result(1, pack.Entries.Count, before, after, problems);
+    }
+
+    private static void WritePng(string file, uint[] argb, int width, int height)
+    {
+        if (Encoder?.Invoke(argb, width, height) is { } bytes)
+        {
+            File.WriteAllBytes(file, bytes);
+            return;
+        }
+        var rgba = new byte[argb.Length * 4];
+        for (int i = 0; i < argb.Length; i++)
+        {
+            uint c = argb[i];
+            (rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2], rgba[i * 4 + 3]) = ((byte)(c >> 16), (byte)(c >> 8), (byte)c, (byte)(c >> 24));
+        }
+        using var stream = File.Create(file);
+        PngWriter.Write(stream, width, height, rgba);
+    }
+}

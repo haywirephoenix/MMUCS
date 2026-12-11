@@ -25,4 +25,7 @@
     <!-- Names for the scene and speaker parts of speech codes (see Media/VoiceLines.cs). -->
     <EmbeddedResource Include="Names\voice.json" LogicalName="voice.json" />
   </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="K4os.Compression.LZ4" Version="1.3.10" />
+  </ItemGroup>
 </Project>

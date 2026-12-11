@@ -147,7 +147,11 @@ public sealed class CostumeCelMods
     }
 
     /// <summary>The costume folder's meta.json offsets by cel file name ("cel_037").</summary>
-    private Dictionary<string, (int? X, int? Y, bool OverGame)> ReadOffsets(GameMods.Mod mod, string dir)
+    private Dictionary<string, (int? X, int? Y, bool OverGame)> ReadOffsets(GameMods.Mod mod, string dir) =>
+        ReadOffsets(dir, problem => { lock (Problems) Problems.Add($"{mod.Name}: {problem}"); });
+
+    /// <summary>The costume folder <paramref name="dir"/>'s meta.json offsets by cel file name ("cel_037"); <paramref name="problem"/> hears a broken one.</summary>
+    internal static Dictionary<string, (int? X, int? Y, bool OverGame)> ReadOffsets(string dir, Action<string> problem)
     {
         var offsets = new Dictionary<string, (int?, int?, bool)>(StringComparer.OrdinalIgnoreCase);
         string meta = Path.Combine(dir, MetaFile);
@@ -166,7 +170,7 @@ public sealed class CostumeCelMods
         }
         catch (Exception ex) when (ex is JsonException or IOException or InvalidOperationException)
         {
-            lock (Problems) Problems.Add($"{mod.Name}: {Path.Combine(Path.GetFileName(dir), MetaFile)}: {ex.Message}");
+            problem?.Invoke($"{Path.Combine(Path.GetFileName(dir), MetaFile)}: {ex.Message}");
         }
         return offsets;
     }
@@ -184,8 +188,9 @@ public sealed class CostumeCelMods
         var cels = new System.Collections.Concurrent.ConcurrentDictionary<int, AkosModCel>();
         // A sheet's cels together, each sheet's picture decoded once (a hi-res costume's sheets are some 50 MB each decoded, too
         // many to keep), and the sheets on several cores: a costume of 700 cels on 20 sheets is read in a few seconds, not twenty.
+        // A packed cel is read on its own (it's no sheet to decode), so each is its own group.
         var bySheet = found.Values.Where(c => c.Number < d.CelOffsets.Length)
-            .GroupBy(c => ModSheets.Find(c.File)?.Picture ?? c.File, StringComparer.OrdinalIgnoreCase).ToList();
+            .GroupBy(c => ModSheets.Find(c.File) is { Packed: null } frame ? frame.Picture : c.File, StringComparer.OrdinalIgnoreCase).ToList();
         System.Threading.Tasks.Parallel.ForEach(bySheet, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = Workers }, sheet =>
         {
             foreach (var cel in sheet)
@@ -213,17 +218,29 @@ public sealed class CostumeCelMods
     /// </summary>
     public static AkosModCel Read(AkosData d, Cel cel)
     {
-        var png = ModSheets.Load(cel.File);
         var game = AkosDecoders.DecodeCel(d, cel.Number, default);
-        var argb = png.ToArgb();
-        int width = png.Width, height = png.Height;
-        var erased = cel.OverGame ? ModOverlay.TakeErased(argb) : null;
+        uint[] argb;
+        int width, height;
+        bool[] erased;
         AkosHiResCel hiRes = null;
-        if (cel.Scale > 1)
+        // A packed hi-res cel has its game-pixel cel worked out already (ModPack): its hi-res pixels aren't decoded here.
+        if (cel.Scale > 1 && !File.Exists(cel.File) && ModSheets.Find(cel.File) is { Packed: { } packed } && ModPack.Small(packed, cel.Scale, cel.OverGame) is { } done)
         {
-            var small = DownScale(argb, width, height, cel.Scale, erased);
-            hiRes = new AkosHiResCel(cel.File, cel.Scale, small.Width, small.Height, small.Covers, small.Shadow);
-            (argb, width, height, erased) = (small.Argb, small.Width, small.Height, small.Erased);
+            hiRes = new AkosHiResCel(cel.File, cel.Scale, done.Width, done.Height, done.Covers, done.Shadow);
+            (argb, width, height, erased) = (done.Argb, done.Width, done.Height, done.Erased);
+        }
+        else
+        {
+            var png = ModSheets.Load(cel.File);
+            argb = png.ToArgb();
+            (width, height) = (png.Width, png.Height);
+            erased = cel.OverGame ? ModOverlay.TakeErased(argb) : null;
+            if (cel.Scale > 1)
+            {
+                var small = DownScale(argb, width, height, cel.Scale, erased);
+                hiRes = new AkosHiResCel(cel.File, cel.Scale, small.Width, small.Height, small.Covers, small.Shadow);
+                (argb, width, height, erased) = (small.Argb, small.Width, small.Height, small.Erased);
+            }
         }
         var surface = Quantize(d, argb, width, height, game);
         var placed = new AkosModCel(surface, cel.X ?? 0, cel.Y ?? 0, cel.File, HiRes: hiRes);
@@ -231,6 +248,12 @@ public sealed class CostumeCelMods
             ? (placed with { Overlay = new AkosModOverlay(surface, game, cel.X ?? 0, cel.Y ?? 0, d.TransparentIndex, erased) }).MovedTo(cel.X ?? 0, cel.Y ?? 0)
             : placed;
     }
+
+    /// <summary>
+    /// The version of <see cref="DownScale"/>'s rules: a pack's game-pixel cels (<see cref="ModPack.Small"/>) worked out by
+    /// another are worked out again. Up it when <see cref="DownScale"/>, <see cref="Kind"/> or <see cref="ModOverlay.TakeErased"/> change.
+    /// </summary>
+    public const int DownScaleVersion = 1;
 
     /// <summary>A hi-res cel brought down to game pixels: its ARGB pixels and size, the game pixels it covers, its shadow and those that erase.</summary>
     public sealed record Small(uint[] Argb, int Width, int Height, bool[] Covers, bool[] Shadow, bool[] Erased);

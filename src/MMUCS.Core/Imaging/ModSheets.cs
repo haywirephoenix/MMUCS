@@ -17,8 +17,11 @@ namespace MMUCS.Core.Imaging;
 /// </summary>
 public static class ModSheets
 {
-    /// <summary>An image on a sheet: the sheet's picture, its place in the layout's (game) pixels, and the picture's scale to them.</summary>
-    public sealed record Frame(string Picture, int X, int Y, int W, int H, int Scale);
+    /// <summary>
+    /// An image on a sheet: the sheet's picture, its place in the layout's (game) pixels, and the picture's scale to them;
+    /// or an image in the folder's pack (<see cref="ModPack"/>), <see cref="Packed"/>, whose "picture" is the pack.
+    /// </summary>
+    public sealed record Frame(string Picture, int X, int Y, int W, int H, int Scale, ModPack.Entry Packed = null);
 
     /// <summary>A folder's sheets: the images they hold by file name, and what's wrong with them.</summary>
     public sealed record Folder(IReadOnlyDictionary<string, Frame> Frames, IReadOnlyList<string> Problems);
@@ -54,11 +57,14 @@ public static class ModSheets
         List<string> layouts;
         try { layouts = Directory.EnumerateFiles(dir, "*" + SpriteSheet.LayoutExtension).Order(StringComparer.Ordinal).ToList(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return None; }
-        if (layouts.Count == 0) return None;
-        string stamp = string.Join("|", layouts.Select(l => $"{l}:{File.GetLastWriteTimeUtc(l).Ticks}:{File.GetLastWriteTimeUtc(PictureOf(l)).Ticks}"));
+        string pack = Path.Combine(dir, ModPack.FileName);
+        bool packed = File.Exists(pack);
+        if (layouts.Count == 0 && !packed) return None;
+        string stamp = string.Join("|", layouts.Select(l => $"{l}:{File.GetLastWriteTimeUtc(l).Ticks}:{File.GetLastWriteTimeUtc(PictureOf(l)).Ticks}")) +
+                       (packed ? $"|{pack}:{File.GetLastWriteTimeUtc(pack).Ticks}:{new FileInfo(pack).Length}" : "");
         lock (Folders)
             if (Folders.TryGetValue(dir, out var kept) && kept.Stamp == stamp) return kept.Folder;
-        var folder = Read(dir, layouts);
+        var folder = Read(dir, layouts, packed ? pack : null);
         lock (Folders) Folders[dir] = (stamp, folder);
         return folder;
     }
@@ -100,7 +106,7 @@ public static class ModSheets
     /// <summary>The sheet's picture beside a layout file.</summary>
     private static string PictureOf(string layout) => layout[..^SpriteSheet.LayoutExtension.Length] + ".png";
 
-    private static Folder Read(string dir, List<string> layouts)
+    private static Folder Read(string dir, List<string> layouts, string pack)
     {
         var frames = new Dictionary<string, Frame>(StringComparer.OrdinalIgnoreCase);
         var problems = new List<string>();
@@ -138,6 +144,13 @@ public static class ModSheets
             }
             if (elsewhere > 0) problems.Add($"{name}: {elsewhere} of its images belong in another folder (the layout names their files): not used here.");
         }
+        // The pack's images after the sheets': a sheet beside it (one unpacked, or new) comes first.
+        if (pack != null)
+            try
+            {
+                foreach (var e in ModPack.Open(pack).Entries) frames.TryAdd(e.Name, new Frame(pack, e.X, e.Y, e.W, e.H, e.Scale, e));
+            }
+            catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException) { problems.Add($"{ModPack.FileName}: {ex.Message}"); }
         return new Folder(frames, problems);
     }
 
@@ -153,13 +166,20 @@ public static class ModSheets
         File.Exists(file) || Find(file) is not { } frame ? File.GetLastWriteTimeUtc(file) : File.GetLastWriteTimeUtc(frame.Picture);
 
     /// <summary>
-    /// The mod image <paramref name="file"/>: its PNG, else its part of the sheet that has it (at the sheet's scale). It
+    /// The mod image <paramref name="file"/>: its PNG, else its part of the sheet that has it (at the sheet's scale), else
+    /// its pixels in the folder's pack (<see cref="ModPack"/>). It
     /// throws as <see cref="PngReader.Load"/> does, and <see cref="FileNotFoundException"/> when it's neither.
     /// </summary>
     public static PngImage Load(string file)
     {
         if (File.Exists(file)) return PngReader.Load(file);
         if (Find(file) is not { } frame) throw new FileNotFoundException($"{Path.GetFileName(file)} isn't there or on a sheet", file);
+        if (frame.Packed is { } entry)
+        {
+            var pixels = ModPack.Pixels(entry);
+            if (entry.FromSheet) TidyAlpha(pixels);
+            return new PngImage { Width = entry.Width, Height = entry.Height, Argb = pixels };
+        }
         var sheet = Picture(frame.Picture);
         int s = frame.Scale, w = frame.W * s, h = frame.H * s, x0 = frame.X * s, y0 = frame.Y * s;
         if (x0 + w > sheet.Width || y0 + h > sheet.Height) throw new InvalidDataException($"{Path.GetFileName(file)} is past the edge of {Path.GetFileName(frame.Picture)}");
