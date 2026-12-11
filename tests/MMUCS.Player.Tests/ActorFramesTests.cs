@@ -7,7 +7,7 @@ namespace MMUCS.Player.Tests;
 public class ActorFramesTests
 {
     [Fact]
-    public void A_frame_renders_once_on_a_worker_the_actor_stands_in_its_last_meanwhile_and_clearing_drops_one_on_its_way()
+    public void A_frame_renders_once_on_a_worker_the_actor_stands_in_its_last_meanwhile_a_costume_before_briefly_and_clearing_drops_one_on_its_way()
     {
         var frames = new ActorFrames();
         var image = new RoomSceneBuilder.ActorImage(null, null, 1, 2);
@@ -24,7 +24,7 @@ public class ActorFramesTests
         frames.Render("walk:1", Render);
         frames.Render("walk:1", Render); // on its way already
         Assert.False(frames.TryGet("walk:1", out _));
-        Assert.Null(frames.StandIn(3, 7)); // nothing shown yet: the view holds the frame
+        Assert.Null(frames.StandIn(3, 7)); // nothing shown yet: the view renders it in the capture
         go.Set();
         Assert.True(rendered.Wait(TimeSpan.FromSeconds(10)));
         Assert.True(frames.TryGet("walk:1", out var got));
@@ -33,7 +33,17 @@ public class ActorFramesTests
 
         frames.Shown(3, 7, image);
         Assert.Same(image, frames.StandIn(3, 7));
-        Assert.Null(frames.StandIn(3, 8)); // another costume: not a stand-in
+        // A costume just put on: the last frame of the one before, only for a moment.
+        Assert.Same(image, frames.StandIn(3, 8));
+        Thread.Sleep(TimeSpan.FromSeconds(ActorFrames.MaxSwitchSeconds + 0.1));
+        Assert.Null(frames.StandIn(3, 8));
+        // A stand-in shown isn't the actor's own frame; its own one, in the new costume, is.
+        frames.Shown(3, 8, image, standIn: true);
+        Assert.Null(frames.StandIn(3, 8));
+        var walking = new RoomSceneBuilder.ActorImage(null, null, 5, 6);
+        frames.Shown(3, 8, walking);
+        Assert.Same(walking, frames.StandIn(3, 8));
+        frames.Shown(3, 7, image);
 
         // Cleared while one renders (the mods read again): it isn't kept.
         go.Reset();

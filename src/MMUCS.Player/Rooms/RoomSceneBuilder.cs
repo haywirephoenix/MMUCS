@@ -207,7 +207,7 @@ public static class RoomSceneBuilder
     /// </summary>
     public static List<SceneActor> SceneActors(IReadOnlyList<ActorPicture> pictures, int planes,
         Dictionary<string, ActorImage> cache = null, double slide = 1, byte[] screen = null, byte[] shadowFactors = null, bool indexed = false, byte[] shadowGains = null,
-        bool fullSize = false, System.Runtime.CompilerServices.StrongBox<int> loading = null, ActorFrames frames = null)
+        bool fullSize = false, System.Runtime.CompilerServices.StrongBox<int> loading = null, ActorFrames frames = null, Action<int, string> trace = null)
     {
         if (indexed) screen = PaletteImages.IndexScreen;
         if (frames != null)
@@ -227,13 +227,18 @@ public static class RoomSceneBuilder
             if (fullSize) key += ":full";
             var data = p.Costume.Data;
             bool hiRes = indexed && data.ModCels != null;
+            ActorImage image = null;
+            bool standIn = false; // the actor drawn in its last frame (maybe of the costume before) while this one's on its way
             if (p.Costume.ModsPending)
             {
-                // The game's cels while the mods' are read: kept apart, as the modded costume's frames can have the same key.
+                // The costume's mod cels are being read: the actor's last frame for a moment (a costume just put on), else
+                // the game's cels, kept apart, as the modded costume's frames can have the same key.
                 if (loading != null) loading.Value++;
-                key += ":game";
+                if (frames?.StandIn(p.Actor, p.Costume.Number) is { } last) (image, standIn) = (last, true);
+                else key += ":game";
+                trace?.Invoke(p.Actor, $"costume {p.Costume.Number}: its mods being read, {(standIn ? "last frame" : "game cels")}");
             }
-            if (!Kept(key, out var image))
+            if (image == null && !Kept(key, out image))
             {
                 if (hiRes && loading != null && HiResPlanFor(data, p.Frame, renderScale, p.Mirrored, p.Remap, p.ShadowMode == 3 && shadowFactors != null) is { } plan &&
                     !CelsLoaded(plan))
@@ -241,33 +246,33 @@ public static class RoomSceneBuilder
                     // While its hi-res cels load the actor stays in its last frame (rendering on workers), else the frame is drawn
                     // from the mod's cels in game pixels, whole (not with holes where the hi-res cels go); again once they're in.
                     loading.Value++;
-                    image = frames?.StandIn(p.Actor, p.Costume.Number);
+                    if (frames?.StandIn(p.Actor, p.Costume.Number) is { } last) (image, standIn) = (last, true);
                     hiRes = false;
                     key += ":low";
+                    trace?.Invoke(p.Actor, $"costume {p.Costume.Number}: cels loading, {(standIn ? "last frame" : "low-res")}");
                 }
                 if (image == null && !Kept(key, out image))
                 {
                     bool withHiRes = hiRes;
                     ActorImage Render() => RenderActor(p, data, renderScale, screen, shadowFactors, shadowGains, withHiRes);
-                    if (frames == null)
+                    if (frames?.StandIn(p.Actor, p.Costume.Number) is { } last)
                     {
-                        image = Render();
-                        cache?[key] = image;
+                        // On a worker; meanwhile the actor's last frame where it is now.
+                        frames.Render(key, Render);
+                        (image, standIn) = (last, true);
+                        trace?.Invoke(p.Actor, $"costume {p.Costume.Number}: rendering, last frame");
                     }
                     else
                     {
-                        // On a worker; meanwhile the actor's last picture where it is now, or, for one with none yet, the frame held.
-                        frames.Render(key, Render);
-                        image = frames.StandIn(p.Actor, p.Costume.Number);
-                        if (image == null)
-                        {
-                            if (loading != null) loading.Value++;
-                            continue;
-                        }
+                        // Nothing to stand in (an actor just shown, or long in a costume just put on): rendered here, never left out.
+                        image = Render();
+                        if (frames != null) frames.Add(key, image);
+                        else cache?[key] = image;
+                        if (frames != null) trace?.Invoke(p.Actor, $"costume {p.Costume.Number}: rendered in the capture");
                     }
                 }
             }
-            frames?.Shown(p.Actor, p.Costume.Number, image);
+            frames?.Shown(p.Actor, p.Costume.Number, image, standIn);
             if (image == null) continue;
             int plane = p.FromBox ? Math.Min(p.ZPlane, planes) : p.ZPlane;
             var (x, y) = Slid(p, slide);

@@ -53,6 +53,21 @@ public sealed class ScriptedView
     public bool PreloadRooms { get; set; }
 
     /// <summary>
+    /// Debug: hears a line for each capture that isn't a plain frame (black, held, or with an actor not drawn as it is), saying why.
+    /// </summary>
+    public Action<string> Trace { get; set; }
+
+    private readonly List<string> _traced = [];
+
+    private GameFrame Traced(GameFrame frame, string kind)
+    {
+        if (Trace != null && (kind != "frame" || _traced.Count > 0))
+            Trace($"{kind} (room {Game.CurrentRoom}){(_traced.Count > 0 ? ": " + string.Join("; ", _traced) : "")}");
+        _traced.Clear();
+        return frame;
+    }
+
+    /// <summary>
     /// Actors' frames rendered on workers (<see cref="ActorFrames"/>), the game window's way: a new frame of an animation no
     /// longer holds up the capture, the actor shown in its last frame for the tick it takes. Off (the default), each is
     /// rendered in <see cref="Capture"/>, so a headless run's every capture has its actors as they are.
@@ -83,6 +98,8 @@ public sealed class ScriptedView
     private bool _toldNewRoom; // said that a new room showed before its images were all in
     private System.Threading.SynchronizationContext _capturing; // the thread that captures (Changed goes there)
     private int _celPosted; // a capture for a loaded cel is on its way
+    private int _arrived; // a cel or actor frame came in since the capture began
+    private volatile bool _actorsWaiting; // the last capture drew an actor as a stand-in or from its cels in game pixels
     private byte[] _screen;
     private int _screenVersion = -1;
     private CutsceneFrame _cutscene;
@@ -98,7 +115,9 @@ public sealed class ScriptedView
     /// <summary>A hi-res cel or an actor's frame came in (on a worker): a frame held back while they load is captured again.</summary>
     private void CelLoaded()
     {
-        if (_settlingSince == 0 || _capturing is not { } capturing || System.Threading.Interlocked.Exchange(ref _celPosted, 1) == 1) return;
+        _arrived = 1;
+        // Only when the frame shown is waiting for it: held, an actor drawn as a stand-in or in game pixels while its cels load.
+        if ((_settlingSince == 0 && !_actorsWaiting) || _capturing is not { } capturing || System.Threading.Interlocked.Exchange(ref _celPosted, 1) == 1) return;
         capturing.Post(_ =>
         {
             _celPosted = 0;
@@ -174,12 +193,13 @@ public sealed class ScriptedView
         if (pending && !inRoom)
         {
             Settling(true);
-            return Black(); // a new room: black until its scene is built, as the engine shows it
+            return Traced(Black(), "black: scene building"); // a new room: black until its scene is built, as the engine shows it
         }
 
         // Black (not the window's empty stage) in room 0 or when the room's scene couldn't be built.
         RoomScene room = RoomScene.Blank, upper = null;
         var loading = new System.Runtime.CompilerServices.StrongBox<int>();
+        System.Threading.Volatile.Write(ref _arrived, 0);
         if (inRoom)
         {
             room = _scene.WithActors(SceneActors(_scene, game.Vm.Actors.Pictures, loading));
@@ -191,13 +211,16 @@ public sealed class ScriptedView
         // just entered: in the room shown an actor whose cels are loading stays in its last frame, the rest of the picture going on.
         bool sameRoom = _held != null && _heldRoom == current;
         bool page = pending | BlastsLoading() | NotUploaded(current);
+        _actorsWaiting = loading.Value > 0 | _actorFrames.TakeStandIns() > 0;
+        if (_actorsWaiting && System.Threading.Volatile.Read(ref _arrived) == 1) CelLoaded(); // one came in while this capture drew
         bool actors = loading.Value > 0 | ActorsNotUploaded(room, upper) | Preloading(current);
         bool settling = page || (!sameRoom && actors);
         Settling(settling);
         if (settling)
         {
             double waited = System.Diagnostics.Stopwatch.GetElapsedTime(_settlingSince).TotalSeconds;
-            if (waited < (sameRoom ? HoldSeconds : NewRoomSeconds)) return sameRoom ? Held() : Black();
+            if (waited < (sameRoom ? HoldSeconds : NewRoomSeconds))
+                return sameRoom ? Traced(Held(), $"held: {(pending ? "scene building " : "")}{(page ? "page " : "")}") : Traced(Black(), $"black: new room{(page ? ", page" : "")}{(actors ? ", actors" : "")}");
             if (!sameRoom && !_toldNewRoom)
             {
                 _toldNewRoom = true;
@@ -218,7 +241,7 @@ public sealed class ScriptedView
             Cursor = CursorFrame(),
         };
         (_held, _heldRoom) = (frame, current);
-        return frame;
+        return Traced(frame, "frame");
     }
 
     /// <summary>Notes when the frame started waiting for something to load (or that it isn't waiting).</summary>
@@ -614,7 +637,8 @@ public sealed class ScriptedView
         if (_actorImages.Count > 512) _actorImages.Clear();
         if (_holdActorFrames) pictures = [.. pictures.Select(Held)];
         return RoomSceneBuilder.SceneActors(pictures, scene.ZMasks.Count, _actorImages, Game.ActorSlide, _screen, Game.Vm.Palette.ShadowFactors, indexed: true,
-            shadowGains: Game.Vm.Palette.ShadowGains, fullSize: FullSizeActors, loading: loading, frames: RenderActorsOnWorkers ? _actorFrames : null);
+            shadowGains: Game.Vm.Palette.ShadowGains, fullSize: FullSizeActors, loading: loading, frames: RenderActorsOnWorkers ? _actorFrames : null,
+            trace: Trace == null ? null : (actor, what) => _traced.Add($"actor {actor} {what}"));
     }
 
     /// <summary>The picture with the frame its actor had first in this costume while frames are held.</summary>

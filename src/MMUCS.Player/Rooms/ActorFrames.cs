@@ -43,6 +43,7 @@ public sealed class ActorFrames
         _ = Task.Run(() =>
         {
             RoomSceneBuilder.ActorImage image = null;
+            long started = System.Diagnostics.Stopwatch.GetTimestamp();
             try { image = render(); }
             catch (Exception ex) { Log.Warn($"Game actor frame: {ex.Message}"); }
             lock (_images)
@@ -52,20 +53,66 @@ public sealed class ActorFrames
                 if (_images.Count >= MaxKept) _images.Clear();
                 _images[key] = image;
             }
+            double ms = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+            if (ms > 16) Log.Info($"Game actor frame {key}: rendered in {ms:F0} ms{(image?.Image is { } i ? $", {i.Width}×{i.Height}" : "")}{(image?.HiRes != null ? ", hi-res" : "")}");
             Rendered?.Invoke();
         });
     }
 
-    /// <summary>The last frame shown for <paramref name="actor"/> while it wore <paramref name="costume"/>, or null.</summary>
+    /// <summary>
+    /// How long an actor that's just put on a costume may be drawn in its last frame of the one before while the new one's
+    /// cels are read or its frame rendered: long enough to hide a load, short enough not to look stuck.
+    /// </summary>
+    public const double MaxSwitchSeconds = 0.3;
+
+    private readonly Dictionary<int, long> _switching = [];
+    private int _standIns;
+
+    /// <summary>
+    /// How many actors were drawn as a stand-in since this was last asked (and starts counting again): the view captures
+    /// again when one's frame comes in, as nothing else would until the game next changes.
+    /// </summary>
+    public int TakeStandIns() => System.Threading.Interlocked.Exchange(ref _standIns, 0); // actor → when it was first stood in for a costume just put on
+
+    /// <summary>
+    /// What <paramref name="actor"/>, in <paramref name="costume"/>, is drawn as while its frame is on its way: its last frame
+    /// shown, in that costume, or, for up to <see cref="MaxSwitchSeconds"/>, in the costume before; else null.
+    /// </summary>
     public RoomSceneBuilder.ActorImage StandIn(int actor, int costume)
     {
-        lock (_images) return _shown.TryGetValue(actor, out var shown) && shown.Costume == costume ? shown.Image : null;
+        lock (_images)
+        {
+            if (!_shown.TryGetValue(actor, out var shown)) return null;
+            if (shown.Costume == costume) return shown.Image;
+            long now = System.Diagnostics.Stopwatch.GetTimestamp();
+            if (!_switching.TryGetValue(actor, out long since)) _switching[actor] = since = now;
+            return System.Diagnostics.Stopwatch.GetElapsedTime(since, now).TotalSeconds < MaxSwitchSeconds ? shown.Image : null;
+        }
     }
 
-    /// <summary>Notes the frame <paramref name="actor"/> is shown in.</summary>
-    public void Shown(int actor, int costume, RoomSceneBuilder.ActorImage image)
+    /// <summary>Notes the frame <paramref name="actor"/> is shown in (a stand-in isn't its own: its last frame stays as it was).</summary>
+    public void Shown(int actor, int costume, RoomSceneBuilder.ActorImage image, bool standIn = false)
     {
-        lock (_images) _shown[actor] = (costume, image);
+        if (standIn)
+        {
+            System.Threading.Interlocked.Increment(ref _standIns);
+            return;
+        }
+        lock (_images)
+        {
+            _shown[actor] = (costume, image);
+            _switching.Remove(actor);
+        }
+    }
+
+    /// <summary>Keeps a frame rendered elsewhere (in the capture) as <paramref name="key"/>.</summary>
+    public void Add(string key, RoomSceneBuilder.ActorImage image)
+    {
+        lock (_images)
+        {
+            if (_images.Count >= MaxKept) _images.Clear();
+            _images[key] = image;
+        }
     }
 
     /// <summary>Forgets every frame, and those being rendered (the mods were read again, or the view's way of rendering changed).</summary>
@@ -75,6 +122,7 @@ public sealed class ActorFrames
         {
             _images.Clear();
             _shown.Clear();
+            _switching.Clear();
             _generation++;
         }
     }
