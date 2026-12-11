@@ -238,13 +238,14 @@ public static class RoomSceneBuilder
                 if (hiRes && loading != null && HiResPlanFor(data, p.Frame, renderScale, p.Mirrored, p.Remap, p.ShadowMode == 3 && shadowFactors != null) is { } plan &&
                     !CelsLoaded(plan))
                 {
-                    // While its hi-res cels load the frame is drawn from the mod's cels in game pixels, whole (not with holes
-                    // where the hi-res cels go), and drawn again once they're in.
+                    // While its hi-res cels load the actor stays in its last frame (rendering on workers), else the frame is drawn
+                    // from the mod's cels in game pixels, whole (not with holes where the hi-res cels go); again once they're in.
                     loading.Value++;
+                    image = frames?.StandIn(p.Actor, p.Costume.Number);
                     hiRes = false;
                     key += ":low";
                 }
-                if (!Kept(key, out image))
+                if (image == null && !Kept(key, out image))
                 {
                     bool withHiRes = hiRes;
                     ActorImage Render() => RenderActor(p, data, renderScale, screen, shadowFactors, shadowGains, withHiRes);

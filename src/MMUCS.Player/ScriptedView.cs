@@ -42,7 +42,15 @@ public sealed class ScriptedView
         };
         HiResImages.Loaded += loaded;
         _actorFrames.Rendered += CelLoaded;
+        ModSheets.Decoder ??= HiResImages.DecodeSheet;
     }
+
+    /// <summary>
+    /// The game window's way: on entering a room its costumes (those kept in its file, and those on show) have their mod cels
+    /// read and every hi-res cel loaded, as much as fits in the cache, while the room is black; so an animation's first frame
+    /// doesn't wait for its cels as it plays. Off (the default), cels load as they're first drawn.
+    /// </summary>
+    public bool PreloadRooms { get; set; }
 
     /// <summary>
     /// Actors' frames rendered on workers (<see cref="ActorFrames"/>), the game window's way: a new frame of an animation no
@@ -117,6 +125,7 @@ public sealed class ScriptedView
         _actorImages.Clear();
         _actorFrames.Clear();
         _warmed.Clear();
+        _preloadRoom = -1;
         HiResImages.ForgetWanted();
         _sceneKey = null;
         Changed?.Invoke();
@@ -178,11 +187,15 @@ public sealed class ScriptedView
                 ? new RoomScene { Width = _scene.Width, Height = _scene.Height, ZMasks = _scene.ZMasks, Palette = _scene.Palette, Actors = SceneActors(_scene, game.Vm.Actors.UpperPictures, loading) }
                 : null;
         }
-        bool settling = pending | BlastsLoading() | NotUploaded(current, room, upper) | loading.Value > 0;
+        // The page's layers (the scene, blasted objects) hold any frame; the actors' cels and the room's preload hold only a room
+        // just entered: in the room shown an actor whose cels are loading stays in its last frame, the rest of the picture going on.
+        bool sameRoom = _held != null && _heldRoom == current;
+        bool page = pending | BlastsLoading() | NotUploaded(current);
+        bool actors = loading.Value > 0 | ActorsNotUploaded(room, upper) | Preloading(current);
+        bool settling = page || (!sameRoom && actors);
         Settling(settling);
         if (settling)
         {
-            bool sameRoom = _held != null && _heldRoom == current;
             double waited = System.Diagnostics.Stopwatch.GetElapsedTime(_settlingSince).TotalSeconds;
             if (waited < (sameRoom ? HoldSeconds : NewRoomSeconds)) return sameRoom ? Held() : Black();
             if (!sameRoom && !_toldNewRoom)
@@ -261,18 +274,12 @@ public sealed class ScriptedView
     /// Whether a hi-res picture of the room's new scene, or of an object blasted on the page, isn't on the GPU yet
     /// (<see cref="GpuUploads"/>): the frame is held while it goes up, so its first draw doesn't stall a frame.
     /// </summary>
-    private bool NotUploaded(int room, RoomScene scene, RoomScene upper)
+    private bool NotUploaded(int room)
     {
         if (!GpuUploads.Active) return false;
         bool waiting = false;
         if (_built is { } built && built.Room == room)
             foreach (var picture in built.Scene.Pictures()) waiting |= !GpuUploads.IsUp(picture);
-        // The actors' hi-res cels, so a walk's next cel doesn't stall the frame that first draws it.
-        foreach (var actors in new[] { scene?.Actors, upper?.Actors })
-            if (actors != null)
-                foreach (var a in actors)
-                    if (a.HiRes != null)
-                        foreach (var picture in a.HiRes.Pictures()) waiting |= !GpuUploads.IsUp(picture);
         foreach (var b in Game.Vm.BlastObjects)
         {
             HiResImage hiRes;
@@ -282,9 +289,105 @@ public sealed class ScriptedView
         return waiting;
     }
 
-    private readonly HashSet<(int Costume, int Cel)> _warmed = []; // hi-res cels asked for ahead of being drawn
+    /// <summary>Whether a hi-res cel of the actors on show isn't on the GPU yet (asking for it), so a room's first frame doesn't stall drawing them.</summary>
+    private static bool ActorsNotUploaded(RoomScene scene, RoomScene upper)
+    {
+        if (!GpuUploads.Active) return false;
+        bool waiting = false;
+        foreach (var actors in new[] { scene?.Actors, upper?.Actors })
+            if (actors != null)
+                foreach (var a in actors)
+                    if (a.HiRes != null)
+                        foreach (var picture in a.HiRes.Pictures()) waiting |= !GpuUploads.IsUp(picture);
+        return waiting;
+    }
 
-    /// <summary>How many cels either side of one on show are loaded ahead: an animation's cels are mostly numbered together.</summary>
+    private int _preloadRoom = -1;
+    private List<int> _roomCostumes; // the costumes kept in the room's file, once a worker has listed them (and read their mods)
+    private readonly HashSet<int> _preloaded = []; // costumes whose cels are asked for (or that have none, or don't fit)
+    private readonly List<AkosHiResCel> _preloadCels = [];
+    private long _preloadBytes;
+    private bool _preloadDone;
+
+    /// <summary>The share of the hi-res cache a room's costumes may fill when it's entered: the rest load as they're drawn.</summary>
+    private const double PreloadShare = 0.75;
+
+    /// <summary>
+    /// Whether the costumes of <paramref name="room"/> (<see cref="PreloadRooms"/>) are still being read or their hi-res cels
+    /// loaded: the costumes on show first, then those kept in the room's file, each whole while they fit in the cache's
+    /// <see cref="PreloadShare"/>. Started the first time it's asked for a room.
+    /// </summary>
+    private bool Preloading(int room)
+    {
+        var store = Game.Scripts;
+        if (!PreloadRooms || room == 0 || store?.CostumeMods is not { Mods.Count: > 0 }) return false; // no costume mods: nothing to load
+        if (room != _preloadRoom)
+        {
+            (_preloadRoom, _roomCostumes, _preloadBytes, _preloadDone) = (room, null, 0, false);
+            _preloaded.Clear();
+            _preloadCels.Clear();
+            long started = System.Diagnostics.Stopwatch.GetTimestamp();
+            // Listed, and their mods' cels read (Costume starts that on a worker), off this thread: a room can keep sixty.
+            _ = Task.Run(() =>
+            {
+                var costumes = store.RoomCostumes(room);
+                foreach (int n in costumes) store.Costume(n);
+                return costumes;
+            }).ContinueWith(t =>
+            {
+                if (t.IsCompletedSuccessfully && _preloadRoom == room) _roomCostumes = t.Result;
+            }, TaskScheduler.Default);
+            _preloadStarted = started;
+        }
+        if (_preloadDone) return false;
+        bool waiting = _roomCostumes == null;
+        long budget = (long)(HiResImages.MaxBytes * PreloadShare);
+        var vm = Game.Vm;
+        var order = vm.Actors.Pictures.Concat(vm.Actors.UpperPictures).Select(p => p.Costume?.Number ?? 0).Concat(_roomCostumes ?? []);
+        foreach (int n in order)
+        {
+            if (n <= 0 || _preloaded.Contains(n)) continue;
+            var costume = store.Costume(n);
+            if (costume is { ModsPending: true })
+            {
+                waiting = true; // its mods' cels are being read
+                continue;
+            }
+            _preloaded.Add(n);
+            if (costume?.Data?.ModCels is not { } cels) continue;
+            long bytes = 0;
+            foreach (var cel in cels.Values)
+                if (cel.HiRes is { } h) bytes += (long)h.Width * h.Height * h.Scale * h.Scale * 4;
+            if (bytes == 0 || _preloadBytes + bytes > budget) continue; // too much for the cache: loaded as it's drawn
+            _preloadBytes += bytes;
+            foreach (var cel in cels.Values)
+                if (cel.HiRes != null)
+                {
+                    HiResImages.Want(cel.HiRes);
+                    _preloadCels.Add(cel.HiRes);
+                }
+        }
+        if (!waiting)
+            foreach (var cel in _preloadCels)
+                if (!HiResImages.TryCel(cel, out _))
+                {
+                    waiting = true;
+                    break;
+                }
+        if (!waiting)
+        {
+            _preloadDone = true;
+            Log.Info($"Game room {room}: {_preloaded.Count} costumes, {_preloadCels.Count} hi-res cels ({_preloadBytes >> 20} MB) in, " +
+                     $"{System.Diagnostics.Stopwatch.GetElapsedTime(_preloadStarted).TotalSeconds:F1} s after entering");
+        }
+        return waiting;
+    }
+
+    private long _preloadStarted;
+
+    private readonly HashSet<(int Costume, int Cel)> _warmed = []; // costumes (cel -1) whose every cel was asked for
+
+    /// <summary>How many cels either side of one on show are loaded and sent to the GPU ahead: an animation's cels are mostly numbered together.</summary>
     private const int WarmAround = 12;
 
     /// <summary>
@@ -308,10 +411,14 @@ public sealed class ScriptedView
                         foreach (var cel in cels.Values)
                             if (cel.HiRes != null) HiResImages.Want(cel.HiRes, warm: true);
                 }
+                // The cels numbered near those on show: loaded if they aren't, and sent to the GPU once they are (only these: a
+                // room's preloaded cels are more than its texture cache holds), so an animation's next cel is up before it's drawn.
                 foreach (var placed in p.Frame?.Cels ?? [])
                     for (int n = placed.Cel - WarmAround; n <= placed.Cel + WarmAround; n++)
-                        if (cels.TryGetValue(n, out var cel) && cel.HiRes != null && _warmed.Add((costume.Number, n)))
-                            HiResImages.Want(cel.HiRes, warm: true);
+                    {
+                        if (!cels.TryGetValue(n, out var cel) || cel.HiRes == null) continue;
+                        if (HiResImages.TryCel(cel.HiRes, out var image, warm: true) && image != null && GpuUploads.Active) GpuUploads.Want(image);
+                    }
             }
         if (_warmed.Count > 20000) _warmed.Clear();
     }

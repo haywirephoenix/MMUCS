@@ -91,6 +91,26 @@ public static class HiResImages
         return encoded?.ToRasterImage(ensurePixelData: true);
     });
 
+    /// <summary>
+    /// A sheet's picture decoded by Skia (<see cref="ModSheets.Decoder"/>): 0xAARRGGBB pixels, unpremultiplied and in the
+    /// file's own colours, as <see cref="PngReader"/> gives them; null when Skia won't decode it.
+    /// </summary>
+    public static PngImage DecodeSheet(string file)
+    {
+        using var codec = SKCodec.Create(file);
+        if (codec == null) return null;
+        var info = new SKImageInfo(codec.Info.Width, codec.Info.Height, SKColorType.Bgra8888, SKAlphaType.Unpremul); // no colour space: no conversion
+        var argb = new uint[info.Width * info.Height];
+        if (!BitConverter.IsLittleEndian) return null; // B, G, R, A in memory is 0xAARRGGBB only little-endian
+        var pinned = System.Runtime.InteropServices.GCHandle.Alloc(argb, System.Runtime.InteropServices.GCHandleType.Pinned);
+        try
+        {
+            if (codec.GetPixels(info, pinned.AddrOfPinnedObject()) is not (SKCodecResult.Success or SKCodecResult.IncompleteInput)) return null;
+        }
+        finally { pinned.Free(); }
+        return new PngImage { Width = info.Width, Height = info.Height, Argb = argb };
+    }
+
     /// <summary>A mod image with no PNG of its own, cut from the sprite sheet that has it (<see cref="ModSheets"/>).</summary>
     private static SKImage FromSheet(string file)
     {
@@ -171,8 +191,8 @@ public static class HiResImages
     private static readonly HashSet<string> Failed = new(StringComparer.Ordinal);
     private static int _workers;
 
-    /// <summary>How many workers load cels: they decode sheets, so a few, leaving the rest of the machine to the game.</summary>
-    private static int MaxWorkers => Math.Clamp(Environment.ProcessorCount / 4, 1, 3);
+    /// <summary>How many workers load cels: half the cores, up to 6 (a room's cels load behind its black frame, the rest as it plays).</summary>
+    private static int MaxWorkers => Math.Clamp(Environment.ProcessorCount / 2, 1, 6);
 
     /// <summary>Asks for <paramref name="cel"/> to be loaded on a worker; a cel wanted now that was only warmed moves to the front.</summary>
     public static void Want(AkosHiResCel cel, bool warm = false)
@@ -229,9 +249,8 @@ public static class HiResImages
             SKImage image = null;
             try { image = Cel(cel); }
             catch (Exception ex) { Log.Warn($"Hi-res mod cel {cel.File}: {ex.Message}"); }
+            // Not sent to the GPU here: a room's preload is more than its texture cache holds. The view sends those near the cels on show.
             if (image == null) lock (Failed) Failed.Add(CelKey(cel));
-            // On to the GPU too, ahead of its first draw (only while a host uploads: else nothing would take it off the queue).
-            else if (GpuUploads.Active) GpuUploads.Want(image);
             lock (Wanted) Wanted.Remove(CelKey(cel));
             Loaded?.Invoke();
         }
