@@ -1,0 +1,108 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:MMUCS.Desktop.ViewModels"
+             x:Class="MMUCS.Desktop.Views.ModelUpscalePanel"
+             x:DataType="vm:ModelUpscaleViewModel">
+  <!-- A Modding Tools section's "Upscale with a model" (ModelUpscaleViewModel); the window's styles (hint, label…) apply. -->
+  <Grid RowDefinitions="Auto,Auto,Auto,*">
+    <TextBlock Classes="hint" Margin="0,0,0,10" Text="{Binding Intro}" />
+    <Grid Grid.Row="1" ColumnDefinitions="Auto,12,*,8,Auto" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto">
+      <TextBlock Classes="label" Text="Upscaler" />
+      <ComboBox Grid.Column="2" ItemsSource="{Binding Upscalers}" SelectedItem="{Binding Upscaler}" HorizontalAlignment="Stretch"
+                IsEnabled="{Binding IsIdle}" />
+      <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="6">
+        <Button Command="{Binding Upscaler.InstallCommand}" IsEnabled="{Binding Upscaler.CanInstall}">
+          <TextBlock Text="{Binding Upscaler.Title, StringFormat='Install {0}'}" />
+        </Button>
+        <Button Content="Choose program…" Click="OnChooseProgram"
+                IsEnabled="{Binding IsIdle}" />
+      </StackPanel>
+      <TextBlock Grid.Row="1" Grid.Column="2" Classes="hint" Text="{Binding Upscaler.Status}" Margin="2,3,0,6" />
+
+      <TextBlock Grid.Row="2" Classes="label" Text="Model" IsVisible="{Binding Upscaler.HasProgram}" />
+      <StackPanel Grid.Row="2" Grid.Column="2" Orientation="Horizontal" Spacing="8" IsVisible="{Binding Upscaler.HasProgram}">
+        <ComboBox ItemsSource="{Binding Models}" SelectedItem="{Binding Model}" MinWidth="300"
+                  IsEnabled="{Binding IsIdle}" />
+        <TextBlock Classes="label" Text="Scale" />
+        <ComboBox ItemsSource="{Binding Scales}" SelectedItem="{Binding Scale}" MinWidth="70"
+                  IsEnabled="{Binding IsIdle}">
+          <ComboBox.ItemTemplate>
+            <DataTemplate x:DataType="x:Int32">
+              <TextBlock Text="{Binding StringFormat='×{0}'}" />
+            </DataTemplate>
+          </ComboBox.ItemTemplate>
+        </ComboBox>
+      </StackPanel>
+      <Border Grid.Row="3" Height="6" />
+
+      <TextBlock Grid.Row="4" Classes="label" Text="More models" IsVisible="{Binding Upscaler.HasMissingModels}" />
+      <Grid Grid.Row="4" Grid.Column="2" ColumnDefinitions="*,8,Auto" IsVisible="{Binding Upscaler.HasMissingModels}">
+        <ComboBox ItemsSource="{Binding Upscaler.MissingModels}" SelectedItem="{Binding Upscaler.SelectedMissing}" HorizontalAlignment="Stretch" />
+        <Button Grid.Column="2" Content="Get" Command="{Binding Upscaler.GetModelCommand}" IsEnabled="{Binding Upscaler.CanGetModel}" />
+      </Grid>
+      <TextBlock Grid.Row="5" Grid.Column="2" Classes="hint" Margin="2,3,0,6" IsVisible="{Binding Upscaler.HasMissingModels}"
+                 Text="Ready to run, from Upscayl's custom models, each under its author's licence. Reinstalling the program removes them." />
+      <TextBlock Grid.Row="6" Grid.Column="2" Classes="hint" Text="{Binding Upscaler.InstallSummary}" Margin="2,0,0,6"
+                 IsVisible="{Binding Upscaler.InstallSummary, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+
+      <TextBlock Grid.Row="7" Classes="label" Text="Destination" />
+      <TextBox Grid.Row="7" Grid.Column="2" Text="{Binding DestinationFolder}" PlaceholderText="The mod folder to write"
+               IsEnabled="{Binding IsIdle}" />
+      <StackPanel Grid.Row="7" Grid.Column="4" Orientation="Horizontal" Spacing="6">
+        <Button Content="Browse…" Click="OnBrowseDestination" IsEnabled="{Binding IsIdle}" />
+        <Button Content="Default" Command="{Binding UseDefaultDestinationCommand}" ToolTip.Tip="{Binding DefaultDestination}"
+                IsEnabled="{Binding IsIdle}" />
+      </StackPanel>
+      <TextBlock Grid.Row="8" Grid.Column="2" Classes="hint" Text="{Binding DestinationHint}" Margin="2,3,0,8" />
+
+      <TextBlock Grid.Row="9" Classes="label" Text="Which" />
+      <StackPanel Grid.Row="9" Grid.Column="2" Orientation="Horizontal" Spacing="8">
+        <CheckBox Content="Only" IsChecked="{Binding OnlySome}" />
+        <NumericUpDown Value="{Binding Count}" Minimum="1" Increment="1" FormatString="0" Width="110" IsEnabled="{Binding OnlySome}" />
+        <TextBlock Classes="label" Text="from #" />
+        <NumericUpDown Value="{Binding Start}" Minimum="0" Increment="1" FormatString="0" Width="110" IsEnabled="{Binding OnlySome}" />
+        <TextBlock Classes="hint" VerticalAlignment="Center" Text="To try a few, or go in chunks: the start moves on after each." />
+      </StackPanel>
+      <CheckBox Grid.Row="10" Grid.Column="2" Content="Redo: upscale again what's already in the mod" IsChecked="{Binding Force}" Margin="0,6,0,0" />
+    </Grid>
+
+    <StackPanel Grid.Row="2" Spacing="6" Margin="0,12,0,6">
+      <StackPanel Orientation="Horizontal" Spacing="8">
+        <Button Content="Upscale" Command="{Binding RunCommand}" IsEnabled="{Binding CanRun}" MinWidth="90" Classes="accent" />
+        <Button Content="Open folder" Click="OnOpenDestination" IsVisible="{Binding HasWritten}" />
+      </StackPanel>
+      <TextBlock Text="{Binding Summary}" TextWrapping="Wrap" FontSize="12" FontWeight="SemiBold"
+                 IsVisible="{Binding Summary, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+    </StackPanel>
+
+    <Border Grid.Row="3" BorderBrush="{DynamicResource PanelHeaderBrush}" BorderThickness="1" IsVisible="{Binding HasRows}">
+      <Grid RowDefinitions="Auto,*">
+        <Grid ColumnDefinitions="20,300,200,70,*" Background="{DynamicResource PanelHeaderBrush}">
+          <TextBlock Grid.Column="1" Classes="hint" Text="Picture" Margin="4,4" />
+          <TextBlock Grid.Column="2" Classes="hint" Text="Size" Margin="4,4" />
+          <TextBlock Grid.Column="3" Classes="hint" Text="Time" Margin="4,4" />
+          <TextBlock Grid.Column="4" Classes="hint" Text="Details" Margin="4,4" />
+        </Grid>
+        <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
+          <ItemsControl ItemsSource="{Binding Rows}">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate DataType="vm:UpscaleRow">
+                <Grid ColumnDefinitions="20,300,200,70,*" Margin="0,2">
+                  <TextBlock Classes="glyph" Classes.ok="{Binding IsOk}" Classes.note="{Binding IsNote}"
+                             Classes.warning="{Binding IsWarning}" Classes.problem="{Binding IsProblem}" Text="{Binding Glyph}" />
+                  <TextBlock Grid.Column="1" Text="{Binding Image}" FontSize="12" Margin="4,0" TextTrimming="{x:Static TextTrimming.LeadingCharacterEllipsis}" ToolTip.Tip="{Binding Image}" />
+                  <TextBlock Grid.Column="2" Text="{Binding Size}" FontSize="12" Margin="4,0" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Size}" />
+                  <TextBlock Grid.Column="3" Text="{Binding Time}" FontSize="12" Margin="4,0" />
+                  <TextBlock Grid.Column="4" Text="{Binding Detail}" Classes="hint" Margin="4,0" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Detail}" />
+                </Grid>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+      </Grid>
+    </Border>
+  </Grid>
+</UserControl>

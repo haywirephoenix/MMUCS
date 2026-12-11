@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using MMUCS.Core;
+using MMUCS.Core.Imaging.Upscaling;
 using MMUCS.Core.Scumm;
 using MMUCS.Desktop.Services;
 using MMUCS.Player.Mods;
@@ -89,6 +90,15 @@ public sealed partial class ModdingToolsViewModel : ObservableObject
     /// <summary>The Icons tool.</summary>
     public IconsToolViewModel Icons { get; }
 
+    /// <summary>The neural upscalers, shared by every section that upscales (their programs and models).</summary>
+    public IReadOnlyList<NeuralUpscalerViewModel> Upscalers { get; }
+
+    /// <summary>Backgrounds' "Upscale with a model": each room's background and object images.</summary>
+    public ModelUpscaleViewModel BackgroundsUpscale { get; }
+
+    /// <summary>Actors' "Upscale with a model": each costume's cels.</summary>
+    public ModelUpscaleViewModel ActorsUpscale { get; }
+
     // ── Shared progress ─────────────────────────────────────────────────────
 
     [ObservableProperty]
@@ -103,9 +113,8 @@ public sealed partial class ModdingToolsViewModel : ObservableObject
 
     // ── Backgrounds ─────────────────────────────────────────────────────────
 
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CanMatch), nameof(CanWrite))]
-    public partial bool HaveUpscaled { get; set; } = true;
+    /// <summary>Upscaled pictures of one's own to match (else the section upscales with a model).</summary>
+    [ObservableProperty] public partial bool HaveUpscaled { get; set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanMatch), nameof(CanWrite), nameof(SourceHint))]
@@ -146,9 +155,9 @@ public sealed partial class ModdingToolsViewModel : ObservableObject
             ? "This mod exists: its mod.json keeps what it says and gets the scale; backgrounds and object images with the same names are replaced."
             : "A new mod: mod.json is made with the scale, turned on.";
 
-    public bool CanMatch => IsIdle && HaveUpscaled && Directory.Exists(SourceFolder ?? "") && Scale is >= 1;
+    public bool CanMatch => IsIdle && Directory.Exists(SourceFolder ?? "") && Scale is >= 1;
     /// <summary>Write needs a match of the folder and scale as they are now.</summary>
-    public bool CanWrite => IsIdle && HaveUpscaled && _match != null && _matchedSource == SourceFolder && _matchedScale == (int)(Scale ?? 0) &&
+    public bool CanWrite => IsIdle && _match != null && _matchedSource == SourceFolder && _matchedScale == (int)(Scale ?? 0) &&
                             !string.IsNullOrWhiteSpace(DestinationFolder);
 
     // ── Check mods ──────────────────────────────────────────────────────────
@@ -169,6 +178,18 @@ public sealed partial class ModdingToolsViewModel : ObservableObject
         ModsFolder = gameFile == null ? null : GameMods.Folder(gameFile);
         SourceFolder = _settings?.ModdingBackgroundsSource;
         DestinationFolder = DefaultDestination;
+        Upscalers =
+        [
+            new(this, NeuralUpscaler.Esrgan, (() => settings?.ModdingEsrganProgram, v => Save(s => s.ModdingEsrganProgram = v))),
+            new(this, NeuralUpscaler.Cugan, (() => settings?.ModdingCuganProgram, v => Save(s => s.ModdingCuganProgram = v))),
+            new(this, NeuralUpscaler.Waifu2x, (() => settings?.ModdingWaifu2xProgram, v => Save(s => s.ModdingWaifu2xProgram = v))),
+        ];
+        BackgroundsUpscale = new ModelUpscaleViewModel(this, root, (true, true, false), "UpscaledBackgrounds",
+            (() => settings?.ModdingBackgroundsModel, v => Save(s => s.ModdingBackgroundsModel = v)),
+            (() => settings?.ModdingBackgroundsMod, v => Save(s => s.ModdingBackgroundsMod = v)));
+        ActorsUpscale = new ModelUpscaleViewModel(this, root, (false, false, true), "UpscaledActors",
+            (() => settings?.ModdingActorsModel, v => Save(s => s.ModdingActorsModel = v)),
+            (() => settings?.ModdingActorsMod, v => Save(s => s.ModdingActorsMod = v)));
         Actors = new ActorsToolViewModel(this, root, settings);
         Sheets = new SheetsToolViewModel(this, settings);
         Icons = new IconsToolViewModel(this, settings);
@@ -186,6 +207,17 @@ public sealed partial class ModdingToolsViewModel : ObservableObject
         Actors?.BusyChanged();
         Sheets?.BusyChanged();
         Icons?.BusyChanged();
+        BackgroundsUpscale?.BusyChanged();
+        ActorsUpscale?.BusyChanged();
+        if (Upscalers != null) foreach (var u in Upscalers) u.BusyChanged();
+    }
+
+    /// <summary>Changes the app's settings and saves them; nothing without them (a test).</summary>
+    private void Save(Action<AppSettings> change)
+    {
+        if (_settings == null) return;
+        change(_settings);
+        _settings.Save();
     }
 
     partial void OnSourceFolderChanged(string value) => ForgetStaleMatch();

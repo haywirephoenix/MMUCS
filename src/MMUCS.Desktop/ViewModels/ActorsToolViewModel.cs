@@ -38,9 +38,8 @@ public sealed partial class ActorsToolViewModel : ObservableObject
         DestinationFolder = DefaultDestination;
     }
 
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CanMatch), nameof(CanWrite))]
-    public partial bool HaveUpscaled { get; set; } = true;
+    /// <summary>Upscaled cels of one's own to match (else the section upscales with a model).</summary>
+    [ObservableProperty] public partial bool HaveUpscaled { get; set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanMatch), nameof(CanWrite), nameof(SourceHint))]
@@ -79,9 +78,9 @@ public sealed partial class ActorsToolViewModel : ObservableObject
             ? "This mod exists: its mod.json keeps what it says and gets the scale; cels with the same names are replaced."
             : "A new mod: mod.json is made with the scale, turned on.";
 
-    public bool CanMatch => _parent.IsIdle && _root != null && HaveUpscaled && Directory.Exists(SourceFolder ?? "") && Scale is >= 1;
+    public bool CanMatch => _parent.IsIdle && _root != null && Directory.Exists(SourceFolder ?? "") && Scale is >= 1;
     /// <summary>Write needs a match of the folder and scale as they are now.</summary>
-    public bool CanWrite => _parent.IsIdle && HaveUpscaled && _match != null && _matchedSource == SourceFolder && _matchedScale == (int)(Scale ?? 0) &&
+    public bool CanWrite => _parent.IsIdle && _match != null && _matchedSource == SourceFolder && _matchedScale == (int)(Scale ?? 0) &&
                             !string.IsNullOrWhiteSpace(DestinationFolder);
 
     /// <summary>The parent's busy state changed.</summary>
