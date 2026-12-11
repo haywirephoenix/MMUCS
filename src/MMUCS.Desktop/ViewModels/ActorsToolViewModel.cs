@@ -163,7 +163,7 @@ public sealed partial class ActorsToolViewModel : ObservableObject
             Rows.Add(new ActorRow(image.Name, target, image.Score is { } s ? $"{s:0.000}" : "", detail, level));
         }
         foreach (var file in r.Unreadable)
-            Rows.Add(new ActorRow(Path.GetRelativePath(r.Folder, file), "—", "", "Won't read as an image.", ModCheck.Level.Problem));
+            Rows.Add(new ActorRow(Path.GetRelativePath(r.Folder, file).Replace('\\', '/'), "—", "", "Won't read as an image.", ModCheck.Level.Problem));
         int named = r.Images.Count(i => i.Placement == CelMatcher.Placement.Named), matched = r.Images.Count(i => i.Placement == CelMatcher.Placement.Matched);
         MatchSummary = $"{r.Images.Count} images: {named} by name, {matched} by picture, {r.Unplaced.Count()} unplaced" +
                        (r.Unreadable.Count > 0 ? $", {r.Unreadable.Count} unreadable" : "") +
