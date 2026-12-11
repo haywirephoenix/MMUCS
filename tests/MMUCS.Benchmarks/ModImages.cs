@@ -70,6 +70,10 @@ public static class ModImages
             using var skia = SKImage.FromEncodedData(frame.Picture)?.ToRasterImage(true);
             Console.WriteLine($"  sheet {png.Width}×{png.Height}: Skia {sw.Elapsed.TotalMilliseconds:F0} ms");
             sw.Restart();
+            var decoded = HiResImages.DecodeSheet(frame.Picture);
+            Console.WriteLine($"  sheet {png.Width}×{png.Height}: HiResImages.DecodeSheet (ModSheets.Decoder) {sw.Elapsed.TotalMilliseconds:F0} ms, " +
+                              $"{(decoded.Argb.AsSpan().SequenceEqual(png.ToArgb()) ? "the same pixels as PngReader's" : "PIXELS DIFFER from PngReader's")}");
+            sw.Restart();
             for (int i = 0; i < 1000; i++) ModSheets.Written(cel);
             Console.WriteLine($"  ModSheets.Written (a sheet cel): {sw.Elapsed.TotalMilliseconds:F3} µs");
         }

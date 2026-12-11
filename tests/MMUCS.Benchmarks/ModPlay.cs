@@ -21,6 +21,8 @@ public static class ModPlay
         int boot = int.TryParse(Opt("--boot"), out int b) ? b : 9;
         double seconds = double.TryParse(Opt("--seconds"), System.Globalization.CultureInfo.InvariantCulture, out var s) ? s : 8;
         var root = ScummProject.Load(ScummProject.FindRelatedFiles(Host.GameFile), null);
+        // The view's line for each room's preload (its costumes and cels in, and when).
+        MMUCS.Core.Diagnostics.Log.Message += (_, text) => { if (text.StartsWith("Game room") || text.StartsWith("Costume mods")) Console.WriteLine($"    {text}"); };
         // --only step|workers: one way per run, so neither finds the other's pictures already decoded.
         string only = Opt("--only");
         foreach (bool background in new[] { false, true })
@@ -31,7 +33,7 @@ public static class ModPlay
     {
         using var game = new ScriptedGame { BootParam = boot, CostumeModsInBackground = background };
         game.Load(root, Host.GameFile);
-        var view = new ScriptedView(game) { RenderActorsOnWorkers = background };
+        var view = new ScriptedView(game) { RenderActorsOnWorkers = background, PreloadRooms = background };
         var ticks = new List<double>();
         var captures = new List<double>();
         double firstPicture = -1;
