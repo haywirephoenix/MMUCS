@@ -14,11 +14,18 @@ namespace MMUCS.Core.Scumm;
 /// <summary>
 /// Makes a hi-res mod from the loaded game with a neural upscaler (<see cref="NeuralUpscaler"/>), no export needed: each
 /// room's background (<c>rooms/&lt;room&gt;/background.png</c>), each room's object images as sprite sheets
-/// (<c>rooms/&lt;room&gt;/objects/sheet.png</c>) and each costume's cels as sprite sheets
+/// (<c>rooms/&lt;room&gt;/objects/sheet.png</c>), the inventory icons and cursors as their own sheet
+/// (<c>rooms/003_icons/objects/icons.png</c>) and each costume's cels as sprite sheets
 /// (<c>rooms/&lt;room&gt;/costumes/akos_&lt;offset&gt;/sheet.png</c>), each sheet with its <c>.sheet.json</c>, laid out as the
 /// export lays them out (<see cref="SpriteSheet"/>) and read by the game as they are (<see cref="ModSheets"/>). The mod's
 /// mod.json gets the scale, which is the scale the game draws its backgrounds at.
 /// </summary>
+/// <remarks>
+/// The icons room (<see cref="IconsRoom"/>) has no background, only objects: the icons (<see cref="IsIcon"/>), which are
+/// drawn in a style of their own and so are a job of their own (<see cref="Kind.Icons"/>), and the inventory's backdrop,
+/// a background in all but name, which goes with the backgrounds. The logo room (<see cref="LogoRoom"/>) is never shown:
+/// its background and objects are left out, though its costumes (the verb coin's among them) are drawn everywhere.
+/// </remarks>
 /// <remarks>
 /// A room or costume the game has twice (once per disc) is done once: a mod names it once for both. Something already in
 /// the mod is skipped unless <see cref="Options.Force"/>, so a run can stop and carry on, or go in chunks
@@ -27,7 +34,22 @@ namespace MMUCS.Core.Scumm;
 /// </remarks>
 public static class ModUpscaler
 {
-    public enum Kind { Background, Objects, Costume }
+    public enum Kind { Background, Objects, Costume, Icons }
+
+    /// <summary>The room that holds the inventory's icons, its cursors and its backdrop as objects (003_icons).</summary>
+    public const int IconsRoom = 3;
+
+    /// <summary>The room the game starts in (001_logo): its background and objects never reach the screen; its costumes do.</summary>
+    public const int LogoRoom = 1;
+
+    /// <summary>The largest an icon is either way, in game pixels: the icons and cursors are 80×56 at most, the inventory's backdrop 640×472.</summary>
+    public const int IconMaxSize = 160;
+
+    /// <summary>Whether <paramref name="obj"/> is icon-sized rather than a backdrop; what it means only in the <see cref="IconsRoom"/>.</summary>
+    public static bool IsIcon(RoomObject obj) => obj.Width <= IconMaxSize && obj.Height <= IconMaxSize;
+
+    /// <summary>The sheet the icons go on, beside the room's own objects sheet in the same folder.</summary>
+    public const string IconsSheetName = "icons";
 
     /// <summary>
     /// Something to upscale: what it is, its name for lists ("001_logo background"), the mod file that says it's done (a
@@ -47,20 +69,25 @@ public static class ModUpscaler
     /// <summary>The most pictures sent to the upscaler at once.</summary>
     public const int BatchPictures = 24;
 
-    /// <summary>The jobs for <paramref name="root"/>: per room its background and object sheets, then its costumes' sheets.</summary>
-    public static List<Job> Plan(ScummBlock root, bool backgrounds, bool objects, bool costumes)
+    /// <summary>
+    /// The jobs for <paramref name="root"/>: per room its background and object sheets (in the icons room, only what isn't
+    /// an icon), then its costumes' sheets; with <paramref name="icons"/>, the icons room's icons as a sheet of their own.
+    /// </summary>
+    public static List<Job> Plan(ScummBlock root, bool backgrounds, bool objects, bool costumes, bool icons = false)
     {
         var jobs = new List<Job>();
         var rooms = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var costumeFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (lflf, room, _, baseName) in ScummExporters.RoomFolders(root))
         {
-            if (rooms.Add(baseName))
+            if (rooms.Add(baseName) && room.RoomNo != LogoRoom)
             {
                 if (backgrounds && room.Width > 0 && room.Height > 0)
                     jobs.Add(new Job(Kind.Background, $"{baseName} background", $"rooms/{baseName}/background.png", room, null));
-                if (objects && room.Objects.Any(o => o.ImageCount > 0))
+                if (objects && ObjectsOf(room, Kind.Objects).Any())
                     jobs.Add(new Job(Kind.Objects, $"{baseName} objects", $"rooms/{baseName}/objects/{SheetPicture(0)}", room, null));
+                if (icons && ObjectsOf(room, Kind.Icons).Any())
+                    jobs.Add(new Job(Kind.Icons, $"{baseName} icons", $"rooms/{baseName}/objects/{SpriteSheet.PagePicture(IconsSheetName, 0)}", room, null));
             }
             if (!costumes) continue;
             foreach (var akos in lflf.Children.Where(c => c.Tag == ScummTag.AKOS))
@@ -71,6 +98,17 @@ public static class ModUpscaler
     }
 
     private static string SheetPicture(int page) => SpriteSheet.PagePicture(ScummExporters.SheetName, page);
+
+    /// <summary>
+    /// A room's objects with images that a job of <paramref name="kind"/> (<see cref="Kind.Objects"/> or
+    /// <see cref="Kind.Icons"/>) draws: in the icons room the icons are the Icons job's and the rest the Objects job's;
+    /// elsewhere all are the Objects job's.
+    /// </summary>
+    private static IEnumerable<RoomObject> ObjectsOf(RoomModel room, Kind kind) => room.Objects.Where(o => o.ImageCount > 0 &&
+        (room.RoomNo == IconsRoom ? IsIcon(o) == (kind == Kind.Icons) : kind == Kind.Objects));
+
+    /// <summary>The stem of a job's sheet pictures ("sheet", or "icons" for the icons).</summary>
+    private static string SheetStem(Job job) => job.Kind == Kind.Icons ? IconsSheetName : ScummExporters.SheetName;
 
     /// <summary>Whether <paramref name="job"/> is already in the mod at <paramref name="modFolder"/>.</summary>
     public static bool IsDone(string modFolder, Job job) => File.Exists(Path.Combine(modFolder, job.Output));
@@ -175,17 +213,17 @@ public static class ModUpscaler
                 var bg = await ScummBackgroundCache.GetCachedBackgroundAsync(room.RoomNo, room.Rmhd, room.Room, cacheDisabled: true, 0, token);
                 return bg.ExecutedImage == null ? [] : [new Picture(job.Output, bg.ExecutedImage, null)];
             }
-            case Kind.Objects:
+            case Kind.Objects or Kind.Icons:
             {
                 var frames = new List<SpriteSheet.Frame>();
-                foreach (var obj in room.Objects)
+                foreach (var obj in ObjectsOf(room, job.Kind))
                 {
                     token.ThrowIfCancellationRequested();
                     await ScummExporters.ExportObjectAsync(obj, null, token,
                         (frame, image) => frames.Add(new SpriteSheet.Frame($"rooms/{roomFolder}/objects/{ScummExporters.ObjectFrameFile(obj, frame)}", image)),
                         files: false);
                 }
-                return Sheets(Path.GetDirectoryName(job.Output), "objects", frames, anchored: false);
+                return Sheets(Path.GetDirectoryName(job.Output), SheetStem(job), "objects", frames, anchored: false);
             }
             default:
             {
@@ -197,16 +235,16 @@ public static class ModUpscaler
                     var info = i < akos.CelInfos.Length ? akos.CelInfos[i] : default;
                     frames.Add(new SpriteSheet.Frame($"{folder}/{ScummExporters.CelFile(i)}", image, info.RelX, info.RelY));
                 }, files: false);
-                return Sheets(folder, "costume", frames, anchored: true);
+                return Sheets(folder, SheetStem(job), "costume", frames, anchored: true);
             }
         }
     }
 
-    private static List<Picture> Sheets(string folder, string kind, List<SpriteSheet.Frame> frames, bool anchored)
+    private static List<Picture> Sheets(string folder, string stem, string kind, List<SpriteSheet.Frame> frames, bool anchored)
     {
         var byFile = frames.ToDictionary(f => f.File, StringComparer.Ordinal);
         var pages = SpriteSheet.Arrange(frames, kind, anchored);
-        return [.. pages.Select((layout, p) => new Picture($"{folder.Replace('\\', '/')}/{SheetPicture(p)}", SpriteSheet.Draw(layout, byFile), layout))];
+        return [.. pages.Select((layout, p) => new Picture($"{folder.Replace('\\', '/')}/{SpriteSheet.PagePicture(stem, p)}", SpriteSheet.Draw(layout, byFile), layout))];
     }
 
     /// <summary>Writes an upscaled picture (and a sheet's layout beside it) into the mod, each whole or not at all.</summary>
@@ -226,7 +264,7 @@ public static class ModUpscaler
         string folder = Path.Combine(modFolder, Path.GetDirectoryName(job.Output));
         for (int p = pages; ; p++)
         {
-            string file = Path.Combine(folder, SheetPicture(p));
+            string file = Path.Combine(folder, SpriteSheet.PagePicture(SheetStem(job), p));
             if (!File.Exists(file)) return;
             File.Delete(file);
             File.Delete(SpriteSheet.LayoutOf(file));

@@ -68,7 +68,7 @@ public class ModUpscalerTests
         Assert.All(ModUpscaler.Plan(root, false, false, true), j => Assert.Equal(ModUpscaler.Kind.Costume, j.Kind));
 
         var bg = jobs.First(j => j.Kind == ModUpscaler.Kind.Background && j.Room.RoomNo == 14);
-        var objects = jobs.First(j => j.Kind == ModUpscaler.Kind.Objects);
+        var objects = jobs.First(j => j.Kind == ModUpscaler.Kind.Objects && j.Room.RoomNo != ModUpscaler.IconsRoom);
         var costume = jobs.First(j => j.Kind == ModUpscaler.Kind.Costume);
         ModUpscaler.Job[] some = [bg, objects, costume];
 
@@ -125,6 +125,49 @@ public class ModUpscalerTests
             done.Clear();
             await ModUpscaler.RunAsync(some, mod, options with { Force = true, Start = 1, Limit = 1 }, done.Add);
             Assert.Equal(objects, done.Single().Job);
+        }
+        finally
+        {
+            if (Directory.Exists(mod)) Directory.Delete(mod, true);
+        }
+    }
+
+    [Fact]
+    public async Task The_icons_are_a_job_of_their_own_the_inventory_backdrop_goes_with_the_backgrounds_and_the_logo_room_has_only_costumes()
+    {
+        if (Game == null) return;
+        var root = ScummProject.Load(ScummProject.FindRelatedFiles(Game), null);
+        var all = ModUpscaler.Plan(root, backgrounds: true, objects: true, costumes: true);
+        // The logo room is never shown: its costumes (the verb coin's) are upscaled, its background and objects aren't.
+        Assert.DoesNotContain(all, j => j.Room.RoomNo == ModUpscaler.LogoRoom && j.Kind != ModUpscaler.Kind.Costume);
+        Assert.Contains(all, j => j.Room.RoomNo == ModUpscaler.LogoRoom && j.Kind == ModUpscaler.Kind.Costume);
+        Assert.DoesNotContain(all, j => j.Kind == ModUpscaler.Kind.Icons);
+
+        var icons = Assert.Single(ModUpscaler.Plan(root, false, false, false, icons: true));
+        Assert.Equal(ModUpscaler.Kind.Icons, icons.Kind);
+        Assert.Equal("rooms/003_icons/objects/icons.png", icons.Output);
+        var backdrop = all.Single(j => j.Kind == ModUpscaler.Kind.Objects && j.Room.RoomNo == ModUpscaler.IconsRoom);
+        Assert.Equal("rooms/003_icons/objects/sheet.png", backdrop.Output);
+
+        string mod = Path.Combine(Path.GetTempPath(), "mmucs-mod-icons-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var options = new ModUpscaler.Options(new NearestUpscaler(), "nearest", "nearest", 2);
+            var done = new List<ModUpscaler.Progress>();
+            await ModUpscaler.RunAsync([backdrop, icons], mod, options, done.Add);
+            Assert.All(done, p => Assert.Null(p.Error));
+
+            // Both sheets in the one folder; each object image is on one of them, by its size.
+            string folder = Path.Combine(mod, "rooms", "003_icons", "objects");
+            var sheets = ModSheets.In(folder);
+            Assert.Empty(sheets.Problems);
+            // A sheet's stem: the icons fill more than one page (icons.png, icons_p1.png…).
+            string Of(string file) => System.Text.RegularExpressions.Regex.Replace(Path.GetFileNameWithoutExtension(sheets.Frames[file].Picture), "_p\\d+$", "");
+            foreach (var obj in backdrop.Room.Objects.Where(o => o.ImageCount > 0))
+                Assert.Equal(ModUpscaler.IsIcon(obj) ? "icons" : "sheet", Of(ScummExporters.ObjectFrameFile(obj, 0)));
+            var bg = backdrop.Room.Objects.Single(o => o.Name == "inventory-bg-object");
+            Assert.False(ModUpscaler.IsIcon(bg));
+            Assert.Equal("sheet", Of(ScummExporters.ObjectFrameFile(bg, 0)));
         }
         finally
         {
