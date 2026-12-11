@@ -74,30 +74,56 @@ public sealed record HiResActor(IReadOnlyList<HiResActor.Step> Steps, SKImage In
     /// </summary>
     public sealed record Step(CelArt Art, SKMatrix Matrix, SKRect Area, SKImage Punch = null, CelArt Shadow = null);
 
+    // The tint at a picture pixel (rgb) and how much the game's pixel there says about the art over it (a): -1 where the game
+    // drew none, else its base colour's brightness or how far the scripts dimmed it, whichever is more (a black outline left as
+    // it is says nothing). Art over no game pixel or one that says nothing (an upscale's soft edge) takes the tint of the game
+    // pixels beside it that say something, or failing those of the ones near it; else the drawn pixels' own, or `rest`: it
+    // fades with the actor rather than staying lit.
     private const string Sksl = @"
 uniform shader art;
 uniform shader indices;
 uniform shader base;
 uniform shader palette;
+uniform shader fade;
 uniform float2 size;
+uniform half3 rest;
 
-half3 ratioAt(float2 ip) {
-    ip = clamp(ip, float2(0.0), size - 1.0);
-    half4 b = base.eval(ip + 0.5);
-    if (b.a < 0.5) return half3(1.0);
+float4 ratioAt(float2 ip) {
+    if (ip.x < 0.0 || ip.y < 0.0 || ip.x >= size.x || ip.y >= size.y) return float4(0.0, 0.0, 0.0, -1.0);
+    float4 b = base.eval(ip + 0.5);
+    if (b.a < 0.5) return float4(0.0, 0.0, 0.0, -1.0);
     float i = floor(indices.eval(ip + 0.5).a * 255.0 + 0.5);
-    half3 s = palette.eval(float2(i + 0.5, 0.5)).rgb;
-    return (s + 0.02) / (b.rgb + 0.02);
+    float2 q = float2(i + 0.5, 0.5);
+    float3 s = palette.eval(q).rgb;
+    float3 f = fade.eval(q).rgb;
+    float say = max(max(max(b.r, b.g), b.b), 1.0 - min(min(f.r, f.g), f.b));
+    return float4((s + 0.02 * f) / (b.rgb + 0.02), say);
 }
 
 half4 main(float2 p) {
     half4 c = art.eval(p);
     float2 sp = p - 0.5;
     float2 i = floor(sp);
-    half2 f = half2(fract(sp));
-    half3 r = mix(mix(ratioAt(i), ratioAt(i + float2(1.0, 0.0)), f.x),
-                  mix(ratioAt(i + float2(0.0, 1.0)), ratioAt(i + float2(1.0, 1.0)), f.x), f.y);
-    return half4(min(c.rgb * r, half3(c.a)), c.a);
+    float2 f = fract(sp);
+    float4 r00 = ratioAt(i), r10 = ratioAt(i + float2(1.0, 0.0)), r01 = ratioAt(i + float2(0.0, 1.0)), r11 = ratioAt(i + float2(1.0, 1.0));
+    float k00 = (1.0 - f.x) * (1.0 - f.y), k10 = f.x * (1.0 - f.y), k01 = (1.0 - f.x) * f.y, k11 = f.x * f.y;
+    float a00 = max(r00.a, 0.0), a10 = max(r10.a, 0.0), a01 = max(r01.a, 0.0), a11 = max(r11.a, 0.0);
+    float w = k00 * a00 + k10 * a10 + k01 * a01 + k11 * a11;
+    float3 r;
+    if (w > 0.00001) {
+        r = (r00.rgb * k00 * a00 + r10.rgb * k10 * a10 + r01.rgb * k01 * a01 + r11.rgb * k11 * a11) / w;
+    } else {
+        float4 near = float4(0.0);
+        float4 drawn = float4(0.0);
+        for (int y = -1; y <= 2; y++)
+            for (int x = -1; x <= 2; x++) {
+                float4 q = ratioAt(i + float2(float(x), float(y)));
+                near += float4(q.rgb * max(q.a, 0.0), max(q.a, 0.0));
+                if (q.a >= 0.0) drawn += float4(q.rgb, 1.0);
+            }
+        r = near.a > 0.00001 ? near.rgb / near.a : drawn.a > 0.5 ? drawn.rgb / drawn.a : float3(rest);
+    }
+    return half4(min(c.rgb * half3(r), half3(c.a)), c.a);
 }";
 
     private static readonly Lazy<SKRuntimeEffect> Effect = new(() =>
@@ -122,8 +148,9 @@ half4 main(float2 p) {
     /// <summary>
     /// Draws the steps over <paramref name="bounds"/> (where the frame's picture goes), tinted to <paramref name="palette"/>
     /// (the screen's colours as a strip, <see cref="PaletteImages.Strip"/>) when given, with <paramref name="paint"/> on the whole.
+    /// Where its colour was black the art follows <paramref name="fade"/> (<see cref="HiResTint.FadeStrip"/>, null: none).
     /// </summary>
-    public void Draw(SKCanvas canvas, SKRect bounds, SKImage palette, SKPaint paint = null)
+    public void Draw(SKCanvas canvas, SKRect bounds, SKImage palette, SKPaint paint = null, SKImage fade = null)
     {
         canvas.Save();
         ToPicture(canvas, bounds);
@@ -135,7 +162,7 @@ half4 main(float2 p) {
                 canvas.DrawImage(step.Punch, Picture, Nearest, PunchOut);
                 continue;
             }
-            if (palette == null || Tinted(step.Art.Shader(canvas, step.Matrix), palette) is not { } tinted)
+            if (palette == null || Tinted(step.Art.Shader(canvas, step.Matrix), palette, fade) is not { } tinted)
             {
                 step.Art.Draw(canvas, step.Matrix);
                 continue;
@@ -170,7 +197,7 @@ half4 main(float2 p) {
     }
 
     /// <summary><paramref name="art"/> (in the picture's pixels) tinted from <see cref="Base"/> to <paramref name="palette"/>, or null without the shader.</summary>
-    private SKShader Tinted(SKShader art, SKImage palette)
+    private SKShader Tinted(SKShader art, SKImage palette, SKImage fade)
     {
         using (art)
         {
@@ -180,13 +207,59 @@ half4 main(float2 p) {
             using var indices = Indices.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, Nearest);
             using var baseShader = Base.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, Nearest);
             using var strip = palette.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, Nearest);
+            fade ??= HiResTint.NoFade.Value;
+            using var fades = fade.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, Nearest);
             builder.Children["art"] = art;
             builder.Children["indices"] = indices;
             builder.Children["base"] = baseShader;
             builder.Children["palette"] = strip;
+            builder.Children["fade"] = fades;
             builder.Uniforms["size"] = new[] { (float)Indices.Width, Indices.Height };
+            builder.Uniforms["rest"] = Rest(fade);
             return builder.Build();
         }
+    }
+
+    /// <summary>The indices the game's frame draws in (where <see cref="Base"/> is opaque), read once from <see cref="Indices"/>.</summary>
+    private bool[] Used => _used ??= UsedOf(Indices, Base);
+
+    private bool[] _used;
+
+    private static bool[] UsedOf(SKImage indices, SKImage covered)
+    {
+        var used = new bool[256];
+        using var index = SKBitmap.FromImage(indices);
+        using var cover = SKBitmap.FromImage(covered);
+        if (index == null || cover == null) return used;
+        for (int y = 0; y < index.Height && y < cover.Height; y++)
+            for (int x = 0; x < index.Width && x < cover.Width; x++)
+                if (cover.GetPixel(x, y).Alpha >= 128) used[index.GetPixel(x, y).Alpha] = true;
+        return used;
+    }
+
+    /// <summary>
+    /// The tint for art far from any game pixel: the mean of <paramref name="fade"/> (a strip) over the indices the frame draws
+    /// in, so it fades as they do.
+    /// </summary>
+    private float[] Rest(SKImage fade)
+    {
+        var rest = new float[3];
+        using var pixels = fade.PeekPixels();
+        if (pixels == null) return [1f, 1f, 1f];
+        var used = Used;
+        int n = 0;
+        for (int i = 0; i < 256 && i < pixels.Width; i++)
+        {
+            if (!used[i]) continue;
+            var c = pixels.GetPixelColor(i, 0);
+            rest[0] += c.Red / 255f;
+            rest[1] += c.Green / 255f;
+            rest[2] += c.Blue / 255f;
+            n++;
+        }
+        if (n == 0) return [1f, 1f, 1f];
+        for (int k = 0; k < 3; k++) rest[k] /= n;
+        return rest;
     }
 
     /// <summary>

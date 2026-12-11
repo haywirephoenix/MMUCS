@@ -383,34 +383,59 @@ public static class HiResImages
 /// Tints a hi-res picture as the game's colours change: each of its pixels is scaled, per channel, by how the
 /// screen's colour of the game's index under it differs from the colour that index had when the picture was made
 /// (screen ÷ base), interpolated between the game's pixels so the tint has no blocks. A fade darkens it as it
-/// darkens the room; a light that brightens some indices brightens the parts of the picture they cover.
+/// darkens the room; a light that brightens some indices brightens the parts of the picture they cover. Where an
+/// index's colours say little (a black colour, whose ratio is 0 ÷ 0) the picture follows how bright the scripts made
+/// that index (<see cref="FadeStrip"/>), so a fade to black leaves nothing showing over black pixels, while the game's
+/// fixed colours a fade leaves alone stay lit.
 /// </summary>
 public static class HiResTint
 {
+    // A game pixel's tint (rgb) and how much it says about the picture over it (a): its base colour's brightness, or how far
+    // the scripts dimmed it, whichever is more. A black colour left as it is (the game's fixed black) says nothing, and nor
+    // does an object's see-through pixel (index `transparent`): an upscale's soft edge over one is its neighbour's colour, so
+    // the tint there is the neighbours' that say something (or, past them, the nearest such pixels'), weighted by how much
+    // they say; only where none near says anything is it the pixel's own.
     private const string Sksl = @"
 uniform shader image;
 uniform shader indices;
 uniform shader basePalette;
 uniform shader screenPalette;
+uniform shader fade;
 uniform float2 size;
+uniform float transparent;
 
-half3 ratioAt(float2 ip) {
+float4 ratioAt(float2 ip) {
     ip = clamp(ip, float2(0.0), size - 1.0);
     float i = floor(indices.eval(ip + 0.5).a * 255.0 + 0.5);
     float2 q = float2(i + 0.5, 0.5);
-    half3 b = basePalette.eval(q).rgb;
-    half3 s = screenPalette.eval(q).rgb;
-    return (s + 0.02) / (b + 0.02);
+    float3 b = basePalette.eval(q).rgb;
+    float3 s = screenPalette.eval(q).rgb;
+    float3 f = fade.eval(q).rgb;
+    float say = i == transparent ? 0.0 : max(max(max(b.r, b.g), b.b), 1.0 - min(min(f.r, f.g), f.b));
+    return float4((s + 0.02 * f) / (b + 0.02), say);
 }
 
 half4 main(float2 p) {
     half4 c = image.eval(p);
     float2 sp = p - 0.5;
     float2 i = floor(sp);
-    half2 f = half2(fract(sp));
-    half3 r = mix(mix(ratioAt(i), ratioAt(i + float2(1.0, 0.0)), f.x),
-                  mix(ratioAt(i + float2(0.0, 1.0)), ratioAt(i + float2(1.0, 1.0)), f.x), f.y);
-    return half4(min(c.rgb * r, half3(c.a)), c.a);
+    float2 f = fract(sp);
+    float4 r00 = ratioAt(i), r10 = ratioAt(i + float2(1.0, 0.0)), r01 = ratioAt(i + float2(0.0, 1.0)), r11 = ratioAt(i + float2(1.0, 1.0));
+    float k00 = (1.0 - f.x) * (1.0 - f.y), k10 = f.x * (1.0 - f.y), k01 = (1.0 - f.x) * f.y, k11 = f.x * f.y;
+    float w = k00 * r00.a + k10 * r10.a + k01 * r01.a + k11 * r11.a;
+    float3 r;
+    if (w > 0.00001) {
+        r = (r00.rgb * k00 * r00.a + r10.rgb * k10 * r10.a + r01.rgb * k01 * r01.a + r11.rgb * k11 * r11.a) / w;
+    } else {
+        float4 near = float4(0.0);
+        for (int y = -1; y <= 2; y++)
+            for (int x = -1; x <= 2; x++) {
+                float4 q = ratioAt(i + float2(float(x), float(y)));
+                near += float4(q.rgb * q.a, q.a);
+            }
+        r = near.a > 0.00001 ? near.rgb / near.a : r00.rgb * k00 + r10.rgb * k10 + r01.rgb * k01 + r11.rgb * k11;
+    }
+    return half4(min(c.rgb * half3(r), half3(c.a)), c.a);
 }";
 
     private static readonly Lazy<SKRuntimeEffect> Effect = new(() =>
@@ -427,9 +452,11 @@ half4 main(float2 p) {
     /// (<paramref name="x"/>,<paramref name="y"/>), tinted by the game's <paramref name="indices"/> under it (an
     /// alpha image of that size) from <paramref name="basePalette"/> to <paramref name="screenPalette"/> (256×1
     /// strips), sampled from its mipmaps when <paramref name="mipmapped"/>; null when the shader isn't available.
+    /// <paramref name="fade"/> (<see cref="FadeStrip"/>; null: none) is each index's tint where its colours give none (a black one);
+    /// <paramref name="transparent"/> is the index an object's image leaves see-through (-1: none), whose tint is its neighbours'.
     /// </summary>
     public static SKShader Create(SKImage image, float x, float y, float width, float height, SKImage indices, SKImage basePalette, SKImage screenPalette,
-        bool mipmapped = false)
+        SKImage fade = null, bool mipmapped = false, int transparent = -1)
     {
         if (Effect.Value is not { } effect || image == null || indices == null) return null;
         var builder = new SKRuntimeShaderBuilder(effect);
@@ -440,7 +467,39 @@ half4 main(float2 p) {
         builder.Children["basePalette"] = basePalette.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, Nearest);
         builder.Children["screenPalette"] = screenPalette.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, Nearest);
         builder.Uniforms["size"] = new[] { width, height };
+        builder.Uniforms["transparent"] = (float)transparent;
+        builder.Children["fade"] = (fade ?? NoFade.Value).ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, Nearest);
         return builder.Build(SKMatrix.CreateTranslation(x, y));
+    }
+
+    /// <summary>A fade strip of no change: every index at full brightness.</summary>
+    public static readonly Lazy<SKImage> NoFade = new(() => Strip(Full));
+
+    private static readonly byte[] Full = Enumerable.Repeat((byte)255, 768).ToArray();
+
+    /// <summary>
+    /// How bright each index is shown against the colour it was made in, as a strip (<see cref="Strip"/>, 255: as made, 0:
+    /// faded out): <paramref name="intensity"/> when the scripts' scale is known (<c>ScreenPalette.Intensity</c>, 256 RGB
+    /// triples), else <paramref name="screenPalette"/> ÷ <paramref name="basePalette"/> where the base colour isn't black.
+    /// A black colour has no ratio; it takes the scripts' scale, or full brightness when that isn't known.
+    /// </summary>
+    public static SKImage FadeStrip(byte[] basePalette, byte[] screenPalette, byte[] intensity = null)
+    {
+        if (intensity != null) return Strip(intensity);
+        if (basePalette == null || screenPalette == null) return NoFade.Value;
+        var fade = (byte[])Full.Clone();
+        for (int i = 0; i < 768 && i < basePalette.Length && i < screenPalette.Length; i++)
+            if (basePalette[i] > 0) fade[i] = (byte)Math.Min(255, screenPalette[i] * 255 / basePalette[i]);
+        return Strip(fade);
+    }
+
+    /// <summary>Whether <paramref name="intensity"/> (<see cref="FadeStrip"/>'s; null: not known) dims any index a picture covers.</summary>
+    public static bool Dimmed(bool[] used, byte[] intensity)
+    {
+        if (intensity == null) return false;
+        for (int i = 0; i < 256 && i * 3 + 2 < intensity.Length; i++)
+            if (used[i] && (intensity[i * 3] != 255 || intensity[i * 3 + 1] != 255 || intensity[i * 3 + 2] != 255)) return true;
+        return false;
     }
 
     /// <summary>A palette (256 RGB triples) as a 256×1 strip.</summary>

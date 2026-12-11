@@ -74,25 +74,31 @@ public sealed class IndexedRoom
         foreach (var mask in ZMasks) yield return mask;
     }
 
-    /// <summary>The room in <paramref name="palette"/>'s colours (256 RGB triples); the z-planes are shared.</summary>
-    public RoomScene Colour(byte[] palette) => Scene(palette, indexed: false);
+    /// <summary>
+    /// The room in <paramref name="palette"/>'s colours (256 RGB triples); the z-planes are shared. <paramref name="intensity"/>
+    /// is how bright the scripts made each colour (<c>ScreenPalette.Intensity</c>), which hi-res pictures fade by where the
+    /// colour is black (<see cref="HiResTint.FadeStrip"/>); null: worked out from the colours.
+    /// </summary>
+    public RoomScene Colour(byte[] palette, byte[] intensity = null) => Scene(palette, intensity, indexed: false);
 
     /// <summary>
     /// The room drawn in <paramref name="palette"/>'s colours (256 RGB triples) as it's drawn, from index images
     /// made once (<see cref="PaletteImages"/>): for colours that change often, a new palette costs a 256×1 strip.
+    /// <paramref name="intensity"/> is as for <see cref="Colour"/>.
     /// </summary>
-    public RoomScene Paletted(byte[] palette) => Scene(palette, indexed: true);
+    public RoomScene Paletted(byte[] palette, byte[] intensity = null) => Scene(palette, intensity, indexed: true);
 
-    private RoomScene Scene(byte[] palette, bool indexed)
+    private RoomScene Scene(byte[] palette, byte[] intensity, bool indexed)
     {
         ArgumentNullException.ThrowIfNull(palette);
+        var fade = HiResTint.FadeStrip(Palette, palette, intensity);
         SKImage background = null;
         HiResImage hiRes = null;
         SKImage screen = null;
         if (HiResBackground != null && Background is { } under && Palette != null)
         {
             _backgroundTint ??= (HiResTint.Indices(under), HiResTint.Used(under));
-            hiRes = HiRes(HiResBackground, 0, 0, under.Width, under.Height, _backgroundTint.Value, Palette, palette, ref screen);
+            hiRes = HiRes(HiResBackground, 0, 0, under.Width, under.Height, _backgroundTint.Value, Palette, palette, intensity, fade, ref screen);
         }
         else if (Background is { } plain && indexed)
             background = _backgroundIndices ??= PaletteImages.Indices(plain);
@@ -105,7 +111,7 @@ public sealed class IndexedRoom
             {
                 var tint = o.Tint.Value;
                 objects.Add(new SceneObject(o.Object, null, o.X, o.Y,
-                    HiRes(o.HiRes, o.X, o.Y, o.HiRes.Width / (float)o.Scale, o.HiRes.Height / (float)o.Scale, tint, o.Palette, palette, ref screen)));
+                    HiRes(o.HiRes, o.X, o.Y, o.HiRes.Width / (float)o.Scale, o.HiRes.Height / (float)o.Scale, tint, o.Palette, palette, intensity, fade, ref screen, o.Transparent)));
                 continue;
             }
             if (indexed)
@@ -117,20 +123,25 @@ public sealed class IndexedRoom
             if (rgba != null) objects.Add(new SceneObject(o.Object, SkiaImages.Of(rgba), o.X, o.Y));
         }
         return new RoomScene { Width = Width, Height = Height, Background = background, HiResBackground = hiRes, Objects = objects, ZMasks = ZMasks,
-            Palette = indexed ? PaletteImages.Strip(palette) : null };
+            Palette = indexed ? PaletteImages.Strip(palette) : null, Fade = fade };
     }
 
-    /// <summary>A hi-res picture placed in the room, tinted when the screen shows its indices in other colours than its base ones.</summary>
-    private static HiResImage HiRes(SKImage image, float x, float y, float width, float height, (SKImage Indices, bool[] Used) tint,
-        byte[] basePalette, byte[] screenPalette, ref SKImage screen)
+    /// <summary>
+    /// A hi-res picture placed in the room, tinted when the screen shows its indices in other colours than its base ones or
+    /// the scripts dimmed them (<paramref name="intensity"/>); <paramref name="roomFade"/> is the room's fade strip, for a
+    /// picture made in the room's colours.
+    /// </summary>
+    private HiResImage HiRes(SKImage image, float x, float y, float width, float height, (SKImage Indices, bool[] Used) tint,
+        byte[] basePalette, byte[] screenPalette, byte[] intensity, SKImage roomFade, ref SKImage screen, int transparent = -1)
     {
         SKShader tinted = null, mipmapped = null;
-        if (HiResTint.Differs(tint.Used, basePalette, screenPalette))
+        if (HiResTint.Differs(tint.Used, basePalette, screenPalette) || HiResTint.Dimmed(tint.Used, intensity))
         {
             screen ??= HiResTint.Strip(screenPalette);
             var basis = HiResTint.Strip(basePalette);
-            tinted = HiResTint.Create(image, x, y, width, height, tint.Indices, basis, screen);
-            mipmapped = HiResTint.Create(image, x, y, width, height, tint.Indices, basis, screen, mipmapped: true);
+            var fade = intensity != null || ReferenceEquals(basePalette, Palette) ? roomFade : HiResTint.FadeStrip(basePalette, screenPalette);
+            tinted = HiResTint.Create(image, x, y, width, height, tint.Indices, basis, screen, fade, transparent: transparent);
+            mipmapped = HiResTint.Create(image, x, y, width, height, tint.Indices, basis, screen, fade, mipmapped: true, transparent: transparent);
         }
         return new HiResImage(image, x, y, width, height, tinted, mipmapped);
     }

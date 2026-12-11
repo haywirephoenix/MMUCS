@@ -65,6 +65,13 @@ public sealed class RoomScene
     /// </summary>
     public SKImage Palette { get; init; }
 
+    /// <summary>
+    /// How bright the screen shows each index against the colour it was made in, as a strip (<see cref="HiResTint.FadeStrip"/>),
+    /// or null (no change): a hi-res actor's cels follow it where the game's colour under them is black, so a fade to black
+    /// leaves no outlines showing.
+    /// </summary>
+    public SKImage Fade { get; init; }
+
     /// <summary>The z-plane masks (plane 1 first) as alpha images of the room's size: opaque where they hide actors.</summary>
     public IReadOnlyList<SKImage> ZMasks { get; init; } = [];
 
@@ -73,7 +80,7 @@ public sealed class RoomScene
     {
         Width = Width, Height = Height,
         Background = Background, BackgroundX = BackgroundX, BackgroundY = BackgroundY, HiResBackground = HiResBackground,
-        Objects = Objects, Actors = actors ?? [], ZMasks = ZMasks, Palette = Palette,
+        Objects = Objects, Actors = actors ?? [], ZMasks = ZMasks, Palette = Palette, Fade = Fade,
     };
 
     /// <summary>
@@ -91,7 +98,7 @@ public sealed class RoomScene
             else if (o.Image != null) DrawImage(canvas, o.Image, SKRect.Create(o.X, o.Y, o.Image.Width, o.Image.Height), sampling, Palette);
         beforeActors?.Invoke(canvas);
         foreach (var a in Ordered(Actors))
-            DrawActor(canvas, a, Mask(a.ZPlane), sampling, cutColor, Palette);
+            DrawActor(canvas, a, Mask(a.ZPlane), sampling, cutColor, Palette, Fade);
     }
 
     /// <summary>An image over <paramref name="bounds"/>: in colour, or an index image in <paramref name="palette"/>'s colours.</summary>
@@ -111,16 +118,17 @@ public sealed class RoomScene
     /// <summary>
     /// Draws an actor's frame with the pixels behind its z-plane removed (the engine skips masked pixels):
     /// the frame goes into a layer and the plane's mask, in room pixels, cuts it out. With <paramref name="palette"/>
-    /// the frame is an index image, drawn in its colours.
+    /// the frame is an index image, drawn in its colours; its hi-res cels follow <paramref name="fade"/> (<see cref="Fade"/>) where they can't follow those.
     /// </summary>
-    public static void DrawActor(SKCanvas canvas, SceneActor a, SKImage mask, SKSamplingOptions sampling, SKColor? cutColor = null, SKImage palette = null)
+    public static void DrawActor(SKCanvas canvas, SceneActor a, SKImage mask, SKSamplingOptions sampling, SKColor? cutColor = null, SKImage palette = null,
+        SKImage fade = null)
     {
         var bounds = SKRect.Create(a.X, a.Y, a.Image.Width * a.Scale, a.Image.Height * a.Scale);
         // The frame's picture, then its hi-res cels over it (tinted to the screen's colours).
         void Frame(SKPaint paint)
         {
             DrawImage(canvas, a.Image, bounds, sampling, palette, paint);
-            a.HiRes?.Draw(canvas, bounds, palette, paint);
+            a.HiRes?.Draw(canvas, bounds, palette, paint, fade);
         }
         if (mask == null)
         {
