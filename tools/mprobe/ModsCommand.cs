@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using MMUCS.Core;
 using MMUCS.Core.Audio;
+using MMUCS.Core.Imaging;
 using MMUCS.Core.Scumm;
 
 /// <summary>
@@ -18,7 +19,10 @@ using MMUCS.Core.Scumm;
 /// --layout DIR writes the empty costume folders of a cel mod into DIR (see <see cref="Layout"/>).
 /// --strip [MOD,…] [--out DIR] writes a copy of each palette mod to share (DIR, else _mods_shared beside the game), with
 /// none of the game's own pictures or music in it: see <see cref="Strip"/>. --report prints <see cref="ModCheck"/>, what the
-/// Modding Tools window's Check mods shows (with --check, the FLACs' MD5 too).
+/// Modding Tools window's Check mods shows (with --check, the FLACs' MD5 too). --unpack DIR writes every images.mmpack
+/// under the mod folder DIR back as PNGs (<see cref="ModPacker.UnpackMod"/>, as the Pack tool's Unpack does), and
+/// --pack-images DIR packs them (<see cref="ModPacker.PackMod(string, int, IProgress{ValueTuple{int, int}}, System.Threading.CancellationToken)"/>,
+/// as its Pack does, at the scale DIR's mod.json gives), older packs cleaned.
 /// </summary>
 internal static class ModsCommand
 {
@@ -30,6 +34,27 @@ internal static class ModsCommand
             if (packAt + 1 >= a.Count || a[packAt + 1].StartsWith("--")) { Console.Error.WriteLine("mods --pack DIR [--to REPO]: DIR holds the mods to pack"); return 2; }
             int toAt = a.IndexOf("--to");
             return Pack(a[packAt + 1], toAt >= 0 && toAt + 1 < a.Count ? a[toAt + 1] : a[packAt + 1]);
+        }
+        int packImagesAt = a.IndexOf("--pack-images");
+        if (packImagesAt >= 0)
+        {
+            if (packImagesAt + 1 >= a.Count || a[packImagesAt + 1].StartsWith("--")) { Console.Error.WriteLine("mods --pack-images DIR: DIR is the mod folder to pack"); return 2; }
+            string modFolder = a[packImagesAt + 1], json = Path.Combine(modFolder, "mod.json");
+            int scale = File.Exists(json) && System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(json))?["scale"] is { } s ? (int)s : 1;
+            var started = DateTime.UtcNow;
+            var r = ModPacker.PackMod(modFolder, scale);
+            foreach (string problem in r.Problems) Console.WriteLine(problem);
+            Console.WriteLine($"{r.Folders} folders, {r.Images} images at ×{scale} in {(DateTime.UtcNow - started).TotalSeconds:0.0} s: {r.BytesBefore / 1e6:0.0} MB became {r.BytesAfter / 1e6:0.0} MB");
+            return r.Problems.Count == 0 ? 0 : 1;
+        }
+        int unpackAt = a.IndexOf("--unpack");
+        if (unpackAt >= 0)
+        {
+            if (unpackAt + 1 >= a.Count || a[unpackAt + 1].StartsWith("--")) { Console.Error.WriteLine("mods --unpack DIR: DIR is the mod folder to unpack"); return 2; }
+            var r = ModPacker.UnpackMod(a[unpackAt + 1]);
+            foreach (string problem in r.Problems) Console.WriteLine(problem);
+            Console.WriteLine($"{r.Folders} folders, {r.Images} images: {r.BytesBefore / 1e6:0.0} MB packed, {r.BytesAfter / 1e6:0.0} MB as PNGs");
+            return r.Problems.Count == 0 ? 0 : 1;
         }
         int layoutAt = a.IndexOf("--layout");
         if (layoutAt >= 0)

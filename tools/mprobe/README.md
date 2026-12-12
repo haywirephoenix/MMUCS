@@ -132,6 +132,8 @@ mprobe mods --pack shared --to ~/src/my-mods   # zips/<id>-<version>.zip and mod
 
 The zip holds an entry for every folder, so empty ones are made on install. The name, version, category and description come from each mod's `mod.json` (`"version"`, else 1.0.0). `"description"` may be an array of lines, joined with a space (a line ending in `\n` ends there), which `mods.json` gets as one string. `mods-repo-template/` is a GitHub Pages site to start a repository from, with a `deploy.py` that publishes the mods kept in it, and its README says how.
 
+`mods --unpack DIR` writes every `images.mmpack` under the mod folder DIR back as PNGs (sheets as their picture and layout) and removes the packs, as the Modding Tools' Pack tool's Unpack does. Run it on a copy to look at a packed mod's pictures and keep the mod packed. `mods --pack-images DIR` packs them, as the Pack tool's Pack does, at the scale DIR's `mod.json` gives; it also cleans packs made before packing cleaned the pixels (version 1): an upscaled actors mod's packs came out 45% smaller, a backgrounds mod's 12%.
+
 ## Checking the interpreter
 
 ```bash
