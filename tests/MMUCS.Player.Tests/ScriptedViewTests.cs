@@ -236,19 +236,23 @@ public class ScriptedViewTests
         view.FullSizeActors = true;
         var full = Assert.Single(Assert.IsType<RoomScene>((await Settled(view)).Room).Actors, a => a.Actor == 1);
         int scale = Assert.Single(game.Vm.Actors.Pictures, p => p.Actor == 1).Scale;
-        if (scale < 255) Assert.True(full.Image.Width > engine.Image.Width);
-        Assert.Equal(engine.Image.Width * engine.Scale, full.Image.Width * full.Scale, 2.5);
-        Assert.Equal(engine.Image.Height * engine.Scale, full.Image.Height * full.Scale, 2.5);
-        Assert.Equal(engine.Y + engine.Image.Height * engine.Scale, full.Y + full.Image.Height * full.Scale, 2.5);
+        // Sizes are the frame's (its hi-res layer's when its hi-res cels cover it whole and it has no picture of its own).
+        if (scale < 255) Assert.True(full.Width > engine.Width);
+        Assert.Equal(engine.Width * engine.Scale, full.Width * full.Scale, 2.5);
+        Assert.Equal(engine.Height * engine.Scale, full.Height * full.Scale, 2.5);
+        Assert.Equal(engine.Y + engine.Height * engine.Scale, full.Y + full.Height * full.Scale, 2.5);
         view.FullSizeActors = false;
 
         // Held: his picture stays the frame he had while the game runs on.
         view.HoldActorFrames = true;
-        var held = Assert.Single(Assert.IsType<RoomScene>((await Settled(view)).Room).Actors, a => a.Actor == 1).Image;
+        var held = Assert.Single(Assert.IsType<RoomScene>((await Settled(view)).Room).Actors, a => a.Actor == 1);
+        Assert.True(held.Image != null || held.HiRes != null);
         for (int i = 0; i < 60 * 2; i++)
         {
             game.Tick();
-            Assert.Same(held, Assert.Single(Assert.IsType<RoomScene>(view.Capture().Room).Actors, a => a.Actor == 1).Image);
+            var now = Assert.Single(Assert.IsType<RoomScene>(view.Capture().Room).Actors, a => a.Actor == 1);
+            Assert.Same(held.Image, now.Image);
+            Assert.Same(held.HiRes, now.HiRes);
         }
         Assert.Equal(0, game.Faults);
     }

@@ -302,7 +302,7 @@ public class HiResCelTests
         var picture = new ActorPicture(1, costume, frame, false, 255, 0, 0, 1, false, 0, 0, ShadowMode: 3);
         var actor = Assert.Single(RoomSceneBuilder.SceneActors([picture], 1, shadowFactors: shadows, indexed: true));
         Assert.NotNull(actor.HiRes);
-        int w = actor.Image.Width, h = actor.Image.Height;
+        int w = actor.Width, h = actor.Height; // the frame's (its PNG covers it whole: no picture of its own)
         // The PNG is drawn live, through a matrix that puts its 4× pixels over the frame's picture.
         var step = Assert.Single(actor.HiRes.Steps);
         Assert.Equal(new SKSize(w * 4, h * 4), step.Art.Size);
