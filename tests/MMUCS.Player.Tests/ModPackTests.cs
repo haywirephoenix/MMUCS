@@ -302,6 +302,40 @@ public class ModPackTests : IDisposable
     }
 
     [Fact]
+    public void A_sheets_image_is_tidied_as_its_read_only_from_an_older_pack_a_newer_one_having_been_tidied_as_it_was_packed()
+    {
+        // From an older pack: as it was drawn, tidied as it's read, in the game view's picture too.
+        string dir = Path.Combine(_dir, "rooms", "001_logo", "objects");
+        Directory.CreateDirectory(dir);
+        uint[] drawn = [0xFE112233u, 0x05445566u, 0x80778899u, 0xFFAABBCCu];
+        uint[] tidied = [0xFF112233u, 0x00445566u, 0x80778899u, 0xFFAABBCCu];
+        var entry = new ModPack.Entry { Name = "obj.png", Sheet = 0, X = 0, Y = 0, W = 2, H = 2, Scale = 1, Width = 2, Height = 2 };
+        string layout = "{ \"width\": 2, \"height\": 2 }";
+        ModPack.Write(Path.Combine(dir, ModPack.FileName), [new ModPack.Sheet("sheet.png", layout, 1)], [new ModPack.Item(entry, ModPack.PackPixels(drawn), null)], version: 1);
+        var old = ModSheets.Find(Path.Combine(dir, "obj.png"))!.Packed!;
+        Assert.True(old.TidyOnRead);
+        Assert.Equal(drawn, ModPack.Pixels(old));
+        Assert.Equal(tidied, ModSheets.Load(Path.Combine(dir, "obj.png")).ToArgb());
+        Assert.Equal(tidied, Read(HiResImages.Get(Path.Combine(dir, "obj.png"))!, 2, 2));
+
+        // Packed again: tidied (and cleaned) in the pack, so read as it is.
+        ModPacker.PackMod(_dir, 1);
+        var cleaned = ModSheets.Find(Path.Combine(dir, "obj.png"))!.Packed!;
+        Assert.False(cleaned.TidyOnRead);
+        Assert.Equal(Shown(tidied), ModPack.Pixels(cleaned));
+        Assert.Equal(Shown(tidied), ModSheets.Load(Path.Combine(dir, "obj.png")).ToArgb());
+    }
+
+    private static uint[] Read(SkiaSharp.SKImage picture, int w, int h)
+    {
+        var argb = new uint[w * h];
+        var pinned = System.Runtime.InteropServices.GCHandle.Alloc(argb, System.Runtime.InteropServices.GCHandleType.Pinned);
+        try { Assert.True(picture.ReadPixels(new SkiaSharp.SKImageInfo(w, h, SkiaSharp.SKColorType.Bgra8888, SkiaSharp.SKAlphaType.Unpremul), pinned.AddrOfPinnedObject(), w * 4)); }
+        finally { pinned.Free(); }
+        return argb;
+    }
+
+    [Fact]
     public void A_folder_with_a_broken_sheet_is_left_as_it_is()
     {
         string dir = Costume();
