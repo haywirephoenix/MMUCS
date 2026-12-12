@@ -1,0 +1,8 @@
+# MMUCS input recording, made for timing: room 86 entered, then left to play for 40 s (what a settled room allocates)
+boot 0
+0 move 0,0
+120 console room 86
+900 move 300,300
+1500 move 400,320
+2100 move 500,300
+2520 move 501,300

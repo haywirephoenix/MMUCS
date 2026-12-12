@@ -163,6 +163,7 @@ public static class GameReplay
             {
                 nextSample += (long)(every * 60);
                 seg.Print(proc, "…");
+                sampler?.Print($"in room {seg.Room} so far");
             }
         }
         seg.Print(proc, "");
