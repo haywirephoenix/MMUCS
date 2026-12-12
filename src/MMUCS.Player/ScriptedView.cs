@@ -47,9 +47,10 @@ public sealed class ScriptedView
 
     /// <summary>
     /// The game window's way: on entering a room its costumes (those kept in its file, and those on show) have their mod cels
-    /// read and every hi-res cel loaded on workers, as much as fits in the cache, behind the cels on show; so an animation's
+    /// read and every hi-res cel loaded on workers, as much as fits in the cache, once the room is shown; so an animation's
     /// first frame seldom waits for its cels as it plays. The room shows once the cels on show are in, not the rest (a busy
-    /// room's come to some 1.4 GB, which held it black for over half a second). Off (the default), cels load as they're first drawn.
+    /// room's come to some 1.4 GB, which held it black for over half a second, and reading them alongside held up those on
+    /// show). Off (the default), cels load as they're first drawn.
     /// </summary>
     public bool PreloadRooms { get; set; }
 
@@ -206,7 +207,9 @@ public sealed class ScriptedView
         bool inRoom = _sceneRoom == current && current != 0;
         bool pending = _pendingKey != null;
         WarmCostumes();
-        Preloading(current); // from the moment the room's entered, its scene building or not
+        // Once the room's shown: before, its costumes' mods and cels, read and decoded all at once (Guybrush's 688 cels, the
+        // room's variants of him), held up those on show, which the room waits for (room 13's map, 1.2 s black).
+        if (_heldRoom == current) Preloading(current);
         if (pending && !inRoom)
         {
             Settling(true);
@@ -375,8 +378,8 @@ public sealed class ScriptedView
     /// <summary>
     /// Whether the costumes of <paramref name="room"/> (<see cref="PreloadRooms"/>) are still being read or their hi-res cels
     /// loaded: the costumes on show first, then those kept in the room's file, each whole while they fit in the cache's
-    /// <see cref="PreloadShare"/>. Started the first time it's asked for a room. Nothing waits on it: its cels load behind
-    /// those a frame asks for (warmed), so the ones on show come first.
+    /// <see cref="PreloadShare"/>. Started the first time it's asked for a room, once it's shown. Nothing waits on it: its cels
+    /// load behind those a frame asks for (warmed), so the ones on show come first.
     /// </summary>
     private bool Preloading(int room)
     {
@@ -487,6 +490,7 @@ public sealed class ScriptedView
     /// </summary>
     private void WarmCostumes()
     {
+        ProtectCostumes();
         foreach (var pictures in new[] { Game.Vm.Actors.Pictures, Game.Vm.Actors.UpperPictures })
             foreach (var p in pictures)
             {
@@ -510,6 +514,37 @@ public sealed class ScriptedView
                     }
             }
         if (_warmed.Count > 20000) _warmed.Clear();
+    }
+
+    private readonly HashSet<int> _protectedCostumes = [];
+    private int _protectRetry; // captures until costumes whose mods weren't in yet are looked at again (0: none waiting)
+
+    /// <summary>
+    /// Has the hi-res cache keep the cels of the costumes on show and those the game holds (<see cref="HiResImages.Protect"/>):
+    /// Guybrush's, the verb coin's. Told again when they change, and once each costume's mods are in.
+    /// </summary>
+    private void ProtectCostumes()
+    {
+        var vm = Game.Vm;
+        var store = Game.Scripts;
+        if (store?.CostumeMods is not { Mods.Count: > 0 }) return;
+        var now = new HashSet<int>(vm.State.LockedCostumes);
+        foreach (var p in vm.Actors.Pictures) if (p.Costume is { } c) now.Add(c.Number);
+        foreach (var p in vm.Actors.UpperPictures) if (p.Costume is { } c) now.Add(c.Number);
+        if (now.SetEquals(_protectedCostumes) && (_protectRetry == 0 || --_protectRetry > 0)) return;
+        var folders = new List<string>();
+        var known = new HashSet<int>();
+        foreach (int n in now)
+            if (store.TryCostume(n, out var costume) && costume is { ModsPending: false })
+            {
+                known.Add(n);
+                if (costume.Data?.ModCels?.Values.FirstOrDefault(c => c.HiRes != null) is { } cel) folders.Add(System.IO.Path.GetDirectoryName(cel.HiRes.File));
+            }
+        HiResImages.Protect(folders);
+        _protectedCostumes.Clear();
+        _protectedCostumes.UnionWith(now);
+        // One whose mods aren't in yet (or that isn't made) is looked at again a little later.
+        _protectRetry = known.Count < now.Count ? 30 : 0;
     }
 
     /// <summary>The video frames being decoded (tests wait on it).</summary>

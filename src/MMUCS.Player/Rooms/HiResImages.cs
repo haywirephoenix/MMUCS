@@ -74,7 +74,7 @@ public static class HiResImages
 
     private sealed class Entry
     {
-        public string Key;
+        public string Key, Folder;
         public DateTime Written;
         public SKImage Image;
         public long Bytes, Checked;
@@ -129,9 +129,19 @@ public static class HiResImages
         finally { pinned.Free(); }
     }
 
-    /// <summary>A mod image with no PNG of its own, cut from the sprite sheet that has it (<see cref="ModSheets"/>).</summary>
+    /// <summary>
+    /// A mod image with no PNG of its own: unpacked from its folder's pack (<see cref="ModPack"/>) straight into its picture's
+    /// pixels, as a cel is (<see cref="DecodeCel"/>), or cut from the sprite sheet that has it (<see cref="ModSheets"/>).
+    /// </summary>
     private static SKImage FromSheet(string file)
     {
+        if (ModSheets.Find(file) is { Packed: { } entry } && BitConverter.IsLittleEndian)
+        {
+            var pixels = GC.AllocateUninitializedArray<uint>(entry.Width * entry.Height, pinned: true);
+            ModPack.PixelsInto(entry, pixels);
+            if (entry.FromSheet) ModSheets.TidyAlpha(pixels);
+            return Over(pixels, entry.Width, entry.Height);
+        }
         var png = ModSheets.Load(file);
         var argb = png.ToArgb();
         var bytes = new byte[argb.Length * 4];
@@ -154,10 +164,31 @@ public static class HiResImages
 
     private static string CelKey(AkosHiResCel cel) => cel.File + "#cel";
 
+    /// <summary>
+    /// A cel's picture over its own pixels: unpacked into an array on the pinned heap, uninitialised (every pixel is written),
+    /// that the picture draws from as it is, BGRA (0xAARRGGBB little-endian), so a cel isn't copied after it's unpacked. The
+    /// array lives while the picture does (its release holds it).
+    /// </summary>
     private static SKImage DecodeCel(AkosHiResCel cel)
     {
-        var rgba = CostumeCelMods.HiResPixels(cel);
-        return SKImage.FromPixelCopy(new SKImageInfo(rgba.Width, rgba.Height, SKColorType.Rgba8888, SKAlphaType.Unpremul), rgba.Data, rgba.Stride);
+        if (!BitConverter.IsLittleEndian) throw new PlatformNotSupportedException("big-endian");
+        uint[] pixels = null;
+        int width = 0, height = 0;
+        CostumeCelMods.HiResPixels(cel, (w, h) =>
+        {
+            (width, height) = (w, h);
+            pixels = GC.AllocateUninitializedArray<uint>(w * h, pinned: true);
+            return pixels;
+        });
+        return Over(pixels, width, height);
+    }
+
+    /// <summary>A picture drawn from <paramref name="pixels"/> as they are (BGRA, unpremultiplied; an array on the pinned heap), which it holds while it lives.</summary>
+    private static SKImage Over(uint[] pixels, int width, int height)
+    {
+        var info = new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Unpremul);
+        using var pixmap = new SKPixmap(info, System.Runtime.InteropServices.Marshal.UnsafeAddrOfPinnedArrayElement(pixels, 0), width * 4);
+        return SKImage.FromPixels(pixmap, (_, _) => GC.KeepAlive(pixels));
     }
 
     /// <summary>
@@ -306,6 +337,42 @@ public static class HiResImages
         return node.Value;
     }
 
+    private static HashSet<string> _protected = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Keeps the pictures in <paramref name="folders"/> (costume folders of a mod: the costumes on show and those the game
+    /// holds, Guybrush's, the verb coin's) when others are let go to make room, while they take no more than half the cache:
+    /// another room's costumes loading pushed out Guybrush's animations that weren't on show, to be decoded again.
+    /// </summary>
+    public static void Protect(IEnumerable<string> folders)
+    {
+        var set = new HashSet<string>(folders, StringComparer.Ordinal);
+        lock (Kept) _protected = set;
+    }
+
+    /// <summary>Lets go of the least recently used pictures past <see cref="MaxBytes"/>, those <see cref="Protect"/>ed last while they fit in half. Under the lock.</summary>
+    private static void Trim()
+    {
+        if (_bytes <= MaxBytes) return;
+        long kept = 0;
+        if (_protected.Count > 0)
+            foreach (var e in Kept)
+                if (e.Folder != null && _protected.Contains(e.Folder)) kept += e.Bytes;
+        bool keep = kept <= MaxBytes / 2;
+        // Images let go aren't disposed: a frame drawn on another thread may still hold one.
+        for (var node = Kept.Last; node != null && Kept.Count > 1 && _bytes > MaxBytes;)
+        {
+            var previous = node.Previous;
+            if (!(keep && node.Value.Folder != null && _protected.Contains(node.Value.Folder)))
+            {
+                Kept.Remove(node);
+                ByKey.Remove(node.Value.Key);
+                _bytes -= node.Value.Bytes;
+            }
+            node = previous;
+        }
+    }
+
     /// <summary>The picture kept as <paramref name="key"/> when it's for <paramref name="file"/> as it's written now.</summary>
     private static bool TryKept(string key, string file, out SKImage image)
     {
@@ -363,17 +430,14 @@ public static class HiResImages
                 Kept.Remove(old);
                 _bytes -= old.Value.Bytes;
             }
-            var entry = new Entry { Key = key, Written = written, Image = image, Bytes = (long)image.Width * image.Height * 4, Checked = System.Diagnostics.Stopwatch.GetTimestamp() };
+            var entry = new Entry
+            {
+                Key = key, Folder = Path.GetDirectoryName(file), Written = written, Image = image, Bytes = (long)image.Width * image.Height * 4,
+                Checked = System.Diagnostics.Stopwatch.GetTimestamp(),
+            };
             ByKey[key] = Kept.AddFirst(entry);
             _bytes += entry.Bytes;
-            // Images let go aren't disposed: a frame drawn on another thread may still hold one.
-            while (Kept.Count > 1 && _bytes > MaxBytes)
-            {
-                var last = Kept.Last;
-                Kept.RemoveLast();
-                ByKey.Remove(last.Value.Key);
-                _bytes -= last.Value.Bytes;
-            }
+            Trim();
         }
         return image;
     }
@@ -482,7 +546,7 @@ half4 main(float2 p) {
     /// <summary>A fade strip of no change: every index at full brightness.</summary>
     public static readonly Lazy<SKImage> NoFade = new(() => Strip(Full));
 
-    private static readonly byte[] Full = Enumerable.Repeat((byte)255, 768).ToArray();
+    private static readonly byte[] Full = [.. Enumerable.Repeat((byte)255, 768)];
 
     /// <summary>
     /// How bright each index is shown against the colour it was made in, as a strip (<see cref="Strip"/>, 255: as made, 0:
