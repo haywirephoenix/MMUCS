@@ -7,7 +7,8 @@ namespace MMUCS.Player.Tests;
 
 /// <summary>
 /// Packed mod folders (<see cref="ModPack"/>, <see cref="ModPacker"/>): a folder's sheets and PNGs go into one pack, read
-/// at their own paths with the same pixels, a file in the folder comes before the pack's, and unpacking gives them back.
+/// at their own paths with the same pixels (but nothing kept under alpha 0), a file in the folder comes before the pack's,
+/// and unpacking gives them back.
 /// </summary>
 public class ModPackTests : IDisposable
 {
@@ -58,6 +59,9 @@ public class ModPackTests : IDisposable
         return dir;
     }
 
+    /// <summary>Pixels as packing leaves them: the same, but nothing kept under alpha 0 (<see cref="ModPacker.Clean"/>).</summary>
+    private static uint[] Shown(uint[] argb) => [.. argb.Select(c => c >> 24 == 0 ? 0u : c)];
+
     private static Dictionary<string, (int W, int H, uint[] Argb)> Images(string dir, params string[] names) =>
         names.ToDictionary(n => n, n => ModSheets.Load(Path.Combine(dir, n)) is var p ? (p.Width, p.Height, p.ToArgb()) : default);
 
@@ -83,7 +87,7 @@ public class ModPackTests : IDisposable
             var after = ModSheets.Load(Path.Combine(dir, n));
             Assert.Equal(before[n].W, after.Width);
             Assert.Equal(before[n].H, after.Height);
-            Assert.Equal(before[n].Argb, after.ToArgb());
+            Assert.Equal(Shown(before[n].Argb), after.ToArgb());
             Assert.Equal(frames.GetValueOrDefault(n)?.Scale ?? 2, ModSheets.Find(Path.Combine(dir, n))!.Scale);
         }
         // The game-pixel cels the pack keeps are those reading the pixels works out.
@@ -101,7 +105,7 @@ public class ModPackTests : IDisposable
         Assert.False(File.Exists(Path.Combine(dir, ModPack.FileName)));
         Assert.True(File.Exists(Path.Combine(dir, "sheet.png")));
         Assert.True(File.Exists(Path.Combine(dir, "cel_002.png")));
-        foreach (var n in names) Assert.Equal(before[n].Argb, ModSheets.Load(Path.Combine(dir, n)).ToArgb());
+        foreach (var n in names) Assert.Equal(Shown(before[n].Argb), ModSheets.Load(Path.Combine(dir, n)).ToArgb());
     }
 
     private static CostumeCelMods.Small Small(string dir, string name)
@@ -179,7 +183,122 @@ public class ModPackTests : IDisposable
         ModPacker.Encoder = HiResImages.EncodePng;
         try { ModPacker.Unpack(dir); }
         finally { ModPacker.Encoder = null; }
-        foreach (var n in names) Assert.Equal(before[n].Argb, ModSheets.Load(Path.Combine(dir, n)).ToArgb());
+        foreach (var n in names) Assert.Equal(Shown(before[n].Argb), ModSheets.Load(Path.Combine(dir, n)).ToArgb());
+    }
+
+    /// <summary>An upscaler's leftovers: colour under alpha 0, a faint pixel, "opaque" at 254, an eraser, and drawn pixels.</summary>
+    private static uint Leftovers(int x, int y) =>
+        ((x * 3 + y) % 7) switch
+        {
+            0 or 1 => 0x00000000u | (uint)((x * 977 + y * 131) & 0xFFFFFF),
+            2 => 0x05FF8800u,
+            3 => 0xFE000000u | (uint)((x * 31 + y * 7) & 0xFFFFFF),
+            4 => x == 5 ? 0x01000000u : 0x80123456u,
+            5 => 0x66000000u,
+            _ => 0xFF000000u | (uint)((x * 31 + y * 17) & 0xFFFFFF),
+        };
+
+    [Fact]
+    public void Packing_cleans_what_the_game_never_shows_and_reads_back_as_the_files_did()
+    {
+        string dir = Path.Combine(_dir, "rooms", "001_logo", "costumes", "akos_0");
+        Png(Path.Combine(dir, "sheet.png"), 40, 20, Leftovers);
+        SpriteSheet.WriteLayout(Path.Combine(dir, "sheet" + SpriteSheet.LayoutExtension), new SpriteSheet.Layout("costume", 20, 10,
+            [new SpriteSheet.Rect("cel_000.png", 2, 2, 6, 5)]));
+        Png(Path.Combine(dir, "cel_001.png"), 12, 10, Leftovers);
+        CostumeCelMods.SaveOffsets(dir, new Dictionary<string, (int, int)> { ["cel_001"] = (0, 0) }, overGame: true);
+        string[] names = ["cel_000.png", "cel_001.png"];
+        var before = Images(dir, names);
+        var smallBefore = names.Select(n => Small(dir, n)).ToList();
+        Assert.Contains(before["cel_001.png"].Argb, c => c >> 24 == 0 && c != 0);
+
+        Assert.Empty(ModPacker.Pack(dir, 2).Problems);
+
+        Assert.True(ModPack.Open(Path.Combine(dir, ModPack.FileName)).Cleaned);
+        for (int i = 0; i < names.Length; i++)
+        {
+            // Read as the files were (a sheet's alpha tidied as it's read), but nothing left under alpha 0.
+            var after = ModSheets.Load(Path.Combine(dir, names[i])).ToArgb();
+            Assert.Equal(Shown(before[names[i]].Argb), after);
+            var entry = ModSheets.Find(Path.Combine(dir, names[i]))!.Packed!;
+            Same(smallBefore[i], ModPack.Small(entry, 2, names[i] == "cel_001.png")!);
+            Same(smallBefore[i], CostumeCelMods.DownScale(after, before[names[i]].W, before[names[i]].H, 2,
+                names[i] == "cel_001.png" ? ModOverlay.TakeErased(after) : null));
+        }
+        // A sheet's image is stored tidied; a lone PNG's alpha is kept as drawn (its eraser and its 254s too).
+        var sheetPixels = ModPack.Pixels(ModSheets.Find(Path.Combine(dir, "cel_000.png"))!.Packed!);
+        Assert.DoesNotContain(sheetPixels, c => c >> 24 is > 0 and <= ModSheets.AlphaFloor or >= ModSheets.AlphaCeiling and < 255);
+        var lonePixels = ModPack.Pixels(ModSheets.Find(Path.Combine(dir, "cel_001.png"))!.Packed!);
+        Assert.Contains(lonePixels, c => c >> 24 == 0xFE);
+        Assert.Contains(lonePixels, ModOverlay.Erases);
+    }
+
+    [Fact]
+    public void An_older_pack_is_cleaned_when_its_mod_is_packed_again_and_then_left_alone()
+    {
+        string dir = Path.Combine(_dir, "rooms", "001_logo", "costumes", "akos_0");
+        Directory.CreateDirectory(dir);
+        const int W = 96, H = 64;
+        var dirty = new uint[W * H];
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++)
+                dirty[y * W + x] = Leftovers(x, y);
+        var entry = new ModPack.Entry { Name = "cel_000.png", Scale = 2, W = W / 2, H = H / 2, Width = W, Height = H };
+        ModPack.Write(Path.Combine(dir, ModPack.FileName), [], [new ModPack.Item(entry, ModPack.PackPixels(dirty), null)], version: 1);
+        Assert.False(ModPack.Open(Path.Combine(dir, ModPack.FileName)).Cleaned);
+        Assert.Equal((1, 0, 1), ModPacker.State(_dir));
+
+        var result = ModPacker.PackMod(_dir, 2);
+
+        Assert.Empty(result.Problems);
+        Assert.Equal(1, result.Folders);
+        Assert.True(result.BytesAfter < result.BytesBefore);
+        var pack = ModPack.Open(Path.Combine(dir, ModPack.FileName));
+        Assert.True(pack.Cleaned);
+        Assert.Equal(Shown(dirty), ModPack.Pixels(pack.Entries.Single()));
+        Assert.Equal((1, 0, 0), ModPacker.State(_dir));
+        Assert.Equal(0, ModPacker.PackMod(_dir, 2).Folders);
+    }
+
+    [Fact]
+    public void An_opaque_background_is_kept_without_its_alpha_and_reads_back_the_same_and_so_does_an_older_packs()
+    {
+        uint Opaque(int x, int y) => 0xFF000000u | (uint)((x * 977 + y * 131 + x * y) & 0xFFFFFF);
+        const int W = 64, H = 24;
+        var expected = new uint[W * H];
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++)
+                expected[y * W + x] = Opaque(x, y);
+
+        // Packed from its PNG.
+        string room = Path.Combine(_dir, "rooms", "015_town"), file = Path.Combine(room, ModPacker.BackgroundFile);
+        Png(file, W, H, Opaque);
+        ModPacker.PackMod(_dir, 4);
+        var entry = ModSheets.Find(file)!.Packed!;
+        Assert.True(entry.Opaque);
+        Assert.True(entry.PixelsLength < ModPack.PackPixels(expected).Length);
+        Assert.Equal(expected, ModPack.Pixels(entry));
+        Assert.Equal(expected, ModSheets.Load(file).ToArgb());
+        var picture = HiResImages.Get(file);
+        Assert.NotNull(picture);
+        var argb = new uint[W * H];
+        var pinned = System.Runtime.InteropServices.GCHandle.Alloc(argb, System.Runtime.InteropServices.GCHandleType.Pinned);
+        try
+        {
+            Assert.True(picture.ReadPixels(new SkiaSharp.SKImageInfo(W, H, SkiaSharp.SKColorType.Bgra8888, SkiaSharp.SKAlphaType.Unpremul), pinned.AddrOfPinnedObject(), W * 4));
+        }
+        finally { pinned.Free(); }
+        Assert.Equal(expected, argb);
+
+        // An older pack of it, its alpha kept: packing again leaves it out.
+        string other = Path.Combine(_dir, "rooms", "014_fortbase");
+        Directory.CreateDirectory(other);
+        var old = new ModPack.Entry { Name = ModPacker.BackgroundFile, Scale = 4, W = W / 4, H = H / 4, Width = W, Height = H };
+        ModPack.Write(Path.Combine(other, ModPack.FileName), [], [new ModPack.Item(old, ModPack.PackPixels(expected), null)], version: 1);
+        Assert.Equal(1, ModPacker.PackMod(_dir, 4).Folders);
+        var repacked = ModPack.Open(Path.Combine(other, ModPack.FileName)).Entries.Single();
+        Assert.True(repacked.Opaque);
+        Assert.Equal(expected, ModPack.Pixels(repacked));
     }
 
     [Fact]
