@@ -186,7 +186,7 @@ public static class HiResImages
         {
             var pixels = GC.AllocateUninitializedArray<uint>(entry.Width * entry.Height, pinned: true);
             ModPack.PixelsInto(entry, pixels);
-            if (entry.FromSheet) ModSheets.TidyAlpha(pixels);
+            if (entry.TidyOnRead) ModSheets.TidyAlpha(pixels);
             return Over(pixels, entry.Width, entry.Height);
         }
         var png = ModSheets.Load(file);
