@@ -36,13 +36,18 @@ public sealed record HiResImage(SKImage Image, float X, float Y, float Width, fl
         return MathF.Sqrt(m.ScaleX * m.ScaleX + m.SkewY * m.SkewY) * scale < 0.5f;
     }
 
-    /// <summary>How to sample a picture drawn on <paramref name="canvas"/> at <paramref name="scale"/> (its pixels to the canvas's units).</summary>
-    public static SKSamplingOptions SamplingOn(SKCanvas canvas, float scale) => NeedsMipmaps(canvas, scale) ? Mipmapped : Sampling;
+    /// <summary>
+    /// How to sample a picture drawn on <paramref name="canvas"/> at <paramref name="scale"/> (its pixels to the canvas's units).
+    /// With <paramref name="image"/>, from its mipmaps only once they're on the GPU (<see cref="GpuUploads.MipmapsUp"/>): till
+    /// then smoothly without, as Skia would otherwise make them in the frame.
+    /// </summary>
+    public static SKSamplingOptions SamplingOn(SKCanvas canvas, float scale, SKImage image = null) =>
+        NeedsMipmaps(canvas, scale) && (image == null || GpuUploads.MipmapsUp(image)) ? Mipmapped : Sampling;
 
     public void Draw(SKCanvas canvas)
     {
         var bounds = SKRect.Create(X, Y, Width, Height);
-        bool mipmaps = NeedsMipmaps(canvas, Width / Image.Width);
+        bool mipmaps = NeedsMipmaps(canvas, Width / Image.Width) && GpuUploads.MipmapsUp(Image);
         var tinted = mipmaps ? TintedMipmapped ?? Tinted : Tinted;
         if (tinted == null)
         {
@@ -162,7 +167,13 @@ public static class HiResImages
         return Get(CelKey(cel), cel.File, () => DecodeCel(cel));
     }
 
-    private static string CelKey(AkosHiResCel cel) => cel.File + "#cel";
+    /// <summary>
+    /// A cel's key in the cache, made once for each cel (the same cel object is asked for every frame, a few hundred times a
+    /// frame: made each time, the keys were some 60 MB of garbage in a room's first seconds).
+    /// </summary>
+    private static string CelKey(AkosHiResCel cel) => CelKeys.GetValue(cel, static c => c.File + "#cel");
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<AkosHiResCel, string> CelKeys = new();
 
     /// <summary>
     /// A cel's picture over its own pixels: unpacked into an array on the pinned heap, uninitialised (every pixel is written),

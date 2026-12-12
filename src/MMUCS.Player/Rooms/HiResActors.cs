@@ -39,7 +39,7 @@ public sealed class ImageCelArt(SKImage image) : CelArt
     {
         canvas.Save();
         canvas.Concat(in matrix);
-        canvas.DrawImage(Image, 0, 0, HiResImage.SamplingOn(canvas, 1), paint);
+        canvas.DrawImage(Image, 0, 0, HiResImage.SamplingOn(canvas, 1, Image), paint);
         canvas.Restore();
     }
 
@@ -47,7 +47,7 @@ public sealed class ImageCelArt(SKImage image) : CelArt
     {
         canvas.Save();
         canvas.Concat(in matrix);
-        var sampling = HiResImage.SamplingOn(canvas, 1);
+        var sampling = HiResImage.SamplingOn(canvas, 1, Image);
         canvas.Restore();
         // Clamped, not see-through outside: smooth sampling (and the mipmaps under half size) would fade its edge rows into
         // nothing, and where two cels meet (Guybrush's head on his body, cannon's gunner pieces) the room showed between them.
@@ -224,20 +224,35 @@ half4 main(float2 p) {
         }
     }
 
-    /// <summary>The indices the game's frame draws in (where <see cref="Base"/> is opaque), read once from <see cref="Indices"/>.</summary>
-    private bool[] Used => _used ??= UsedOf(Indices, Base);
+    /// <summary>
+    /// The indices the game's frame draws in (where <see cref="Base"/> is opaque): found as <see cref="Build"/> builds it, on a
+    /// worker (read from the images a pixel at a time on its first draw, it took 1–5 ms of the render thread's frame); made
+    /// otherwise, read from the images on its first draw.
+    /// </summary>
+    private bool[] Used
+    {
+        get => _used ??= UsedOf(Indices, Base);
+        init => _used = value;
+    }
 
     private bool[] _used;
 
     private static bool[] UsedOf(SKImage indices, SKImage covered)
     {
+        using var index = new SKBitmap(new SKImageInfo(indices.Width, indices.Height, SKColorType.Alpha8, SKAlphaType.Premul));
+        using var cover = new SKBitmap(new SKImageInfo(covered.Width, covered.Height, SKColorType.Rgba8888, SKAlphaType.Premul));
+        if (index.Width != cover.Width || index.Height != cover.Height
+            || !indices.ReadPixels(index.Info, index.GetPixels(), index.RowBytes, 0, 0) || !covered.ReadPixels(cover.Info, cover.GetPixels(), cover.RowBytes, 0, 0))
+            return new bool[256];
+        return UsedOf(index.GetPixelSpan().ToArray(), cover.GetPixelSpan().ToArray());
+    }
+
+    /// <summary>The indices <paramref name="indices"/> (one byte a pixel) has where <paramref name="rgba"/> is opaque.</summary>
+    private static bool[] UsedOf(byte[] indices, byte[] rgba)
+    {
         var used = new bool[256];
-        using var index = SKBitmap.FromImage(indices);
-        using var cover = SKBitmap.FromImage(covered);
-        if (index == null || cover == null) return used;
-        for (int y = 0; y < index.Height && y < cover.Height; y++)
-            for (int x = 0; x < index.Width && x < cover.Width; x++)
-                if (cover.GetPixel(x, y).Alpha >= 128) used[index.GetPixel(x, y).Alpha] = true;
+        for (int i = 0, n = Math.Min(indices.Length, rgba.Length / 4); i < n; i++)
+            if (rgba[i * 4 + 3] >= 128) used[indices[i]] = true;
         return used;
     }
 
@@ -296,6 +311,6 @@ half4 main(float2 p) {
         }
         var indices = SKImage.FromPixelCopy(new SKImageInfo(width, height, SKColorType.Alpha8, SKAlphaType.Premul), plan.Indices, width);
         var baseImage = SKImage.FromPixelCopy(new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul), plan.Base, width * 4);
-        return new HiResActor(steps, indices, baseImage);
+        return new HiResActor(steps, indices, baseImage) { Used = UsedOf(plan.Indices, plan.Base) };
     }
 }
