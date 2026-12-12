@@ -39,6 +39,8 @@ public class ScriptedViewTests
         game.Play();
         view.Capture();
         await view.Building;
+        Assert.Null(view.Capture().Room.Background); // booted into room 87 between frames: black until a frame runs in it
+        while (game.Loop.Frames == 0) game.Tick();
 
         game.SetMouseCaptured(true);
         game.MoveCursor(GameState.PageToGame(new GamePoint(320, 224)));

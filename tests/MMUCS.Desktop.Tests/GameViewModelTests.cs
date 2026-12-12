@@ -39,6 +39,7 @@ public class GameViewModelTests
             Assert.True(vm.IsPlaying);
             Assert.StartsWith("room 87 easyhard", vm.Status);
             await vm.ScriptedView.Building; // the room's scene loads in the background
+            while (vm.Scripted.Loop.Frames == 0) vm.Tick(); // booted between frames: shown once a frame runs in it
             Assert.NotNull(vm.Frame.Room);
             Assert.Equal(640, vm.Frame.Room.Width);
 
