@@ -68,25 +68,37 @@ public static class RoomSceneBuilder
         HiResMods hiRes = null, CancellationToken token = default)
     {
         ArgumentNullException.ThrowIfNull(room);
+        // A hi-res mod's pictures, decoded off the caller's thread and all at once (a wide room's background takes a few
+        // hundred ms; one after another, its objects' added theirs), while the game's own images are read.
+        var hiResBackgroundLoad = room.Width > 0 && hiRes?.Background(room) is { } hb ? Task.Run(() => HiResImages.Get(hb.File), token) : null;
+        var shown = Shown(room, stateOf, include);
+        var placed = new List<(RoomObject Object, int Frame, HiResMods.Image HiRes, Task<SKImage> Load)>(shown.Count);
+        foreach (var (obj, image) in shown)
+        {
+            if (obj.ImageCount <= 0 || !ObimDecoders.TryGetObimInfo(obj.Block, out var info)) continue;
+            int frame = Math.Clamp(image, 0, Math.Max(0, (info.TotalFrames > 0 ? info.TotalFrames : 1) - 1));
+            var ho = hiRes?.Object(room, obj, frame);
+            placed.Add((obj, frame, ho, ho != null ? Task.Run(() => HiResImages.Get(ho.File), token) : null));
+        }
+
         IndexedSurface background = null;
         if (room.Width > 0)
             background = (await ScummBackgroundCache.GetCachedBackgroundAsync(BackgroundCacheId(room), room.Rmhd, room.Room, cacheDisabled: false, 0, token)).Surface;
-        // A hi-res mod's pictures, decoded off the caller's thread (a wide room's takes a moment).
         SKImage hiResBackground = null;
-        if (background != null && hiRes?.Background(room) is { } hb)
-            hiResBackground = await Task.Run(() => HiResImages.Get(hb.File), token);
+        if (hiResBackgroundLoad != null)
+        {
+            var picture = await hiResBackgroundLoad;
+            if (background != null) hiResBackground = picture;
+        }
 
-        var shown = Shown(room, stateOf, include);
-        var objects = new List<IndexedObject>(shown.Count);
-        foreach (var (obj, image) in shown)
+        var objects = new List<IndexedObject>(placed.Count);
+        foreach (var (obj, frame, ho, load) in placed)
         {
             token.ThrowIfCancellationRequested();
-            if (obj.ImageCount <= 0 || !ObimDecoders.TryGetObimInfo(obj.Block, out var info)) continue;
-            int frame = Math.Clamp(image, 0, Math.Max(0, (info.TotalFrames > 0 ? info.TotalFrames : 1) - 1));
             var result = await ObimCache.GetCachedObimAsync(obj.Block, frame, PaletteOf(room, obj), bakeImage: false, token);
             if (result.Surface == null) continue;
             int transparent = ObimCache.GetTransparentIndex(room.Room, obj.Block, frame);
-            if (hiRes?.Object(room, obj, frame) is { } ho && await Task.Run(() => HiResImages.Get(ho.File), token) is { } hoPicture)
+            if (load != null && await load is { } hoPicture)
                 objects.Add(new IndexedObject(obj, result.Surface, transparent, ho.X ?? obj.X, ho.Y ?? obj.Y, hoPicture, ho.Scale,
                     ObimCache.ExtractPaletteContext(room.Room, PaletteOf(room, obj)).rawBytes));
             else if (mods?.Find(room, obj, frame) is { } modded &&
@@ -400,7 +412,7 @@ public static class RoomSceneBuilder
         }
     }
 
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<AkosData, Dictionary<(int, int, bool), (float, float, float, float)>> Fits = new();
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<AkosData, Dictionary<(int, int, bool), (float, float, float, float)>> Fits = [];
 
     /// <summary>
     /// How much bigger than its picture (rendered at this frame's scale) to draw an actor <paramref name="slide"/> of the

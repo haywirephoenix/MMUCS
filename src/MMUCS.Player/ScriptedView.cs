@@ -47,8 +47,9 @@ public sealed class ScriptedView
 
     /// <summary>
     /// The game window's way: on entering a room its costumes (those kept in its file, and those on show) have their mod cels
-    /// read and every hi-res cel loaded, as much as fits in the cache, while the room is black; so an animation's first frame
-    /// doesn't wait for its cels as it plays. Off (the default), cels load as they're first drawn.
+    /// read and every hi-res cel loaded on workers, as much as fits in the cache, behind the cels on show; so an animation's
+    /// first frame seldom waits for its cels as it plays. The room shows once the cels on show are in, not the rest (a busy
+    /// room's come to some 1.4 GB, which held it black for over half a second). Off (the default), cels load as they're first drawn.
     /// </summary>
     public bool PreloadRooms { get; set; }
 
@@ -86,6 +87,9 @@ public sealed class ScriptedView
     private string _sceneKey, _pendingKey;
     private sealed record Built(IndexedRoom Scene, int Room);
     private Built _built; // one reference, so a build on another thread hands both over at once
+    private Built _upgrade; // a new room's hi-res scene, built while its low-res one is shown, waiting for its pictures to go up
+    private string _upgradeKey; // the scene key whose low-res scene is shown while its hi-res one builds, or null
+    private const double LowResSeconds = 0.25; // the longest a new room stays black for its hi-res pictures before its game pixels show
     private RoomScene _scene;
     private IndexedRoom _sceneOf;
     private int _sceneRoom = -1;
@@ -191,6 +195,7 @@ public sealed class ScriptedView
         UpdateCutscene(null);
         _capturing ??= System.Threading.SynchronizationContext.Current;
         UpdateScene();
+        Upgrade();
         UpdateColours();
         // Every layer of a frame is shown together: the room's scene, its actors' hi-res cels and the page's blasted objects,
         // stamps and texts are held as they were while a new scene or image loads, so the F1 menu's controls don't show over
@@ -201,6 +206,7 @@ public sealed class ScriptedView
         bool inRoom = _sceneRoom == current && current != 0;
         bool pending = _pendingKey != null;
         WarmCostumes();
+        Preloading(current); // from the moment the room's entered, its scene building or not
         if (pending && !inRoom)
         {
             Settling(true);
@@ -225,7 +231,7 @@ public sealed class ScriptedView
         bool page = pending | BlastsLoading() | NotUploaded(current);
         _actorsWaiting = loading.Value > 0 | _actorFrames.TakeStandIns() > 0;
         if (_actorsWaiting && System.Threading.Volatile.Read(ref _arrived) == 1) CelLoaded(); // one came in while this capture drew
-        bool actors = loading.Value > 0 | ActorsNotUploaded(room, upper) | Preloading(current);
+        bool actors = loading.Value > 0 | ActorsNotUploaded(room, upper);
         // An actor that's just put on a costume whose frame is on its way: the whole last frame is held (up to
         // ActorFrames.MaxSwitchSeconds), as the scripts change the scene round it with the costume.
         bool switching = _actorFrames.TakeSwitches() > 0;
@@ -258,6 +264,21 @@ public sealed class ScriptedView
         };
         (_held, _heldRoom) = (frame, current);
         return Traced(frame, "frame");
+    }
+
+    /// <summary>
+    /// Puts a new room's hi-res scene in place of the low-res one shown while it built, once its pictures are on the GPU
+    /// (<see cref="GpuUploads"/>), so the frames go on meanwhile rather than holding for the upload.
+    /// </summary>
+    private void Upgrade()
+    {
+        if (_upgradeKey != _sceneKey) (_upgrade, _upgradeKey) = (null, null); // the scene's changed since: its own build has the hi-res pictures
+        if (_upgrade is not { } upgrade) return;
+        bool up = true;
+        foreach (var picture in upgrade.Scene.Pictures()) up &= GpuUploads.IsUp(picture);
+        if (!up) return;
+        _built = upgrade;
+        (_upgrade, _upgradeKey) = (null, null);
     }
 
     /// <summary>Notes when the frame started waiting for something to load (or that it isn't waiting).</summary>
@@ -354,7 +375,8 @@ public sealed class ScriptedView
     /// <summary>
     /// Whether the costumes of <paramref name="room"/> (<see cref="PreloadRooms"/>) are still being read or their hi-res cels
     /// loaded: the costumes on show first, then those kept in the room's file, each whole while they fit in the cache's
-    /// <see cref="PreloadShare"/>. Started the first time it's asked for a room.
+    /// <see cref="PreloadShare"/>. Started the first time it's asked for a room. Nothing waits on it: its cels load behind
+    /// those a frame asks for (warmed), so the ones on show come first.
     /// </summary>
     private bool Preloading(int room)
     {
@@ -425,14 +447,14 @@ public sealed class ScriptedView
             foreach (var cel in cels.Values)
                 if (cel.HiRes != null)
                 {
-                    HiResImages.Want(cel.HiRes, warm: behind);
+                    HiResImages.Want(cel.HiRes, warm: true);
                     if (!behind) _preloadCels.Add(cel.HiRes);
                 }
         }
         // Checked on from the first not in last time: one looked up checks its file now and then (each of a room's thousand).
         if (!waiting)
             for (; _preloadChecked < _preloadCels.Count; _preloadChecked++)
-                if (!HiResImages.TryCel(_preloadCels[_preloadChecked], out _))
+                if (!HiResImages.TryCel(_preloadCels[_preloadChecked], out _, warm: true))
                 {
                     waiting = true;
                     break;
@@ -576,18 +598,44 @@ public sealed class ScriptedView
             var (objectMods, hiResMods) = (_objectMods, _hiResMods);
             // A mod image's shadow is darkened by the game's shadow tables as they are now, as the costumes' are.
             byte[] shadowTables = [.. Game.Vm.Palette.ShadowFactors];
-            var scene = await Task.Run(async () =>
-                (await RoomSceneBuilder.BuildIndexedAsync(model, stateOf, mods: objectMods, shadowTables: shadowTables, hiRes: hiResMods)).Prepare());
+            long started = System.Diagnostics.Stopwatch.GetTimestamp();
+            Task<IndexedRoom> Make(HiResMods hiRes) => Task.Run(async () =>
+                (await RoomSceneBuilder.BuildIndexedAsync(model, stateOf, mods: objectMods, shadowTables: shadowTables, hiRes: hiRes)).Prepare());
+            var full = Make(hiResMods);
+            // A new room with hi-res pictures: its scene in the game's pixels too, built alongside (its images are quick), and
+            // shown if the hi-res one isn't in by LowResSeconds; the hi-res one takes its place when it's in and on the GPU.
+            if (room != _sceneRoom && await Task.Run(() => hiResMods.HasRoom(model)))
+            {
+                var low = Make(null);
+                if (await Task.WhenAny(full, low) == low && low.IsCompletedSuccessfully)
+                {
+                    var left = TimeSpan.FromSeconds(LowResSeconds) - System.Diagnostics.Stopwatch.GetElapsedTime(started);
+                    if (left > TimeSpan.Zero) await Task.WhenAny(full, Task.Delay(left));
+                    if (!full.IsCompleted && _pendingKey == key)
+                    {
+                        _built = new Built(low.Result, room);
+                        (_sceneKey, _pendingKey, _upgrade, _upgradeKey) = (key, null, null, key);
+                        Trace?.Invoke($"low-res scene shown while its hi-res pictures load (room {room})");
+                        Changed?.Invoke();
+                    }
+                }
+            }
+            var scene = await full;
             foreach (var problems in new[] { _objectMods.Problems, _hiResMods.Problems })
                 lock (problems)
                 {
                     foreach (var problem in problems) Log.Warn($"Object mods: {problem}");
                     problems.Clear();
                 }
+            if (_pendingKey == null && _sceneKey == key && _upgradeKey == key)
+            {
+                _upgrade = new Built(scene, room); // shown in place of the low-res scene once its pictures are up (Upgrade)
+                Changed?.Invoke();
+                return;
+            }
             if (_pendingKey != key) return; // something newer is on its way
             _built = new Built(scene, room);
-            _sceneKey = key;
-            _pendingKey = null;
+            (_sceneKey, _pendingKey, _upgrade, _upgradeKey) = (key, null, null, null);
             Changed?.Invoke();
         }
         catch (Exception ex)
