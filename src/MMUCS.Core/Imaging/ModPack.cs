@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -108,9 +109,15 @@ public sealed class ModPack
     /// <summary><see cref="Pixels"/> into <paramref name="argb"/> (<see cref="Entry.Width"/>×<see cref="Entry.Height"/>).</summary>
     public static void PixelsInto(Entry entry, Span<uint> argb)
     {
-        var packed = Read(entry.Pack.Path, entry.PixelsAt, entry.PixelsLength);
-        if (argb.Length != entry.Width * entry.Height || LZ4Codec.Decode(packed, MemoryMarshal.AsBytes(argb)) != argb.Length * 4)
-            throw new InvalidDataException($"{System.IO.Path.GetFileName(entry.Pack.Path)}: {entry.Name}'s pixels are damaged");
+        var packed = ArrayPool<byte>.Shared.Rent(entry.PixelsLength);
+        try
+        {
+            var bytes = packed.AsSpan(0, entry.PixelsLength);
+            ReadInto(entry.Pack.Path, entry.PixelsAt, bytes);
+            if (argb.Length != entry.Width * entry.Height || LZ4Codec.Decode(bytes, MemoryMarshal.AsBytes(argb)) != argb.Length * 4)
+                throw new InvalidDataException($"{System.IO.Path.GetFileName(entry.Pack.Path)}: {entry.Name}'s pixels are damaged");
+        }
+        finally { ArrayPool<byte>.Shared.Return(packed); }
     }
 
     /// <summary>
@@ -121,24 +128,47 @@ public sealed class ModPack
     {
         if (entry.SmallLength == 0 || entry.SmallVersion != CostumeCelMods.DownScaleVersion || entry.SmallScale != scale || entry.SmallOverGame != overGame)
             return null;
-        var packed = Read(entry.Pack.Path, entry.SmallAt, entry.SmallLength);
-        int raw = BitConverter.ToInt32(packed);
-        var bytes = new byte[raw];
-        if (LZ4Codec.Decode(packed.AsSpan(4), bytes) != raw) return null;
-        using var r = new BinaryReader(new MemoryStream(bytes));
-        int w = r.ReadInt32(), h = r.ReadInt32(), n = w * h;
-        var argb = new uint[n];
-        r.Read(MemoryMarshal.AsBytes(argb.AsSpan()));
-        bool[] Bits()
+        // Read and unpacked in pooled buffers (a costume's cels are read by the hundred as a room is entered, and each
+        // buffer of its own was garbage straight away), the parts copied out as BinaryWriter wrote them.
+        var packed = ArrayPool<byte>.Shared.Rent(entry.SmallLength);
+        byte[] unpacked = null;
+        try
         {
-            var bits = new bool[n];
-            r.Read(MemoryMarshal.AsBytes(bits.AsSpan()));
-            return bits;
+            var stored = packed.AsSpan(0, entry.SmallLength);
+            ReadInto(entry.Pack.Path, entry.SmallAt, stored);
+            int raw = BitConverter.ToInt32(stored);
+            unpacked = ArrayPool<byte>.Shared.Rent(raw);
+            var bytes = unpacked.AsSpan(0, raw);
+            if (LZ4Codec.Decode(stored[4..], bytes) != raw) return null;
+            int w = BitConverter.ToInt32(bytes), h = BitConverter.ToInt32(bytes[4..]), n = w * h, at = 8;
+            var argb = new uint[n];
+            bytes.Slice(at, n * 4).CopyTo(MemoryMarshal.AsBytes(argb.AsSpan()));
+            at += n * 4;
+            bool[] Bits(Span<byte> from)
+            {
+                var bits = new bool[n];
+                from.Slice(at, n).CopyTo(MemoryMarshal.AsBytes(bits.AsSpan()));
+                at += n;
+                return bits;
+            }
+            var covers = Bits(bytes);
+            var shadow = Bits(bytes);
+            bool hasErased = bytes[at++] != 0;
+            var erased = hasErased ? Bits(bytes) : null;
+            return new CostumeCelMods.Small(argb, w, h, covers, shadow, erased);
         }
-        var covers = Bits();
-        var shadow = Bits();
-        var erased = r.ReadBoolean() ? Bits() : null;
-        return new CostumeCelMods.Small(argb, w, h, covers, shadow, erased);
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(packed);
+            if (unpacked != null) ArrayPool<byte>.Shared.Return(unpacked);
+        }
+    }
+
+    /// <summary>Reads <paramref name="into"/>'s length from <paramref name="path"/> at <paramref name="at"/>.</summary>
+    private static void ReadInto(string path, long at, Span<byte> into)
+    {
+        using var handle = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        if (RandomAccess.Read(handle, into, at) != into.Length) throw new InvalidDataException($"{System.IO.Path.GetFileName(path)} is cut short");
     }
 
     private static byte[] Read(string path, long at, int length)
