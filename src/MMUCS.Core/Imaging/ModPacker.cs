@@ -16,7 +16,7 @@ namespace MMUCS.Core.Imaging;
 /// lay between its images, the bleed round each, comes back see-through). A file put in a packed folder comes before the
 /// pack's own; packing the folder again takes it in.
 /// </summary>
-public static class ModPacker
+public static partial class ModPacker
 {
     /// <summary>A PNG encoder faster or smaller than <see cref="PngWriter"/> (the desktop gives Skia's): 0xAARRGGBB pixels to a file; null when it can't.</summary>
     public static Func<uint[], int, int, byte[]> Encoder { get; set; }
@@ -171,34 +171,6 @@ public static class ModPacker
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase); // the names that come first (a game-pixel cel is worked out for those)
         long before = 0;
 
-        // An image packed: its pixels compressed (and checked to come back the same) and, for a hi-res cel that comes first,
-        // what CostumeCelMods.Read works out from its pixels, worked out once here. Many at once: it's the slow part.
-        ModPack.Item Make(ModPack.Entry entry, uint[] raw, bool tidy, bool first)
-        {
-            Clean(raw, tidy);
-            byte[] small = null;
-            int smallScale = 0;
-            bool over = false;
-            if (first && costume && entry.Scale > 1 && entry.Name.StartsWith("cel_", StringComparison.OrdinalIgnoreCase))
-            {
-                var argb = (uint[])raw.Clone();
-                over = offsets.GetValueOrDefault(Path.GetFileNameWithoutExtension(entry.Name)).OverGame;
-                var erased = over ? ModOverlay.TakeErased(argb) : null;
-                small = ModPack.PackSmall(CostumeCelMods.DownScale(argb, entry.Width, entry.Height, entry.Scale, erased));
-                smallScale = entry.Scale;
-            }
-            bool opaque = ModPack.IsOpaque(raw);
-            var pixels = ModPack.PackPixels(raw, opaque);
-            if (!ModPack.UnpacksTo(pixels, raw, opaque)) throw new InvalidDataException($"{entry.Name} didn't come back the same from LZ4");
-            var e = new ModPack.Entry
-            {
-                Name = entry.Name, Sheet = entry.Sheet, X = entry.X, Y = entry.Y, W = entry.W, H = entry.H, Scale = entry.Scale,
-                Width = entry.Width, Height = entry.Height,
-                SmallVersion = small == null ? 0 : CostumeCelMods.DownScaleVersion, SmallScale = smallScale, SmallOverGame = over,
-                Opaque = opaque,
-            };
-            return new ModPack.Item(e, pixels, small);
-        }
         var parallel = new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) };
 
         // Lone PNGs first: they come before a sheet's image of the same name, as in the folder.
@@ -211,7 +183,7 @@ public static class ModPacker
             looseItems[i] = Make(new ModPack.Entry
             {
                 Name = Path.GetFileName(loose[i]), Scale = modScale, W = (w + modScale - 1) / modScale, H = (h + modScale - 1) / modScale, Width = w, Height = h,
-            }, png.ToArgb(), tidy: false, looseFirst[i]);
+            }, png.ToArgb(), tidy: false, looseFirst[i], costume, offsets);
         });
         items.AddRange(looseItems);
         before += loose.Sum(f => new FileInfo(f).Length);
@@ -236,7 +208,7 @@ public static class ModPacker
                 int w = r.W * s, h = r.H * s;
                 var cut = new uint[w * h];
                 for (int y = 0; y < h; y++) Array.Copy(argb, (r.Y * s + y) * png.Width + r.X * s, cut, y * w, w);
-                sheetItems[i] = Make(new ModPack.Entry { Name = frameNames[i], Sheet = index, X = r.X, Y = r.Y, W = r.W, H = r.H, Scale = s, Width = w, Height = h }, cut, tidy: true, frameFirst[i]);
+                sheetItems[i] = Make(new ModPack.Entry { Name = frameNames[i], Sheet = index, X = r.X, Y = r.Y, W = r.W, H = r.H, Scale = s, Width = w, Height = h }, cut, tidy: true, frameFirst[i], costume, offsets);
             });
             items.AddRange(sheetItems);
         }
@@ -291,6 +263,56 @@ public static class ModPacker
         }
 
         // Written beside, read back, then put in place: the files go only once the pack is known good.
+        WritePack(packFile, sheets, items);
+        foreach (string file in loose) File.Delete(file);
+        foreach (string layoutFile in layouts)
+        {
+            File.Delete(layoutFile[..^SpriteSheet.LayoutExtension.Length] + ".png");
+            File.Delete(layoutFile);
+        }
+        return new Result(1, names.Count, before, new FileInfo(packFile).Length, problems);
+    }
+
+    /// <summary>
+    /// An image packed: its pixels cleaned (<see cref="Clean"/>), compressed and checked to come back the same, and, for a
+    /// hi-res cel of a <paramref name="costume"/> folder that comes <paramref name="first"/> by its name, what
+    /// CostumeCelMods.Read works out from its pixels (its game-pixel cel), worked out once here, drawn over the game's where
+    /// <paramref name="offsets"/> say so. Many at once: it's the slow part.
+    /// </summary>
+    private static ModPack.Item Make(ModPack.Entry entry, uint[] raw, bool tidy, bool first, bool costume,
+        Dictionary<string, (int? X, int? Y, bool OverGame)> offsets)
+    {
+        Clean(raw, tidy);
+        byte[] small = null;
+        int smallScale = 0;
+        bool over = false;
+        if (first && costume && entry.Scale > 1 && entry.Name.StartsWith("cel_", StringComparison.OrdinalIgnoreCase))
+        {
+            var argb = (uint[])raw.Clone();
+            over = offsets.GetValueOrDefault(Path.GetFileNameWithoutExtension(entry.Name)).OverGame;
+            var erased = over ? ModOverlay.TakeErased(argb) : null;
+            small = ModPack.PackSmall(CostumeCelMods.DownScale(argb, entry.Width, entry.Height, entry.Scale, erased));
+            smallScale = entry.Scale;
+        }
+        bool opaque = ModPack.IsOpaque(raw);
+        var pixels = ModPack.PackPixels(raw, opaque);
+        if (!ModPack.UnpacksTo(pixels, raw, opaque)) throw new InvalidDataException($"{entry.Name} didn't come back the same from LZ4");
+        var e = new ModPack.Entry
+        {
+            Name = entry.Name, Sheet = entry.Sheet, X = entry.X, Y = entry.Y, W = entry.W, H = entry.H, Scale = entry.Scale,
+            Width = entry.Width, Height = entry.Height,
+            SmallVersion = small == null ? 0 : CostumeCelMods.DownScaleVersion, SmallScale = smallScale, SmallOverGame = over,
+            Opaque = opaque,
+        };
+        return new ModPack.Item(e, pixels, small);
+    }
+
+    /// <summary>
+    /// Writes a pack to <paramref name="packFile"/>: beside it first, read back, then put in place, so what it replaces goes
+    /// only once it's known good.
+    /// </summary>
+    private static void WritePack(string packFile, List<ModPack.Sheet> sheets, List<ModPack.Item> items)
+    {
         string temp = packFile + ".tmp";
         ModPack.Write(temp, sheets, items);
         try
@@ -310,13 +332,6 @@ public static class ModPacker
         File.Move(temp, packFile, overwrite: true);
         // Stamped now, so a reader that knew the pack it replaced reads this one (ModSheets.In goes by its time and size).
         File.SetLastWriteTimeUtc(packFile, DateTime.UtcNow);
-        foreach (string file in loose) File.Delete(file);
-        foreach (string layoutFile in layouts)
-        {
-            File.Delete(layoutFile[..^SpriteSheet.LayoutExtension.Length] + ".png");
-            File.Delete(layoutFile);
-        }
-        return new Result(1, names.Count, before, new FileInfo(packFile).Length, problems);
     }
 
     /// <summary>
