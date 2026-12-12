@@ -67,6 +67,13 @@ public sealed class FrameLoop
     public long Frames { get; private set; }
 
     /// <summary>
+    /// The room was entered between frames (the debug console's <c>room</c>) and no frame has run in it yet: its entry
+    /// script has run, but what it started (room 13's map puts Guybrush on it) runs in the next frame.
+    /// </summary>
+    public bool RoomJustEntered => _roomOf != Vm.CurrentRoom;
+    private int _roomOf; // the room the last frame ended in
+
+    /// <summary>
     /// How many jiffies the frame being waited for takes: <c>timer-next</c> as it was when the wait began
     /// (after the last frame, or at the first tick), or 0 between frames before the next tick reads it.
     /// </summary>
@@ -238,6 +245,7 @@ public sealed class FrameLoop
         Vm.EndFramePalette();
         Vm.ProcessSpeech();
         Frames++;
+        _roomOf = Vm.CurrentRoom;
         AfterScripts?.Invoke(step);
         // The quick taps the frame saw held are let go now.
         foreach (int k in _letGo) _held.Remove(k);
@@ -258,6 +266,7 @@ public sealed class FrameLoop
     public void LoadState(ScriptVm saved)
     {
         Vm.LoadState(saved);
+        _roomOf = Vm.CurrentRoom; // a save's room has its actors in place
         _leftClicked = _rightClicked = false;
         _key = 0;
         ReleaseKeys();

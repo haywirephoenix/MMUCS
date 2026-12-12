@@ -101,4 +101,24 @@ public class FrameLoopTests
         Assert.Equal(600, vm.State[EngineVars.Tmr1]);
         Assert.Equal([9, 41, 2007, 28, 111, 65], vm.State.Slots.Where(s => s.IsAlive).Select(s => s.Number));
     }
+
+    [Fact]
+    public void A_room_entered_between_frames_is_just_entered_until_a_frame_runs_in_it()
+    {
+        if (Game == null) return;
+        var root = ScummProject.Load(ScummProject.FindRelatedFiles(Game), null);
+        var vm = new ScriptVm(new ScriptStore(root), new VmState(GameLimits.Read(root)));
+        vm.Boot();
+        var loop = new FrameLoop(vm);
+        Assert.True(loop.RoomJustEntered); // booted into room 87, no frame run yet
+        Tick(loop, 600);
+        Assert.False(loop.RoomJustEntered);
+
+        // The console's room: the map's entry script has run, what it started (Guybrush put on it) not yet.
+        vm.StartScene(13);
+        Assert.True(loop.RoomJustEntered);
+        long frames = loop.Frames;
+        while (loop.Frames == frames) loop.Tick();
+        Assert.False(loop.RoomJustEntered);
+    }
 }
