@@ -165,7 +165,7 @@ half4 main(float2 p) {
     /// </summary>
     private sealed class Drawn
     {
-        public SKImage Palette, Fade;
+        public SKImage Palette, Fade, Strip; // Strip: the palette with the frame's clashing colours put right (Settled), or Palette
         public SKShader[] Shaders;
         public bool[] Mipmapped;
         public readonly SKPaint Fill = new();
@@ -196,6 +196,11 @@ half4 main(float2 p) {
                 if (drawn.Shaders != null) foreach (var old in drawn.Shaders) old?.Dispose();
                 drawn.Shaders = new SKShader[Steps.Count];
                 drawn.Mipmapped = new bool[Steps.Count];
+                if (!ReferenceEquals(drawn.Palette, palette))
+                {
+                    if (!ReferenceEquals(drawn.Strip, drawn.Palette)) drawn.Strip?.Dispose();
+                    drawn.Strip = palette == null ? null : Settled(palette);
+                }
                 (drawn.Palette, drawn.Fade) = (palette, fade);
             }
             canvas.Save();
@@ -214,7 +219,7 @@ half4 main(float2 p) {
                 {
                     drawn.Shaders[i]?.Dispose();
                     // Tinted takes the art's shader (and disposes it); without the effect, the art untinted.
-                    drawn.Shaders[i] = (palette == null ? null : Tinted(step.Art.Shader(canvas, step.Matrix), palette, fade)) ?? step.Art.Shader(canvas, step.Matrix);
+                    drawn.Shaders[i] = (palette == null ? null : Tinted(step.Art.Shader(canvas, step.Matrix), drawn.Strip, fade)) ?? step.Art.Shader(canvas, step.Matrix);
                     drawn.Mipmapped[i] = mipmapped;
                 }
                 drawn.Fill.Shader = drawn.Shaders[i];
@@ -309,6 +314,96 @@ half4 main(float2 p) {
     }
 
     /// <summary>
+    /// The colour each screen colour the frame draws in was painted in (RGBA, see-through for one it doesn't draw in, or that
+    /// the actor's remap put there): found as <see cref="Build"/> builds it.
+    /// </summary>
+    public byte[] Painted { get; init; }
+
+    private static byte[] PaintedOf(byte[] indices, byte[] rgba, bool[] remapped)
+    {
+        var painted = new byte[256 * 4];
+        for (int i = 0, n = Math.Min(indices.Length, rgba.Length / 4); i < n; i++)
+        {
+            int c = indices[i] * 4;
+            if (rgba[i * 4 + 3] < 128 || painted[c + 3] != 0 || remapped?[indices[i]] == true) continue;
+            painted[c] = rgba[i * 4];
+            painted[c + 1] = rgba[i * 4 + 1];
+            painted[c + 2] = rgba[i * 4 + 2];
+            painted[c + 3] = 255;
+        }
+        return painted;
+    }
+
+    /// <summary>
+    /// <paramref name="palette"/> (a strip) for this frame's tint: itself, or a copy with the colours that clash put right
+    /// (<see cref="Unclashed"/>).
+    /// </summary>
+    private SKImage Settled(SKImage palette)
+    {
+        if (Painted == null) return palette;
+        using var pixels = palette.PeekPixels();
+        if (pixels == null || pixels.ColorType != SKColorType.Rgba8888 || pixels.Width < 256) return palette;
+        var strip = pixels.GetPixelSpan().ToArray();
+        return Unclashed(strip, Painted) ? SKImage.FromPixelCopy(pixels.Info, strip, pixels.RowBytes) : palette;
+    }
+
+    /// <summary>
+    /// Puts right, in <paramref name="strip"/> (RGBA, its first 256 pixels the screen's colours), the colours a frame painted
+    /// in <paramref name="painted"/> (<see cref="Painted"/>) that a room has taken for colours of its own: room 15 keeps a
+    /// near black where Guybrush's shirt has a light beige (232) and a blue for his white (26), and tinted by them his art
+    /// went dark in dots along the shirt's folds wherever the game's pixels had that colour. What the screen does to the
+    /// frame's colours as a whole (the room's light, a fade, the colour taken out) is the median of how each colour's
+    /// channels changed; one whose brightness changed far more or less than that (more than 1.8 times), or that came out far
+    /// more colourful than that makes it, clashes, and becomes its painted colour changed that way. Dark colours (which say
+    /// little about the change, and tint little) are left as they are. False when none clash.
+    /// </summary>
+    public static bool Unclashed(byte[] strip, byte[] painted)
+    {
+        Span<float> r = stackalloc float[256], g = stackalloc float[256], b = stackalloc float[256], light = stackalloc float[256];
+        Span<int> judged = stackalloc int[256];
+        int n = 0;
+        for (int i = 0; i < 256; i++)
+        {
+            int o = i * 4;
+            if (painted[o + 3] == 0 || Luma(painted, o) < 48) continue;
+            r[n] = (strip[o] + 2f) / (painted[o] + 2f);
+            g[n] = (strip[o + 1] + 2f) / (painted[o + 1] + 2f);
+            b[n] = (strip[o + 2] + 2f) / (painted[o + 2] + 2f);
+            light[n] = (Luma(strip, o) + 2f) / (Luma(painted, o) + 2f);
+            judged[n++] = i;
+        }
+        if (n < 4) return false; // too few to say what the screen does to them
+        float mr = Median(r[..n]), mg = Median(g[..n]), mb = Median(b[..n]), ml = Median(light[..n]);
+        bool any = false;
+        for (int k = 0; k < n; k++)
+        {
+            int o = judged[k] * 4;
+            // Recomputed: Median sorted the spans.
+            float l = (Luma(strip, o) + 2f) / (Luma(painted, o) + 2f);
+            byte er = Clamp(painted[o] * mr), eg = Clamp(painted[o + 1] * mg), eb = Clamp(painted[o + 2] * mb);
+            bool clashes = l > ml * 1.8f || l * 1.8f < ml || Saturation(strip[o], strip[o + 1], strip[o + 2]) - Saturation(er, eg, eb) > 0.3f;
+            if (!clashes) continue;
+            (strip[o], strip[o + 1], strip[o + 2]) = (er, eg, eb);
+            any = true;
+        }
+        return any;
+
+        static float Luma(byte[] c, int o) => 0.299f * c[o] + 0.587f * c[o + 1] + 0.114f * c[o + 2];
+        static byte Clamp(float v) => (byte)Math.Clamp((int)(v + 0.5f), 0, 255);
+        static float Saturation(byte r, byte g, byte b)
+        {
+            int max = Math.Max(r, Math.Max(g, b)), min = Math.Min(r, Math.Min(g, b));
+            return max == 0 ? 0 : (max - min) / (float)max;
+        }
+        static float Median(Span<float> values)
+        {
+            values.Sort();
+            int m = values.Length / 2;
+            return values.Length % 2 == 1 ? values[m] : (values[m - 1] + values[m]) / 2;
+        }
+    }
+
+    /// <summary>
     /// The tint for art far from any game pixel: the mean of <paramref name="fade"/> (a strip) over the indices the frame draws
     /// in, so it fades as they do.
     /// </summary>
@@ -365,6 +460,6 @@ half4 main(float2 p) {
         }
         var indices = SKImage.FromPixelCopy(new SKImageInfo(width, height, SKColorType.Alpha8, SKAlphaType.Premul), plan.Indices, width);
         var baseImage = SKImage.FromPixelCopy(new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul), plan.Base, width * 4);
-        return new HiResActor(steps, indices, baseImage) { Used = UsedOf(plan.Indices, plan.Base) };
+        return new HiResActor(steps, indices, baseImage) { Used = UsedOf(plan.Indices, plan.Base), Painted = PaintedOf(plan.Indices, plan.Base, plan.Remapped) };
     }
 }

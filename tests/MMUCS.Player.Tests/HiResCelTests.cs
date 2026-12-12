@@ -20,6 +20,96 @@ public class HiResCelTests
 
     private static readonly Lazy<ScummBlock> Root = new(() => ScummProject.Load(ScummProject.FindRelatedFiles(Game), null));
 
+    // Guybrush's colours (painted) and room 15's screen colours for them, as the game has them: the room dims his colours to
+    // about seven tenths, but keeps its own near black at 232 (his shirt's beige) and a blue at 26 (his white).
+    private static readonly (int Index, (byte, byte, byte) Painted, (byte, byte, byte) Room15, (byte, byte, byte) Greyed)[] Guybrush =
+    [
+        (26, (255, 255, 255), (91, 143, 235), (175, 219, 95)),
+        (232, (192, 187, 167), (15, 15, 15), (148, 149, 149)),
+        (235, (247, 247, 231), (169, 169, 158), (198, 198, 197)),
+        (236, (227, 227, 211), (155, 155, 144), (181, 181, 181)),
+        (237, (255, 199, 175), (175, 136, 120), (180, 176, 175)),
+        (238, (223, 191, 171), (153, 131, 117), (164, 162, 162)),
+        (239, (255, 191, 67), (175, 131, 45), (137, 134, 129)),
+        (240, (203, 163, 119), (139, 111, 81), (134, 133, 132)),
+        (246, (175, 31, 31), (120, 21, 21), (87, 83, 83)),
+    ];
+
+    private static (byte[] Strip, byte[] Painted) Colours(Func<((byte, byte, byte) Painted, (byte, byte, byte) Room15, (byte, byte, byte) Greyed), (byte, byte, byte)> screen)
+    {
+        var strip = new byte[256 * 4];
+        var painted = new byte[256 * 4];
+        foreach (var (index, colour, room15, greyed) in Guybrush)
+        {
+            (strip[index * 4], strip[index * 4 + 1], strip[index * 4 + 2], strip[index * 4 + 3]) = (screen((colour, room15, greyed)).Item1, screen((colour, room15, greyed)).Item2, screen((colour, room15, greyed)).Item3, 255);
+            (painted[index * 4], painted[index * 4 + 1], painted[index * 4 + 2], painted[index * 4 + 3]) = (colour.Item1, colour.Item2, colour.Item3, 255);
+        }
+        return (strip, painted);
+    }
+
+    [Fact]
+    public void A_colour_the_room_keeps_for_its_own_tints_an_actor_as_the_rest_of_its_colours_do()
+    {
+        var (strip, painted) = Colours(c => c.Room15);
+        Assert.True(HiResActor.Unclashed(strip, painted));
+        // 232's beige and 26's white, dimmed as the room dims the rest (about seven tenths), not black and blue.
+        Assert.InRange(strip[232 * 4], 125, 145);
+        Assert.InRange(strip[232 * 4 + 2], 105, 125);
+        Assert.InRange(strip[26 * 4], 165, 185);
+        Assert.InRange(strip[26 * 4 + 2], 165, 190);
+        // The others as the room has them.
+        Assert.Equal((169, 169, 158), (strip[235 * 4], strip[235 * 4 + 1], strip[235 * 4 + 2]));
+        Assert.Equal((120, 21, 21), (strip[246 * 4], strip[246 * 4 + 1], strip[246 * 4 + 2]));
+    }
+
+    [Fact]
+    public void Colours_taken_out_together_dont_clash()
+    {
+        // Room 14 fading in from grey: every colour greyed, each its own way, and none put right but 26, where room 14 too
+        // keeps a colour of its own (a green, for Guybrush's white).
+        var (strip, painted) = Colours(c => c.Greyed);
+        var before = strip.ToArray();
+        Assert.True(HiResActor.Unclashed(strip, painted));
+        for (int i = 0; i < 256 * 4; i++)
+            if (i / 4 != 26) Assert.Equal(before[i], strip[i]);
+        Assert.True(strip[26 * 4 + 1] - strip[26 * 4 + 2] < 20); // grey, not green
+    }
+
+    [Fact]
+    public void A_remapped_colour_isnt_put_right()
+    {
+        // The actor's remap puts its beige at 232, where the screen has black: the remap's, so left (Painted has none there).
+        var (strip, painted) = Colours(c => c.Room15);
+        painted[232 * 4 + 3] = 0;
+        HiResActor.Unclashed(strip, painted);
+        Assert.Equal((15, 15, 15), (strip[232 * 4], strip[232 * 4 + 1], strip[232 * 4 + 2]));
+    }
+
+    [Fact]
+    public void A_halved_cel_takes_no_colour_from_its_see_through_pixels()
+    {
+        // Opaque red beside see-through pixels that keep green (an upscale's leftovers), and an odd width's last column.
+        const uint Red = 0xFFFF0000, HiddenGreen = 0x0000FF00, HalfBlue = 0x800000FF;
+        uint[] from =
+        [
+            Red, HiddenGreen, Red,
+            HiddenGreen, HiddenGreen, HalfBlue,
+        ];
+        var to = new uint[2];
+        HiResImages.Halve(from, 3, 2, to);
+        Assert.Equal(0x40FF0000u, to[0]); // red at a quarter's alpha: no green
+        // Red twice (its column repeated) over half-blue twice: alpha 255·2 + 128·2 of 4, colours weighted by it.
+        Assert.Equal((uint)((510 + 256 + 2) / 4) << 24 | (uint)((255 * 510 + 383) / 766) << 16 | (uint)((255 * 256 + 383) / 766), to[1]);
+    }
+
+    [Fact]
+    public void A_halved_cel_left_see_through_is_clear()
+    {
+        var to = new uint[1];
+        HiResImages.Halve([0x00FF00FFu, 0x0000FF00u, 0x00123456u, 0u], 2, 2, to);
+        Assert.Equal(0u, to[0]);
+    }
+
     [Fact]
     public void A_hi_res_cel_comes_down_to_game_pixels_by_blocks_its_shadow_kept_apart_from_an_outline_s_soft_edge()
     {
