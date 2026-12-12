@@ -134,6 +134,13 @@ The zip holds an entry for every folder, so empty ones are made on install. The 
 
 `mods --unpack DIR` writes every `images.mmpack` under the mod folder DIR back as PNGs (sheets as their picture and layout) and removes the packs, as the Modding Tools' Pack tool's Unpack does. Run it on a copy to look at a packed mod's pictures and keep the mod packed. `mods --pack-images DIR` packs them, as the Pack tool's Pack does, at the scale DIR's `mod.json` gives; it also cleans packs made before packing cleaned the pixels (version 1): an upscaled actors mod's packs came out 45% smaller, a backgrounds mod's 12%.
 
+`mods --rescale DIR --scale N` copies the hi-res mod DIR at a lower scale for smaller screens, as the Pack tool's **Make copy** does: every picture halved (alpha-weighted, as the game view halves a far-away actor's cels) until it's at N, its game-pixel cels worked out again, packed, and the rest of the mod copied as it is. DIR is only read, and stays on (the Pack tool can turn it off). A 4× mod copies at 2× only; an 8× at 4× or 2×:
+
+```bash
+mprobe mods --rescale ~/Games/COMI/_mods/UpscaledActors --scale 2              # into UpscaledActors_2x, "Upscaled Actors [BYOF] ×2"
+mprobe mods --rescale ~/Games/COMI/_mods/UpscaledActors --scale 2 --out ~/x --name "Actors 2×"
+```
+
 ## Checking the interpreter
 
 ```bash
