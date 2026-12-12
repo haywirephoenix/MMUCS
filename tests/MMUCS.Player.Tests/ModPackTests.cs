@@ -77,7 +77,7 @@ public class ModPackTests : IDisposable
         var packed = ModPacker.Pack(dir, 2);
         Assert.Empty(packed.Problems);
         Assert.Equal(3, packed.Images);
-        Assert.Equal([ModPack.FileName, "meta.json"], Directory.EnumerateFiles(dir).Select(Path.GetFileName).Order().ToArray());
+        Assert.Equal([ModPack.FileName, "meta.json"], [.. Directory.EnumerateFiles(dir).Select(Path.GetFileName).Order()]);
 
         Assert.Empty(ModSheets.In(dir).Problems);
         Assert.Equal(before.Keys.Order(), ModSheets.In(dir).Frames.Keys.Order());
@@ -130,7 +130,7 @@ public class ModPackTests : IDisposable
     {
         string room = Path.Combine(_dir, "rooms", "015_town"), file = Path.Combine(room, ModPacker.BackgroundFile);
         Png(file, 64, 24, (x, y) => Pattern(x, y, 3));
-        var png = Images(room, ModPacker.BackgroundFile)[ModPacker.BackgroundFile];
+        var (W, H, Argb) = Images(room, ModPacker.BackgroundFile)[ModPacker.BackgroundFile];
         Assert.Contains(room, ModPacker.Folders(_dir));
 
         ModPacker.PackMod(_dir, 4);
@@ -147,7 +147,7 @@ public class ModPackTests : IDisposable
             Assert.True(picture.ReadPixels(new SkiaSharp.SKImageInfo(64, 24, SkiaSharp.SKColorType.Bgra8888, SkiaSharp.SKAlphaType.Unpremul), pinned.AddrOfPinnedObject(), 64 * 4));
         }
         finally { pinned.Free(); }
-        Assert.Equal(png.Argb, argb);
+        Assert.Equal(Argb, argb);
     }
 
     [Fact]
@@ -263,7 +263,7 @@ public class ModPackTests : IDisposable
     [Fact]
     public void An_opaque_background_is_kept_without_its_alpha_and_reads_back_the_same_and_so_does_an_older_packs()
     {
-        uint Opaque(int x, int y) => 0xFF000000u | (uint)((x * 977 + y * 131 + x * y) & 0xFFFFFF);
+        static uint Opaque(int x, int y) => 0xFF000000u | (uint)((x * 977 + y * 131 + x * y) & 0xFFFFFF);
         const int W = 64, H = 24;
         var expected = new uint[W * H];
         for (int y = 0; y < H; y++)
@@ -310,5 +310,95 @@ public class ModPackTests : IDisposable
         Assert.Single(result.Problems);
         Assert.False(File.Exists(Path.Combine(dir, ModPack.FileName)));
         Assert.True(File.Exists(Path.Combine(dir, "cel_002.png")));
+    }
+
+    [Fact]
+    public void A_hi_res_mod_is_copied_at_half_its_scale_halved_as_the_game_halves_and_the_original_left_as_it_was()
+    {
+        string mod = Path.Combine(_dir, "Actors"), dest = Path.Combine(_dir, "Actors_2x");
+        string costume = Path.Combine(mod, "rooms", "001_logo", "costumes", "akos_0"), room = Path.Combine(mod, "rooms", "015_town");
+        Png(Path.Combine(costume, "sheet.png"), 40, 20, Leftovers);
+        SpriteSheet.WriteLayout(Path.Combine(costume, "sheet" + SpriteSheet.LayoutExtension), new SpriteSheet.Layout("costume", 10, 5,
+            [new SpriteSheet.Rect("cel_000.png", 1, 1, 4, 3)]));
+        // An overlay with a 4×4 block of erasing pixels: a 2×2 block of them at ×2.
+        Png(Path.Combine(costume, "cel_001.png"), 16, 12, (x, y) => x is >= 4 and < 8 && y is >= 4 and < 8 ? 0x01000000u : Leftovers(x, y));
+        CostumeCelMods.SaveOffsets(costume, new Dictionary<string, (int, int)> { ["cel_001"] = (0, 0) }, overGame: true);
+        Png(Path.Combine(room, ModPacker.BackgroundFile), 32, 16, (x, y) => 0xFF000000u | (uint)(x * 7919 + y * 104729));
+        Directory.CreateDirectory(Path.Combine(mod, "rooms", "001_logo", "costumes", "akos_1"));
+        File.WriteAllText(Path.Combine(mod, "rooms", "001_logo", "costumes", "akos_1", ".gitkeep"), "");
+        Directory.CreateDirectory(Path.Combine(mod, "music"));
+        File.WriteAllText(Path.Combine(mod, "music", "a.flac"), "not really");
+        File.WriteAllText(Path.Combine(mod, "mod.json"), "{ \"enabled\": true, \"name\": \"Actors\", \"category\": \"Hi-res\", \"scale\": 4 }");
+        ModPacker.PackMod(mod, 4);
+        Png(Path.Combine(costume, "cel_002.png"), 8, 8, Leftovers); // put in after packing: a file before the pack's
+
+        // What each picture should come to: as the original reads, halved, as packing leaves it.
+        var pictures = new[] { (costume, "cel_000.png", false), (costume, "cel_001.png", true), (costume, "cel_002.png", false), (room, ModPacker.BackgroundFile, false) };
+        var expected = pictures.ToDictionary(p => p.Item2, p =>
+        {
+            var png = ModSheets.Load(Path.Combine(p.Item1, p.Item2));
+            var (argb, w, h) = ModPacker.Halved(png.ToArgb(), png.Width, png.Height, 1);
+            return (W: w, H: h, Argb: Shown(argb));
+        });
+        var original = Directory.EnumerateFiles(mod, "*", SearchOption.AllDirectories).ToDictionary(f => f, File.ReadAllBytes);
+
+        var result = ModPacker.RescaleMod(mod, dest, 2, "Actors ×2");
+
+        Assert.Empty(result.Problems);
+        Assert.Equal(original.Keys.Order(), Directory.EnumerateFiles(mod, "*", SearchOption.AllDirectories).Order());
+        foreach (var (file, bytes) in original) Assert.Equal(bytes, File.ReadAllBytes(file));
+        var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(dest, "mod.json")))!;
+        Assert.Equal(2, (int)json["scale"]!);
+        Assert.Equal("Actors ×2", (string)json["name"]!);
+        Assert.Equal("Hi-res", (string)json["category"]!);
+        Assert.True((bool)json["enabled"]!);
+        Assert.True(File.Exists(Path.Combine(dest, "rooms", "001_logo", "costumes", "akos_1", ".gitkeep")));
+        Assert.Equal("not really", File.ReadAllText(Path.Combine(dest, "music", "a.flac")));
+        Assert.True(File.Exists(Path.Combine(dest, "rooms", "001_logo", "costumes", "akos_0", "meta.json")));
+
+        string destCostume = Path.Combine(dest, "rooms", "001_logo", "costumes", "akos_0"), destRoom = Path.Combine(dest, "rooms", "015_town");
+        Assert.Empty(Directory.EnumerateFiles(destCostume, "*.png"));
+        Assert.Empty(Directory.EnumerateFiles(destRoom, "*.png"));
+        foreach (var (dir, name, over) in pictures)
+        {
+            string file = Path.Combine(dir == costume ? destCostume : destRoom, name);
+            var after = ModSheets.Load(file);
+            Assert.Equal((expected[name].W, expected[name].H), (after.Width, after.Height));
+            Assert.Equal(expected[name].Argb, after.ToArgb());
+            var entry = ModSheets.Find(file)!.Packed!;
+            Assert.Equal(2, entry.Scale);
+            if (dir != costume) continue;
+            // Its game-pixel cel worked out again at ×2, from the halved pixels.
+            var argb = after.ToArgb();
+            Same(CostumeCelMods.DownScale(argb, after.Width, after.Height, 2, over ? ModOverlay.TakeErased(argb) : null), ModPack.Small(entry, 2, over)!);
+        }
+        var cel1 = ModSheets.Load(Path.Combine(destCostume, "cel_001.png")).ToArgb();
+        Assert.True(ModOverlay.Erases(cel1[2 * 8 + 2]) && ModOverlay.Erases(cel1[3 * 8 + 3]));
+        Assert.True(ModSheets.Find(Path.Combine(destRoom, ModPacker.BackgroundFile))!.Packed!.Opaque);
+        // The sheet's layout is in game pixels, so it's kept as it was; only its scale is halved.
+        var sheet = ModPack.Open(Path.Combine(destCostume, ModPack.FileName)).Sheets.Single();
+        Assert.Equal(ModPack.Open(Path.Combine(costume, ModPack.FileName)).Sheets.Single().Layout, sheet.Layout);
+        Assert.Equal(2, sheet.Scale);
+    }
+
+    [Fact]
+    public void A_mod_is_copied_only_at_a_scale_it_halves_to_and_only_into_an_empty_folder()
+    {
+        Assert.Equal([2], ModPacker.LowerScales(4));
+        Assert.Equal([4, 2], ModPacker.LowerScales(8));
+        Assert.Empty(ModPacker.LowerScales(3));
+        Assert.Empty(ModPacker.LowerScales(2));
+        Assert.Empty(ModPacker.LowerScales(1));
+
+        string mod = Path.Combine(_dir, "Actors");
+        Directory.CreateDirectory(mod);
+        File.WriteAllText(Path.Combine(mod, "mod.json"), "{ \"scale\": 4 }");
+        Assert.Throws<ArgumentException>(() => ModPacker.RescaleMod(mod, Path.Combine(_dir, "a"), 3, "x"));
+        Assert.Throws<ArgumentException>(() => ModPacker.RescaleMod(mod, Path.Combine(_dir, "b"), 1, "x"));
+        Directory.CreateDirectory(Path.Combine(_dir, "full"));
+        File.WriteAllText(Path.Combine(_dir, "full", "something"), "");
+        Assert.Throws<IOException>(() => ModPacker.RescaleMod(mod, Path.Combine(_dir, "full"), 2, "x"));
+        Assert.Throws<IOException>(() => ModPacker.RescaleMod(mod, mod, 2, "x"));
+        Assert.Equal("", File.ReadAllText(Path.Combine(_dir, "full", "something")));
     }
 }

@@ -96,7 +96,7 @@ public class HiResCelTests
             HiddenGreen, HiddenGreen, HalfBlue,
         ];
         var to = new uint[2];
-        HiResImages.Halve(from, 3, 2, to);
+        MMUCS.Core.Imaging.Halving.Halve(from, 3, 2, to);
         Assert.Equal(0x40FF0000u, to[0]); // red at a quarter's alpha: no green
         // Red twice (its column repeated) over half-blue twice: alpha 255·2 + 128·2 of 4, colours weighted by it.
         Assert.Equal((uint)((510 + 256 + 2) / 4) << 24 | (uint)((255 * 510 + 383) / 766) << 16 | (uint)((255 * 256 + 383) / 766), to[1]);
@@ -106,7 +106,7 @@ public class HiResCelTests
     public void A_halved_cel_left_see_through_is_clear()
     {
         var to = new uint[1];
-        HiResImages.Halve([0x00FF00FFu, 0x0000FF00u, 0x00123456u, 0u], 2, 2, to);
+        MMUCS.Core.Imaging.Halving.Halve([0x00FF00FFu, 0x0000FF00u, 0x00123456u, 0u], 2, 2, to);
         Assert.Equal(0u, to[0]);
     }
 
