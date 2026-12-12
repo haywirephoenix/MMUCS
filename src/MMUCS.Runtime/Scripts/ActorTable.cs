@@ -25,6 +25,23 @@ public sealed record ActorPicture(int Actor, Costume Costume, AkosFrame Frame, b
     public string Key { get; } = $"{Costume.Number}:{(Mirrored ? 1 : 0)}:{Scale}:" + string.Join(";", Frame.Cels.Select(c => $"{c.Cel},{c.X},{c.Y}"))
         + (Remap == null ? "" : ":" + string.Join(",", Remap)) + (ShadowMode == 0 ? "" : $":s{ShadowMode}");
 
+    /// <summary>
+    /// <see cref="Key"/> with <paramref name="suffix"/> after it (how it's rendered: at full size, in the shadow tables as they
+    /// are), kept for the last suffix given, the same string object: the game view asks for it each capture, and made each
+    /// time it was most of what a settled room allocated. Like Key, a copy made with <c>with</c> keeps the original's.
+    /// </summary>
+    public string KeyWith(string suffix)
+    {
+        if (string.IsNullOrEmpty(suffix)) return Key;
+        var kept = _keyWith;
+        if (kept != null && ReferenceEquals(kept.Value.Suffix, suffix)) return kept.Value.Key;
+        string key = Key + suffix;
+        _keyWith = (suffix, key);
+        return key;
+    }
+
+    private (string Suffix, string Key)? _keyWith;
+
     /// <summary>The actor's colours for a costume of <paramref name="colours"/> colours, or null when it has none of its own.</summary>
     public static int[] RemapOf(int[] palette, int colours)
     {

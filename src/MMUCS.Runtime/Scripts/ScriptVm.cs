@@ -116,7 +116,9 @@ public sealed partial class ScriptVm
     /// table once a frame, after the scripts (<see cref="UpdateObjectStates"/>), so a change shows a frame later.
     /// </summary>
     public IReadOnlyList<ObjectPlace> RoomObjects => _roomObjects;
-    private IReadOnlyList<ObjectPlace> _roomObjects = [];
+    // An array, walked with indexes: these are looked through several times a frame (IsDrawn for each object the view
+    // draws), and a foreach over the interface or a lambda made garbage each time. Replaced whole when it changes.
+    private ObjectPlace[] _roomObjects = [];
     private int[] _localStates = [];
 
     /// <summary>The cursor's level (shown above 0) and userput's (input counts above 0), as the cursor commands set them.</summary>
@@ -379,7 +381,7 @@ public sealed partial class ScriptVm
         // would otherwise write the saved room's objects into the store's list for this room, for every visit after
         // (F1 after loading from the F1 menu found none of room 92's objects).
         _roomObjects = [.. Scripts.Places(room).Select(p => p.Own())];
-        _localStates = new int[_roomObjects.Count + 1];
+        _localStates = new int[_roomObjects.Length + 1];
         KeepLockedFloatingObjects(oldSlots);
         Actors.LoadBoxes(room);
         if (room != 0) SetRoomPalette(0);
@@ -902,7 +904,7 @@ public sealed partial class ScriptVm
     public int FindObject(int x, int y)
     {
         var objects = State.Objects;
-        foreach (var o in _roomObjects)
+        foreach (var o in _roomObjects.AsSpan())
         {
             if (o.Id < 1 || !objects.IsObject(o.Id) || objects.HasClass(o.Id, ObjectTables.Untouchable)) continue;
             var at = o;
@@ -914,7 +916,7 @@ public sealed partial class ScriptVm
                     if (o.Contains(x, y)) return o.Id;
                     break;
                 }
-                if (at.Parent > _roomObjects.Count) break;
+                if (at.Parent > _roomObjects.Length) break;
                 at = _roomObjects[at.Parent - 1];
                 if ((_localStates[at.Slot] & 0xF) != needed) break;
             }
@@ -925,7 +927,7 @@ public sealed partial class ScriptVm
     /// <summary>The state the room's slot for object <paramref name="obj"/> has (what drawing and hit tests see), or 0 when it isn't here.</summary>
     public int LocalState(int obj)
     {
-        foreach (var o in _roomObjects)
+        foreach (var o in _roomObjects.AsSpan())
             if (o.Id == obj) return _localStates[o.Slot];
         return 0;
     }
@@ -936,12 +938,18 @@ public sealed partial class ScriptVm
     /// </summary>
     public bool IsDrawn(int obj)
     {
-        var place = _roomObjects.FirstOrDefault(o => o.Id == obj);
+        ObjectPlace place = null;
+        foreach (var o in _roomObjects.AsSpan())
+            if (o.Id == obj)
+            {
+                place = o;
+                break;
+            }
         if (place == null || _localStates[place.Slot] == 0) return false;
         for (var at = place; at.Parent != 0;)
         {
             int needed = at.ParentState;
-            if (at.Parent > _roomObjects.Count) return false;
+            if (at.Parent > _roomObjects.Length) return false;
             at = _roomObjects[at.Parent - 1];
             if ((_localStates[at.Slot] & 0xF) != needed) return false;
         }
@@ -951,7 +959,7 @@ public sealed partial class ScriptVm
     /// <summary>Copies the object table's states into the room's slots (ScummVM <c>updateObjectStates</c>, once a frame after the scripts).</summary>
     public void UpdateObjectStates()
     {
-        foreach (var o in _roomObjects)
+        foreach (var o in _roomObjects.AsSpan())
             if (o.Id > 0 && State.Objects.IsObject(o.Id)) _localStates[o.Slot] = State.Objects.State(o.Id);
     }
 

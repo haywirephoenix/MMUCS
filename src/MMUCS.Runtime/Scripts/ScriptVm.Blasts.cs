@@ -50,10 +50,9 @@ public sealed partial class ScriptVm
     /// <summary>A floating object gets the next slot; it belongs to no other object here.</summary>
     private void AddSlot(ObjectPlace place)
     {
-        var slots = _roomObjects.ToList();
-        slots.Add(place.Own() with { Slot = slots.Count + 1, Parent = 0, ParentState = 0 });
+        ObjectPlace[] slots = [.. _roomObjects, place.Own() with { Slot = _roomObjects.Length + 1, Parent = 0, ParentState = 0 }];
         _roomObjects = slots;
-        Array.Resize(ref _localStates, slots.Count + 1);
+        Array.Resize(ref _localStates, slots.Length + 1);
         _localStates[^1] = State.Objects.IsObject(place.Id) ? State.Objects.State(place.Id) : 0;
     }
 

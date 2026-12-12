@@ -54,7 +54,7 @@ public sealed partial class ScriptVm
     /// <summary>The current room's slot for <paramref name="obj"/> (the last one, as ScummVM searches), or null.</summary>
     private ObjectPlace PlaceOf(int obj)
     {
-        for (int i = _roomObjects.Count - 1; i >= 0; i--)
+        for (int i = _roomObjects.Length - 1; i >= 0; i--)
             if (_roomObjects[i].Id == obj) return _roomObjects[i];
         return null;
     }
