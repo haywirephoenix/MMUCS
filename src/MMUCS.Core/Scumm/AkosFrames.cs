@@ -767,7 +767,11 @@ public static class AkosFrames
     /// and the colour its PNG was made in (the costume's room's, as the export draws it), so the layer can be tinted as the
     /// colours on the screen change (a fade, a light, the actor's own colours): elsewhere <see cref="Base"/> is see-through.
     /// </summary>
-    public sealed record HiResFrame(int Width, int Height, int OriginX, int OriginY, int Scale, IReadOnlyList<HiResStep> Steps, byte[] Indices, byte[] Base);
+    public sealed record HiResFrame(int Width, int Height, int OriginX, int OriginY, int Scale, IReadOnlyList<HiResStep> Steps, byte[] Indices, byte[] Base)
+    {
+        /// <summary>The screen colours (of 256) the actor's remap put in place of another of its colours: null without one.</summary>
+        public bool[] Remapped { get; init; }
+    }
 
     /// <summary>
     /// A step of a <see cref="HiResFrame"/>: <see cref="Cel"/>'s PNG drawn over its area of
@@ -809,6 +813,7 @@ public static class AkosFrames
         var baseRgba = new byte[w * h * 4];
         var steps = new List<HiResStep>();
         byte[] punch = null;
+        bool[] remapped = null;
         int layerScale = 1;
         foreach (var (surface, cols, rows, mod) in placed)
         {
@@ -821,8 +826,9 @@ public static class AkosFrames
                     int at = (rows[y] - t) * w + cols[x] - l;
                     if (mod != null && mod.HiResCovers(x, y))
                     {
-                        indices[at] = (byte)Global(local, akpl, passthrough, remap);
-                        int own = Global(local, akpl, passthrough);
+                        int shown = Global(local, akpl, passthrough, remap), own = Global(local, akpl, passthrough);
+                        indices[at] = (byte)shown;
+                        if (shown != own) (remapped ??= new bool[256])[shown & 0xFF] = true;
                         var col = own < colors.Length ? colors[own] : new ScummColor(1, 0, 1, 1);
                         (baseRgba[at * 4], baseRgba[at * 4 + 1], baseRgba[at * 4 + 2], baseRgba[at * 4 + 3]) =
                             ((byte)(col.R * 255), (byte)(col.G * 255), (byte)(col.B * 255), 255);
@@ -846,7 +852,7 @@ public static class AkosFrames
             layerScale = Math.Max(layerScale, hi.Scale);
         }
         if (punch != null) steps.Add(new HiResStep(null, 0, 0, w, h, false, punch));
-        return steps.Any(s => s.Cel != null) ? new HiResFrame(w, h, -l, -t, layerScale, steps, indices, baseRgba) : null;
+        return steps.Any(s => s.Cel != null) ? new HiResFrame(w, h, -l, -t, layerScale, steps, indices, baseRgba) { Remapped = remapped } : null;
     }
 
     /// <summary>
