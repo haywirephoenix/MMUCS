@@ -98,7 +98,7 @@ public sealed class GameSaves(string folder)
             {
                 Directory.CreateDirectory(Folder);
                 using (var file = File.Create(temp))
-                    ScriptedGame.WriteSave(file, vm.TemporaryState, sounds?.Music, sounds?.Speech, sounds?.Effects, name, sounds?.Thumbnail);
+                    ScriptedGame.WriteSave(file, vm.TemporaryState, sounds?.Music, sounds?.Speech, sounds?.Effects, name, sounds?.ThumbnailDrawn);
                 File.Move(temp, path, overwrite: true);
                 Log.Info($"Game: saved \"{name}\" in slot {slot} ({path})");
                 return true;

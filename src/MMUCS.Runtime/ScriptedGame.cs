@@ -576,8 +576,18 @@ public sealed class ScriptedGame : IDisposable
         public SpeechPlace? Speech { get; internal set; }
         public System.Collections.Generic.List<SoundEffects.Saved> Effects { get; internal set; }
 
-        /// <summary>The page as it looked, as a PNG of <see cref="ThumbnailSize"/>, or null when the host draws none.</summary>
-        public byte[] Thumbnail { get; set; }
+        /// <summary>
+        /// The page as it looked, as a PNG of <see cref="ThumbnailWidth"/>×<see cref="ThumbnailHeight"/> drawn on a worker
+        /// (null when the host draws none): the F1 menu shows it once it's done (<see cref="ThumbnailIfDrawn"/>), a save waits for it
+        /// (<see cref="ThumbnailDrawn"/>).
+        /// </summary>
+        public Task<byte[]> Thumbnail { get; set; }
+
+        /// <summary>The thumbnail if it's drawn, else null.</summary>
+        public byte[] ThumbnailIfDrawn => Thumbnail is { IsCompletedSuccessfully: true } t ? t.Result : null;
+
+        /// <summary>The thumbnail, waited for if it's still being drawn; null when there's none.</summary>
+        public byte[] ThumbnailDrawn => Drawn(Thumbnail);
     }
 
     /// <summary>A save's thumbnail, as the F1 menu draws it.</summary>
@@ -585,9 +595,10 @@ public sealed class ScriptedGame : IDisposable
 
     /// <summary>
     /// The host's thumbnail of the page as last drawn (a PNG of <see cref="ThumbnailWidth"/>×<see cref="ThumbnailHeight"/>),
-    /// taken when the F1 menu saves (before it draws itself) and by <see cref="QuickSave"/>. Null: saves have none.
+    /// taken when the F1 menu saves (before it draws itself) and by <see cref="QuickSave"/>: the host keeps the frame and
+    /// draws it on a worker, as drawing it takes hundreds of ms with hi-res pictures. Null: saves have none.
     /// </summary>
-    public Func<byte[]> TakeThumbnail { get; set; }
+    public Func<Task<byte[]>> TakeThumbnail { get; set; }
 
     /// <summary>What the F1 menu's snapshot keeps beside the engine (its thumbnail is slot 0's, the game about to be saved).</summary>
     public SnapshotExtras Snapshot { get; private set; }
@@ -834,7 +845,7 @@ public sealed class ScriptedGame : IDisposable
             string temp = path + ".new";
             StateFile.Summary summary = null;
             Exception failed = null;
-            var thumbnail = Thumbnail();
+            var thumbnail = Drawn(Thumbnail());
             Step(() =>
             {
                 try
@@ -902,10 +913,22 @@ public sealed class ScriptedGame : IDisposable
         }
     }
 
-    /// <summary>The host's thumbnail, or null when it has none or it fails (a save goes on without one).</summary>
-    private byte[] Thumbnail()
+    /// <summary>The host's thumbnail on its way, or null when it has none or it fails (a save goes on without one).</summary>
+    private Task<byte[]> Thumbnail()
     {
         try { return TakeThumbnail?.Invoke(); }
+        catch (Exception ex)
+        {
+            Log.Warn($"Game: thumbnail: {ex.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>A thumbnail waited for: null when there's none or it failed.</summary>
+    private static byte[] Drawn(Task<byte[]> thumbnail)
+    {
+        if (thumbnail == null) return null;
+        try { return thumbnail.GetAwaiter().GetResult(); }
         catch (Exception ex)
         {
             Log.Warn($"Game: thumbnail: {ex.Message}");
