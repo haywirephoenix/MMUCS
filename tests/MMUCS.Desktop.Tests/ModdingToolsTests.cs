@@ -96,6 +96,8 @@ public class ModdingToolsTests
             vm.Scale = scale;
             Assert.True(vm.CanWrite);
 
+            // The PNGs as written, looked at here: packing them when done has its own tests (PackWhenDoneTests).
+            vm.BackgroundsUpscale.PackWhenDone = false;
             await vm.WriteAsync();
             Assert.True(vm.HasWritten);
             string mod = vm.DestinationFolder;

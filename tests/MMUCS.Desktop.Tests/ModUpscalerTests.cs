@@ -220,6 +220,8 @@ public class ModUpscalerTests
         // it writes back meanwhile (an int scale can't take it) changes nothing.
         var icons = vm.IconsUpscale;
         icons.Scale = 4;
+        // From another upscaler: with no neural one installed, Built-in is already the one picked and choosing it says nothing.
+        icons.Upscaler = vm.Upscalers.First(u => !u.IsBuiltIn);
         var said = new List<string>();
         icons.PropertyChanged += (_, e) => said.Add(e.PropertyName);
         icons.Upscaler = vm.Upscalers.Single(u => u.IsBuiltIn);
