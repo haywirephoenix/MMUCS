@@ -28,6 +28,14 @@ public sealed class AkosShadow
     private byte[] _layer, _light;
     private int _width, _height;
     private bool _any, _anyLight;
+    // The pixels each layer's shading reaches: left, top, right, bottom (exclusive), empty while none.
+    private (int L, int T, int R, int B) _layerArea, _lightArea;
+
+    /// <summary>
+    /// The layers are rented from the shared pool rather than made (a renderer that copies them out with <see cref="Cropped"/>
+    /// gives them back with <see cref="Release"/>, after which <see cref="Image"/> and <see cref="Light"/> mustn't be used).
+    /// </summary>
+    public bool Pooled { get; init; }
 
     public AkosShadow(int mode, byte[] factors, byte[] gains = null)
     {
@@ -53,8 +61,58 @@ public sealed class AkosShadow
     {
         // The layers made when a pixel first goes in them: most frames shade little or nothing, and two frame-sized arrays
         // made for every frame rendered were most of what a settled room's animation allocated.
+        Release();
         (_width, _height, _any, _anyLight) = (width, height, false, false);
+        _layerArea = _lightArea = (int.MaxValue, int.MaxValue, int.MinValue, int.MinValue);
+    }
+
+    /// <summary>A layer for this frame, see-through: made, or rented (<see cref="Pooled"/>) and cleared.</summary>
+    private byte[] NewLayer()
+    {
+        int n = _width * _height * 4;
+        if (!Pooled) return new byte[n];
+        var layer = System.Buffers.ArrayPool<byte>.Shared.Rent(n);
+        Array.Clear(layer, 0, n);
+        return layer;
+    }
+
+    /// <summary>Gives the rented layers back (<see cref="Pooled"/>); without, lets them go.</summary>
+    public void Release()
+    {
+        if (Pooled)
+        {
+            if (_layer != null) System.Buffers.ArrayPool<byte>.Shared.Return(_layer);
+            if (_light != null) System.Buffers.ArrayPool<byte>.Shared.Return(_light);
+        }
         _layer = _light = null;
+        _any = _anyLight = false;
+    }
+
+    /// <summary>
+    /// The last frame's shadow layer (<paramref name="light"/>: its light layer) cut to the pixels its shading reaches, and
+    /// where they are in the frame; null when it has none. A shadow is the shape under an actor, a small part of its frame.
+    /// </summary>
+    public RgbaImage Cropped(bool light, out (int X, int Y, int Width, int Height) area)
+    {
+        var (layer, any, (l, t, r, b)) = light ? (_light, _anyLight, _lightArea) : (_layer, _any, _layerArea);
+        area = default;
+        if (!any || layer == null || r <= l || b <= t) return null;
+        int w = r - l, h = b - t;
+        var cropped = new byte[w * h * 4];
+        for (int y = 0; y < h; y++)
+            Buffer.BlockCopy(layer, ((t + y) * _width + l) * 4, cropped, y * w * 4, w * 4);
+        area = (l, t, w, h);
+        return new RgbaImage(w, h, cropped);
+    }
+
+    /// <summary>Widens <paramref name="area"/> to the pixel at byte offset <paramref name="o"/>.</summary>
+    private void Reach(ref (int L, int T, int R, int B) area, int o)
+    {
+        int pixel = o >> 2, y = pixel / _width, x = pixel - y * _width;
+        if (x < area.L) area.L = x;
+        if (x >= area.R) area.R = x + 1;
+        if (y < area.T) area.T = y;
+        if (y >= area.B) area.B = y + 1;
     }
 
     /// <summary>Shadow table <paramref name="table"/> shades pixel offset <paramref name="o"/>; over a shaded one it shades it again.</summary>
@@ -64,7 +122,8 @@ public sealed class AkosShadow
         if (Gains is { } gains && (gains[f] | gains[f + 1] | gains[f + 2]) != 0)
         {
             // A table that brightens: over light, the two scales multiply (1 − (1 − a)(1 − b) in dodge amounts).
-            _light ??= new byte[_width * _height * 4];
+            _light ??= NewLayer();
+            Reach(ref _lightArea, o);
             if (_light[o + 3] == 0)
             {
                 _light[o] = gains[f];
@@ -87,7 +146,8 @@ public sealed class AkosShadow
 
     private void Multiply(int o, byte r, byte g, byte b)
     {
-        _layer ??= new byte[_width * _height * 4];
+        _layer ??= NewLayer();
+        Reach(ref _layerArea, o);
         if (_layer[o + 3] == 0)
         {
             _layer[o] = r;
@@ -115,12 +175,16 @@ public sealed class AkosShadow
     {
         Mirror(_layer);
         Mirror(_light);
+        _layerArea = Mirrored(_layerArea);
+        _lightArea = Mirrored(_lightArea);
     }
+
+    private (int L, int T, int R, int B) Mirrored((int L, int T, int R, int B) a) => a.R <= a.L ? a : (_width - a.R, a.T, _width - a.L, a.B);
 
     private void Mirror(byte[] layer)
     {
         if (layer == null) return;
         var pixels = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, uint>(layer.AsSpan());
-        for (int y = 0; y < _height; y++) pixels.Slice(y * _width, _width).Reverse();
+        for (int y = 0; y < _height; y++) pixels.Slice(y * _width, _width).Reverse(); // a rented layer is longer: its frame's rows only
     }
 }

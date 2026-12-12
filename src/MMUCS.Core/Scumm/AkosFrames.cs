@@ -460,8 +460,10 @@ public static class AkosFrames
     /// <param name="screen">The colours on the screen (256 RGB triples) to draw in instead of the costume's resolved ones, as the engine does.</param>
     /// <param name="remap">The actor's own colours (<see cref="Global"/>), or null.</param>
     /// <param name="hiRes">Leave out the pixels a hi-res mod cel's PNG covers (<see cref="AkosModCel.HiResCovers"/>), for the game view to draw the PNG there (<see cref="HiResPlan"/>).</param>
+    /// <param name="buffer">Gives the picture's buffer (at least the bytes asked for, cleared), as a pooled one; null makes one.</param>
     public static RgbaImage Render(AkosData d, AkosFrame frame, out int originX, out int originY, bool mirror = false,
-        byte[] screen = null, int[] remap = null, AkosShadow shadow = null, bool hiRes = false,  CancellationToken token = default)
+        byte[] screen = null, int[] remap = null, AkosShadow shadow = null, bool hiRes = false,  CancellationToken token = default,
+        Func<int, byte[]> buffer = null)
     {
         originX = originY = 0;
         shadow?.Reset();
@@ -472,7 +474,7 @@ public static class AkosFrames
         originX = -l;
         originY = -t;
 
-        var rgba = new byte[w * h * 4];
+        var rgba = buffer?.Invoke(w * h * 4) ?? new byte[w * h * 4]; // a buffer given is see-through (zeroes) for the frame
         shadow?.Start(w, h);
         var akpl = d.Palette.Span;
         var colors = d.ResolvedColors;
@@ -616,10 +618,11 @@ public static class AkosFrames
     /// At 255 this is <see cref="Render"/>.
     /// </summary>
     public static RgbaImage RenderScaled(AkosData d, AkosFrame frame, int scale, out int originX, out int originY, bool mirror = false,
-        byte[] screen = null, int[] remap = null, AkosShadow shadow = null, bool hiRes = false, CancellationToken token = default)
+        byte[] screen = null, int[] remap = null, AkosShadow shadow = null, bool hiRes = false, CancellationToken token = default,
+        Func<int, byte[]> buffer = null)
     {
         scale = DrawnScale(d, scale);
-        if (scale >= 255) return Render(d, frame, out originX, out originY, mirror, screen, remap, shadow, hiRes, token);
+        if (scale >= 255) return Render(d, frame, out originX, out originY, mirror, screen, remap, shadow, hiRes, token, buffer);
         originX = originY = 0;
         shadow?.Reset();
         if (frame == null || frame.IsEmpty) return null;
@@ -642,7 +645,7 @@ public static class AkosFrames
         originX = -l;
         originY = -t;
 
-        var rgba = new byte[w * h * 4];
+        var rgba = buffer?.Invoke(w * h * 4) ?? new byte[w * h * 4]; // a buffer given is see-through (zeroes) for the frame
         shadow?.Start(w, h);
         var akpl = d.Palette.Span;
         var colors = d.ResolvedColors;
