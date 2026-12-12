@@ -819,11 +819,26 @@ public sealed class ScriptedView
         return list;
     }
 
+    private Task<byte[]> _thumbnailAwaited;
+
     /// <summary>A slot's thumbnail at a brightness, decoded once for each save written (its file's time) or snapshot taken.</summary>
     private SKImage Thumbnail(int slot, int brightness)
     {
         object source;
-        if (slot == 0) source = Game.Snapshot?.Thumbnail;
+        if (slot == 0)
+        {
+            source = Game.Snapshot?.ThumbnailIfDrawn;
+            // Drawn on a worker: the menu shows its frame empty until it's in, then is captured again.
+            if (source == null && Game.Snapshot?.Thumbnail is { IsCompleted: false } drawing && !ReferenceEquals(drawing, _thumbnailAwaited))
+            {
+                _thumbnailAwaited = drawing;
+                _ = drawing.ContinueWith(_ =>
+                {
+                    if (_capturing is { } capturing) capturing.Post(_ => Changed?.Invoke(), null);
+                    else Changed?.Invoke();
+                }, TaskScheduler.Default);
+            }
+        }
         else
         {
             string path = Game.Saves?.SlotPath(slot);

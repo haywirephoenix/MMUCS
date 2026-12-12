@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using MMUCS.Player.Rooms;
 using MMUCS.Player.Text;
 using MMUCS.Runtime;
@@ -88,20 +89,42 @@ public sealed class GameFrame
 
     /// <summary>
     /// The 640×480 page as a PNG of <paramref name="width"/>×<paramref name="height"/> (a save's thumbnail), drawn
-    /// as <see cref="Render(SKCanvas, SKRect)"/> draws it, without the cursor.
+    /// as <see cref="Render(SKCanvas, SKRect)"/> draws it, without the cursor: on the CPU at twice the thumbnail's
+    /// size, then brought down. Slow with hi-res pictures (each through its tint shader on the CPU: some 250 ms where
+    /// the page at 854×480 took a second), so a host takes it with <see cref="PagePngAsync"/>.
     /// </summary>
     public byte[] PagePng(int width, int height)
     {
-        int canvasWidth = (int)Math.Ceiling(GameState.CanvasWidth), canvasHeight = (int)GameState.CanvasHeight;
-        using var full = SKSurface.Create(new SKImageInfo(canvasWidth, canvasHeight));
-        Render(full.Canvas, new SKRect(0, 0, (float)GameState.CanvasWidth, canvasHeight), cursor: false);
+        float f = 2f * width / (float)GameState.PageSize.Width;
+        var canvas = new SKRect(0, 0, (float)(GameState.CanvasWidth * f), (float)(GameState.CanvasHeight * f));
+        using var full = SKSurface.Create(new SKImageInfo((int)Math.Ceiling(canvas.Width), (int)Math.Ceiling(canvas.Height)));
+        Render(full.Canvas, canvas, cursor: false);
         using var picture = full.Snapshot();
         using var small = SKSurface.Create(new SKImageInfo(width, height));
-        var page = SKRect.Create((float)GameState.PageOrigin.X, (float)GameState.PageOrigin.Y, (float)GameState.PageSize.Width, (float)GameState.PageSize.Height);
+        var page = SKRect.Create((float)GameState.PageOrigin.X * f, (float)GameState.PageOrigin.Y * f, (float)GameState.PageSize.Width * f, (float)GameState.PageSize.Height * f);
         small.Canvas.DrawImage(picture, page, new SKRect(0, 0, width, height), new SKSamplingOptions(SKCubicResampler.Mitchell));
         using var thumbnail = small.Snapshot();
         using var png = thumbnail.Encode(SKEncodedImageFormat.Png, 100);
         return png.ToArray();
+    }
+
+    /// <summary>
+    /// <see cref="PagePng"/> on a worker, so the thread that asks (the game's, as the F1 menu opens) doesn't wait for it:
+    /// the frame's cutscene picture is kept until it's drawn. Null on a failure (a save goes on without one).
+    /// </summary>
+    public Task<byte[]> PagePngAsync(int width, int height)
+    {
+        Cutscene?.Retain();
+        return Task.Run(() =>
+        {
+            try { return PagePng(width, height); }
+            catch (Exception ex)
+            {
+                MMUCS.Core.Diagnostics.Log.Warn($"Game: thumbnail: {ex.Message}");
+                return null;
+            }
+            finally { Cutscene?.Release(); }
+        });
     }
 
     private void Render(SKCanvas canvas, SKRect viewport, bool cursor)
