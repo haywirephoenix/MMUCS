@@ -405,13 +405,8 @@ public sealed class ScriptedView
             _preloadChecked = 0;
             _preloadCels.Clear();
             long started = System.Diagnostics.Stopwatch.GetTimestamp();
-            // Listed, and their mods' cels read (Costume starts that on a worker), off this thread: a room can keep sixty.
-            _ = Task.Run(() =>
-            {
-                var costumes = store.RoomCostumes(room);
-                foreach (int n in costumes) store.Costume(n);
-                return costumes;
-            }).ContinueWith(t =>
+            // Listed off this thread (a room can keep sixty); their mods' cels read once the preload's done (ReadAhead).
+            _ = Task.Run(() => store.RoomCostumes(room)).ContinueWith(t =>
             {
                 if (t.IsCompletedSuccessfully && _preloadRoom == room) _roomCostumes = t.Result;
             }, TaskScheduler.Default);
@@ -419,6 +414,7 @@ public sealed class ScriptedView
         }
         if (_preloadDone)
         {
+            if (_readAheadRoom != room && _roomCostumes is { } listed) ReadAhead(room, listed);
             // A costume locked since (a room's script locking its own as it opens): loaded too, the room going on meanwhile.
             foreach (int n in Game.Vm.State.LockedCostumes)
                 if (!_preloaded.Contains(n))
@@ -488,6 +484,33 @@ public sealed class ScriptedView
             _preloadTold = room;
         }
         return waiting;
+    }
+
+    private int _readAheadRoom = -1;
+
+    /// <summary>
+    /// The mods' cels of <paramref name="room"/>'s other costumes (<paramref name="costumes"/>, those its scripts may put on)
+    /// read on a worker one at a time, so one put on later is ready: not as the room's entered, when they were read all at
+    /// once (room 15's four, 0.6 s each) beside the frames on show.
+    /// </summary>
+    private void ReadAhead(int room, List<int> costumes)
+    {
+        _readAheadRoom = room;
+        var store = Game.Scripts;
+        _ = Task.Run(async () =>
+        {
+            foreach (int n in costumes)
+            {
+                if (_preloadRoom != room) return;
+                if (store.TryCostume(n, out _)) continue; // made already (on show, or read before)
+                var costume = store.Costume(n);
+                while (costume is { ModsPending: true } && _preloadRoom == room)
+                {
+                    await Task.Delay(50);
+                    store.TryCostume(n, out costume);
+                }
+            }
+        });
     }
 
     private long _preloadStarted;

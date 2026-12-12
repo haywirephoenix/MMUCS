@@ -237,10 +237,11 @@ public static class RoomSceneBuilder
             if (view is { } seen && !InView(p, seen) && (frames == null || frames.ShownAt(p.Actor) != null)) continue;
             // fullSize (smooth scaling): rendered at 100% and scaled as it's drawn, without the engine's scale table's skipped rows.
             // The key's suffix made once for the tables as they are, the key once for the picture (not each capture).
-            string key = p.KeyWith(p.ShadowMode == 3 && shadowFactors != null ? ShadowSuffix(shadowFactors, shadowGains, fullSize) : fullSize ? ":full" : null);
             int renderScale = fullSize ? 255 : p.Scale;
             var data = p.Costume.Data;
             bool hiRes = indexed && data.ModCels != null;
+            string key = p.KeyWith(p.ShadowMode == 3 && shadowFactors != null ? ShadowSuffix(shadowFactors, shadowGains, fullSize) : fullSize ? ":full" : null,
+                fullSize ? FullSizeKeyScale(hiRes ? data.ModCels : null, p.Scale) : p.Scale);
             ActorImage image = null;
             bool standIn = false; // the actor drawn in its last frame (maybe of the costume before) while this one's on its way
             if (p.Costume.ModsPending)
@@ -332,6 +333,30 @@ public static class RoomSceneBuilder
             return frames != null ? frames.TryGet(key, out image) : cache != null && cache.TryGetValue(key, out image);
         }
     }
+
+    /// <summary>
+    /// What a frame rendered at full size is keyed by in place of its actor's scale: its pixels are the same at every scale,
+    /// but for the size its hi-res cels are kept at (<see cref="HiResImages.LevelFor"/>), one for each of
+    /// <paramref name="cels"/>' scales. An actor walking towards the camera (room 15's Guybrush, his scale changing each step)
+    /// rendered a frame at each; now once at each level.
+    /// </summary>
+    private static int FullSizeKeyScale(IReadOnlyDictionary<int, AkosModCel> cels, int scale)
+    {
+        if (cels == null) return -1;
+        var scales = CelScales.GetValue(cels, static c =>
+        {
+            var found = new List<int>();
+            foreach (var (_, cel) in c)
+                if (cel.HiRes is { } h && !found.Contains(h.Scale)) found.Add(h.Scale);
+            return [.. found];
+        });
+        if (scales.Length > 10) return scale; // more than fit three bits each: keyed by the scale
+        int levels = 0;
+        for (int i = 0; i < scales.Length; i++) levels |= HiResImages.LevelFor(scales[i], scale) << (3 * i);
+        return -1 - levels; // below every scale an actor can have
+    }
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<IReadOnlyDictionary<int, AkosModCel>, int[]> CelScales = new();
 
     /// <summary>Whether any of <paramref name="p"/>'s frame, where it's drawn now or was last frame (it slides between), is in <paramref name="view"/>.</summary>
     private static bool InView(ActorPicture p, SKRect view)
