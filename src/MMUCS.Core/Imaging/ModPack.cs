@@ -11,7 +11,7 @@ namespace MMUCS.Core.Imaging;
 
 /// <summary>
 /// A mod folder's images packed into one file, <see cref="FileName"/> (made and undone by <see cref="ModPacker"/>): each
-/// image's pixels as they were, 0xAARRGGBB, compressed apiece with LZ4 (some four times faster to decode than the PNG
+/// image's pixels as they were drawn (but cleaned, <see cref="ModPacker.Clean"/>), 0xAARRGGBB, compressed apiece with LZ4 (some four times faster to decode than the PNG
 /// they came from, at about its size), so one cel is read without its sheet. A sheet packed keeps its layout file's text,
 /// and its images their place on it, so unpacking gives the sheet back. A hi-res costume cel also keeps what reading its
 /// costume works out from its pixels (<see cref="CostumeCelMods.DownScale"/>: the cel in game pixels, what it covers and
@@ -24,7 +24,12 @@ public sealed class ModPack
     public const string FileName = "images.mmpack";
 
     private const string Magic = "MMUCS-PACK";
-    private const int Version = 1;
+    /// <summary>
+    /// The version written: 2 is 1 with its pixels cleaned as they're packed (<see cref="ModPacker.Clean"/>) and an opaque
+    /// image's kept without its alpha (<see cref="Entry.Opaque"/>); a version 1 pack still reads, and packing its folder
+    /// again cleans it.
+    /// </summary>
+    private const int Version = 2;
 
     /// <summary>A sheet packed: its picture's file name, its layout file's text, and its scale.</summary>
     public sealed record Sheet(string Picture, string Layout, int Scale);
@@ -54,12 +59,21 @@ public sealed class ModPack
         public int SmallScale { get; init; }
         public bool SmallOverGame { get; init; }
 
+        /// <summary>
+        /// Whether every pixel is opaque: its pixels are kept as 3 bytes apiece (B, G, R, as they are in memory), with no
+        /// alpha (a background is, and its pack about a sixth smaller for it). Version 2.
+        /// </summary>
+        public bool Opaque { get; init; }
+
         /// <summary>Whether it was on a sheet: its alpha is tidied as it's read, as a sheet's picture's is (<see cref="ModSheets.TidyAlpha(uint[])"/>).</summary>
         public bool FromSheet => Sheet >= 0;
     }
 
     /// <summary>The pack's file.</summary>
     public string Path { get; private init; }
+
+    /// <summary>Whether its pixels were cleaned as they were packed (<see cref="ModPacker.Clean"/>): a version 2 pack.</summary>
+    public bool Cleaned { get; private init; }
 
     public IReadOnlyList<Sheet> Sheets { get; private init; }
 
@@ -74,11 +88,11 @@ public sealed class ModPack
         {
             if (r.ReadString() != Magic) throw new InvalidDataException($"{System.IO.Path.GetFileName(path)} isn't an MMUCS pack");
             int version = r.ReadInt32();
-            if (version != Version) throw new InvalidDataException($"{System.IO.Path.GetFileName(path)} is a version {version} pack: this MMUCS reads version {Version}");
+            if (version is < 1 or > Version) throw new InvalidDataException($"{System.IO.Path.GetFileName(path)} is a version {version} pack: this MMUCS reads versions 1 to {Version}");
             var sheets = new Sheet[r.ReadInt32()];
             for (int i = 0; i < sheets.Length; i++) sheets[i] = new Sheet(r.ReadString(), r.ReadString(), r.ReadInt32());
             var entries = new Entry[r.ReadInt32()];
-            var pack = new ModPack { Path = path, Sheets = sheets, Entries = entries };
+            var pack = new ModPack { Path = path, Sheets = sheets, Entries = entries, Cleaned = version >= 2 };
             for (int i = 0; i < entries.Length; i++)
             {
                 entries[i] = new Entry
@@ -89,6 +103,7 @@ public sealed class ModPack
                     PixelsAt = r.ReadInt64(), PixelsLength = r.ReadInt32(),
                     SmallAt = r.ReadInt64(), SmallLength = r.ReadInt32(),
                     SmallVersion = r.ReadInt32(), SmallScale = r.ReadInt32(), SmallOverGame = r.ReadBoolean(),
+                    Opaque = version >= 2 && r.ReadBoolean(),
                 };
                 if (entries[i].Sheet >= sheets.Length || entries[i].Width <= 0 || entries[i].Height <= 0 || entries[i].PixelsAt + entries[i].PixelsLength > stream.Length)
                     throw new InvalidDataException($"{System.IO.Path.GetFileName(path)}: {entries[i].Name} is damaged");
@@ -114,10 +129,28 @@ public sealed class ModPack
         {
             var bytes = packed.AsSpan(0, entry.PixelsLength);
             ReadInto(entry.Pack.Path, entry.PixelsAt, bytes);
-            if (argb.Length != entry.Width * entry.Height || LZ4Codec.Decode(bytes, MemoryMarshal.AsBytes(argb)) != argb.Length * 4)
+            if (argb.Length != entry.Width * entry.Height || !Decode(bytes, argb, entry.Opaque))
                 throw new InvalidDataException($"{System.IO.Path.GetFileName(entry.Pack.Path)}: {entry.Name}'s pixels are damaged");
         }
         finally { ArrayPool<byte>.Shared.Return(packed); }
+    }
+
+    /// <summary>
+    /// Unpacks <paramref name="packed"/> into <paramref name="argb"/>; an <paramref name="opaque"/> image's 3-byte pixels into
+    /// its last three quarters, then spread out front to back with alpha 255 in place (a pixel is read before its four
+    /// bytes are written, and those never reach a pixel not read yet). False when it doesn't come out the right length.
+    /// </summary>
+    private static bool Decode(ReadOnlySpan<byte> packed, Span<uint> argb, bool opaque)
+    {
+        var all = MemoryMarshal.AsBytes(argb);
+        if (!opaque) return LZ4Codec.Decode(packed, all) == all.Length;
+        int n = argb.Length;
+        if (LZ4Codec.Decode(packed, all[n..]) != n * 3) return false;
+        // Each pixel read as 4 bytes, the 4th the next pixel's (not written over yet), but for the last.
+        int i = 0, at = n;
+        for (; i < n - 1; i++, at += 3) argb[i] = 0xFF000000u | MemoryMarshal.Read<uint>(all[at..]) & 0x00FFFFFFu;
+        if (n > 0) argb[i] = 0xFF000000u | all[at] | (uint)all[at + 1] << 8 | (uint)all[at + 2] << 16;
+        return true;
     }
 
     /// <summary>
@@ -179,14 +212,35 @@ public sealed class ModPack
         return bytes;
     }
 
-    /// <summary>Pixels packed: LZ4 HC (slower to pack, as quick to read and smaller than plain LZ4).</summary>
-    internal static byte[] PackPixels(ReadOnlySpan<uint> argb) => Compress(MemoryMarshal.AsBytes(argb));
+    /// <summary>
+    /// Pixels packed: LZ4 HC (slower to pack, as quick to read and smaller than plain LZ4); <paramref name="opaque"/> (every
+    /// pixel's alpha 255, <see cref="IsOpaque"/>) as 3 bytes apiece.
+    /// </summary>
+    internal static byte[] PackPixels(ReadOnlySpan<uint> argb, bool opaque = false)
+    {
+        if (!opaque) return Compress(MemoryMarshal.AsBytes(argb));
+        var bgr = new byte[argb.Length * 3];
+        for (int i = 0, at = 0; i < argb.Length; i++, at += 3)
+        {
+            uint c = argb[i];
+            (bgr[at], bgr[at + 1], bgr[at + 2]) = ((byte)c, (byte)(c >> 8), (byte)(c >> 16));
+        }
+        return Compress(bgr);
+    }
+
+    /// <summary>Whether every pixel of <paramref name="argb"/> is opaque (alpha 255).</summary>
+    internal static bool IsOpaque(ReadOnlySpan<uint> argb)
+    {
+        foreach (uint c in argb)
+            if (c < 0xFF000000u) return false;
+        return true;
+    }
 
     /// <summary>Whether <paramref name="packed"/> (from <see cref="PackPixels"/>) decompresses to <paramref name="argb"/>.</summary>
-    internal static bool UnpacksTo(byte[] packed, uint[] argb)
+    internal static bool UnpacksTo(byte[] packed, uint[] argb, bool opaque = false)
     {
         var back = new uint[argb.Length];
-        return LZ4Codec.Decode(packed, MemoryMarshal.AsBytes(back.AsSpan())) == argb.Length * 4 && back.AsSpan().SequenceEqual(argb);
+        return Decode(packed, back, opaque) && back.AsSpan().SequenceEqual(argb);
     }
 
     /// <summary>A game-pixel cel packed, as <see cref="Small"/> reads it.</summary>
@@ -221,13 +275,16 @@ public sealed class ModPack
     /// <summary>An entry to write: what it is, and its packed pixels and game-pixel cel (null: none).</summary>
     internal sealed record Item(Entry Entry, byte[] Pixels, byte[] Small);
 
-    /// <summary>Writes a pack of <paramref name="sheets"/> and <paramref name="items"/> to <paramref name="path"/>.</summary>
-    internal static void Write(string path, IReadOnlyList<Sheet> sheets, IReadOnlyList<Item> items)
+    /// <summary>
+    /// Writes a pack of <paramref name="sheets"/> and <paramref name="items"/> (their pixels cleaned) to <paramref name="path"/>;
+    /// <paramref name="version"/> 1 only for the tests' older packs, which are the same but for it.
+    /// </summary>
+    internal static void Write(string path, IReadOnlyList<Sheet> sheets, IReadOnlyList<Item> items, int version = Version)
     {
         using var stream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20);
         using var w = new BinaryWriter(stream, Encoding.UTF8);
         w.Write(Magic);
-        w.Write(Version);
+        w.Write(version);
         w.Write(sheets.Count);
         foreach (var s in sheets)
         {
@@ -258,6 +315,7 @@ public sealed class ModPack
             w.Write(e.SmallVersion);
             w.Write(e.SmallScale);
             w.Write(e.SmallOverGame);
+            if (version >= 2) w.Write(e.Opaque);
         }
         var at = new (long Pixels, long Small)[items.Count];
         for (int i = 0; i < items.Count; i++)

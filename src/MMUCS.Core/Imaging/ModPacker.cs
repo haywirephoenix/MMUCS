@@ -47,25 +47,68 @@ public static class ModPacker
     /// <summary>A room's background in a mod, in the room's own folder.</summary>
     public const string BackgroundFile = "background.png";
 
-    /// <summary>Whether <paramref name="modFolder"/> has packed folders, and how many have images not packed (PNGs).</summary>
-    public static (int Packed, int Loose) State(string modFolder)
+    /// <summary>
+    /// Whether <paramref name="modFolder"/> has packed folders, how many have images not packed (PNGs), and how many packs
+    /// were made before packing cleaned the pixels (<see cref="Clean"/>), which packing again makes smaller.
+    /// </summary>
+    public static (int Packed, int Loose, int Uncleaned) State(string modFolder)
     {
-        int packed = 0, loose = 0;
+        int packed = 0, loose = 0, uncleaned = 0;
         foreach (string dir in Folders(modFolder))
         {
-            if (File.Exists(Path.Combine(dir, ModPack.FileName))) packed++;
+            if (File.Exists(Path.Combine(dir, ModPack.FileName)))
+            {
+                packed++;
+                if (!IsCleaned(dir)) uncleaned++;
+            }
             if (Directory.EnumerateFiles(dir, "*.png").Any()) loose++;
         }
-        return (packed, loose);
+        return (packed, loose, uncleaned);
     }
 
-    /// <summary>Packs every folder of <paramref name="mod"/> (<see cref="Folders"/>) with images not packed, several at once.</summary>
+    /// <summary>Whether <paramref name="dir"/>'s pack was cleaned as it was packed (one that won't read counts as cleaned: there's nothing to do to it).</summary>
+    private static bool IsCleaned(string dir)
+    {
+        try { return ModPack.Open(Path.Combine(dir, ModPack.FileName)).Cleaned; }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException) { return true; }
+    }
+
+    /// <summary>
+    /// Cleans pixels to pack, changing nothing the game shows, so they compress better (an upscaled actors mod's packs came
+    /// out 45% smaller): with <paramref name="tidy"/> (a sheet's image, whose alpha is tidied as it's read anyway) their alpha tidied
+    /// (<see cref="ModSheets.TidyAlpha(Span{uint})"/>: an upscaler leaves most "opaque" pixels at 254), then every see-through
+    /// pixel made 0, so the colour an upscaler leaves under alpha 0 (three quarters of a cel sheet) isn't kept. Nothing
+    /// reads a see-through pixel's colour: the images are drawn unpremultiplied (premultiplied as they're drawn), and the
+    /// game-pixel cel, the quantizers and the shadow all go by alpha 0 alone. An overlay's erasing pixels (alpha 1) are
+    /// kept as they are. Returns whether any pixel changed.
+    /// </summary>
+    public static bool Clean(Span<uint> argb, bool tidy)
+    {
+        bool changed = false;
+        for (int i = 0; i < argb.Length; i++)
+        {
+            uint c = argb[i], a = c >> 24;
+            if (tidy)
+            {
+                if (a is > 0 and <= ModSheets.AlphaFloor) a = 0;
+                else if (a is >= ModSheets.AlphaCeiling and < 255) { argb[i] = c | 0xFF000000; changed = true; continue; }
+            }
+            if (a == 0 && c != 0) { argb[i] = 0; changed = true; }
+        }
+        return changed;
+    }
+
+    /// <summary>Packs every folder of <paramref name="mod"/> (<see cref="Folders"/>) with images not packed or an uncleaned pack, several at once.</summary>
     public static Result PackMod(GameMods.Mod mod, IProgress<(int Done, int Total)> progress = null, CancellationToken token = default) =>
         PackMod(mod.Folder, mod.Scale, progress, token);
 
-    /// <summary>Packs every folder of the mod at <paramref name="modFolder"/> (its scale <paramref name="scale"/>) with images not packed, several at once.</summary>
+    /// <summary>
+    /// Packs every folder of the mod at <paramref name="modFolder"/> (its scale <paramref name="scale"/>) with images not
+    /// packed or a pack made before packing cleaned the pixels, several at once.
+    /// </summary>
     public static Result PackMod(string modFolder, int scale, IProgress<(int Done, int Total)> progress = null, CancellationToken token = default) =>
-        Each(modFolder, Folders(modFolder).Where(d => Directory.EnumerateFiles(d, "*.png").Any()).ToList(), dir => Pack(dir, scale), progress, token);
+        Each(modFolder, Folders(modFolder).Where(d => Directory.EnumerateFiles(d, "*.png").Any() ||
+            File.Exists(Path.Combine(d, ModPack.FileName)) && !IsCleaned(d)).ToList(), dir => Pack(dir, scale), progress, token);
 
     /// <summary>Unpacks every packed folder of <paramref name="modFolder"/>, several at once.</summary>
     public static Result UnpackMod(string modFolder, IProgress<(int Done, int Total)> progress = null, CancellationToken token = default) =>
@@ -103,7 +146,8 @@ public static class ModPacker
     /// <summary>
     /// Packs the images of the folder <paramref name="dir"/> (with what its pack already has) into its pack, and takes the
     /// files packed away once the pack reads back the same. <paramref name="modScale"/> is the mod's scale, a lone PNG's.
-    /// A folder whose sheets have problems is left as it is.
+    /// A folder whose sheets have problems is left as it is. The pixels are cleaned as they're packed (<see cref="Clean"/>),
+    /// and so are an older pack's, so packing a folder with only a version 1 pack in it makes the pack smaller.
     /// </summary>
     public static Result Pack(string dir, int modScale)
     {
@@ -118,7 +162,7 @@ public static class ModPacker
         if (sheetFrames.Problems.Count > 0) return new Result(0, 0, 0, 0, [.. sheetFrames.Problems.Select(p => $"{p} (not packed)")]);
         var pictures = layouts.Select(l => l[..^SpriteSheet.LayoutExtension.Length] + ".png").ToHashSet(StringComparer.OrdinalIgnoreCase);
         var loose = Directory.EnumerateFiles(dir, "*.png").Where(f => !pictures.Contains(f)).Order(StringComparer.Ordinal).ToList();
-        if (loose.Count == 0 && layouts.Count == 0) return new Result(0, 0, 0, 0, []);
+        if (loose.Count == 0 && layouts.Count == 0 && old is not { Cleaned: false }) return new Result(0, 0, 0, 0, []);
 
         bool costume = string.Equals(Path.GetFileName(Path.GetDirectoryName(dir)), "costumes", StringComparison.OrdinalIgnoreCase);
         var offsets = costume ? CostumeCelMods.ReadOffsets(dir, null) : null;
@@ -131,25 +175,27 @@ public static class ModPacker
         // what CostumeCelMods.Read works out from its pixels, worked out once here. Many at once: it's the slow part.
         ModPack.Item Make(ModPack.Entry entry, uint[] raw, bool tidy, bool first)
         {
+            Clean(raw, tidy);
             byte[] small = null;
             int smallScale = 0;
             bool over = false;
             if (first && costume && entry.Scale > 1 && entry.Name.StartsWith("cel_", StringComparison.OrdinalIgnoreCase))
             {
                 var argb = (uint[])raw.Clone();
-                if (tidy) ModSheets.TidyAlpha(argb);
                 over = offsets.GetValueOrDefault(Path.GetFileNameWithoutExtension(entry.Name)).OverGame;
                 var erased = over ? ModOverlay.TakeErased(argb) : null;
                 small = ModPack.PackSmall(CostumeCelMods.DownScale(argb, entry.Width, entry.Height, entry.Scale, erased));
                 smallScale = entry.Scale;
             }
-            var pixels = ModPack.PackPixels(raw);
-            if (!ModPack.UnpacksTo(pixels, raw)) throw new InvalidDataException($"{entry.Name} didn't come back the same from LZ4");
+            bool opaque = ModPack.IsOpaque(raw);
+            var pixels = ModPack.PackPixels(raw, opaque);
+            if (!ModPack.UnpacksTo(pixels, raw, opaque)) throw new InvalidDataException($"{entry.Name} didn't come back the same from LZ4");
             var e = new ModPack.Entry
             {
                 Name = entry.Name, Sheet = entry.Sheet, X = entry.X, Y = entry.Y, W = entry.W, H = entry.H, Scale = entry.Scale,
                 Width = entry.Width, Height = entry.Height,
                 SmallVersion = small == null ? 0 : CostumeCelMods.DownScaleVersion, SmallScale = smallScale, SmallOverGame = over,
+                Opaque = opaque,
             };
             return new ModPack.Item(e, pixels, small);
         }
@@ -195,7 +241,8 @@ public static class ModPacker
             items.AddRange(sheetItems);
         }
 
-        // Then what the pack had that the folder hasn't now: a lone image not there again, a sheet not unpacked.
+        // Then what the pack had that the folder hasn't now: a lone image not there again, a sheet not unpacked. An older
+        // pack's pixels are cleaned on the way (its game-pixel cels stay: they come out the same from cleaned pixels).
         if (old != null)
         {
             before += new FileInfo(packFile).Length;
@@ -206,19 +253,41 @@ public static class ModPacker
                     sheetMap[i] = sheets.Count;
                     sheets.Add(old.Sheets[i]);
                 }
+            var kept = new List<(ModPack.Entry Old, int Sheet, bool First)>();
             foreach (var e in old.Entries)
             {
                 int sheet = -1;
                 if (e.FromSheet && !sheetMap.TryGetValue(e.Sheet, out sheet)) continue;
                 if (!e.FromSheet && loose.Any(f => Path.GetFileName(f).Equals(e.Name, StringComparison.OrdinalIgnoreCase))) continue;
-                bool first = names.Add(e.Name);
+                kept.Add((e, sheet, names.Add(e.Name)));
+            }
+            // Many at once: packing cleaned pixels again (LZ4 HC) is the slow part.
+            var keptItems = new ModPack.Item[kept.Count];
+            Parallel.For(0, kept.Count, parallel, i =>
+            {
+                var (e, sheet, first) = kept[i];
+                var stored = ModPack.StoredPixels(e);
+                bool opaque = e.Opaque;
+                if (!old.Cleaned)
+                {
+                    var argb = ModPack.Pixels(e);
+                    bool changed = Clean(argb, e.FromSheet);
+                    opaque = ModPack.IsOpaque(argb);
+                    if (changed || opaque)
+                    {
+                        stored = ModPack.PackPixels(argb, opaque);
+                        if (!ModPack.UnpacksTo(stored, argb, opaque)) throw new InvalidDataException($"{e.Name} didn't come back the same from LZ4");
+                    }
+                }
                 var copy = new ModPack.Entry
                 {
                     Name = e.Name, Sheet = sheet, X = e.X, Y = e.Y, W = e.W, H = e.H, Scale = e.Scale, Width = e.Width, Height = e.Height,
                     SmallVersion = first ? e.SmallVersion : 0, SmallScale = first ? e.SmallScale : 0, SmallOverGame = e.SmallOverGame,
+                    Opaque = opaque,
                 };
-                items.Add(new ModPack.Item(copy, ModPack.StoredPixels(e), first ? ModPack.StoredSmall(e) : null));
-            }
+                keptItems[i] = new ModPack.Item(copy, stored, first ? ModPack.StoredSmall(e) : null);
+            });
+            items.AddRange(keptItems);
         }
 
         // Written beside, read back, then put in place: the files go only once the pack is known good.
