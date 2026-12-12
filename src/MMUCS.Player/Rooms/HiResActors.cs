@@ -26,6 +26,12 @@ public abstract class CelArt
     /// drawn only over its area, whose edges it keeps solid. <paramref name="canvas"/> is what it's drawn on, for how finely to sample it.
     /// </summary>
     public abstract SKShader Shader(SKCanvas canvas, SKMatrix matrix);
+
+    /// <summary>
+    /// Whether its shader drawn through <paramref name="matrix"/> on <paramref name="canvas"/> samples its mipmaps: a shader
+    /// kept from an earlier frame is made again when this changes (the actor scaled, or the mipmaps came up).
+    /// </summary>
+    public virtual bool Mipmapped(SKCanvas canvas, SKMatrix matrix) => false;
 }
 
 /// <summary>A cel's art that's an image (a hi-res PNG), sampled smoothly, from its mipmaps when it's drawn at under half its size.</summary>
@@ -43,12 +49,20 @@ public sealed class ImageCelArt(SKImage image) : CelArt
         canvas.Restore();
     }
 
-    public override SKShader Shader(SKCanvas canvas, SKMatrix matrix)
+    public override bool Mipmapped(SKCanvas canvas, SKMatrix matrix) => Sampling(canvas, matrix).Mipmap != SKMipmapMode.None;
+
+    private SKSamplingOptions Sampling(SKCanvas canvas, SKMatrix matrix)
     {
         canvas.Save();
         canvas.Concat(in matrix);
         var sampling = HiResImage.SamplingOn(canvas, 1, Image);
         canvas.Restore();
+        return sampling;
+    }
+
+    public override SKShader Shader(SKCanvas canvas, SKMatrix matrix)
+    {
+        var sampling = Sampling(canvas, matrix);
         // Clamped, not see-through outside: smooth sampling (and the mipmaps under half size) would fade its edge rows into
         // nothing, and where two cels meet (Guybrush's head on his body, cannon's gunner pieces) the room showed between them.
         return Image.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, sampling, matrix);
@@ -138,11 +152,31 @@ half4 main(float2 p) {
     private static readonly SKSamplingOptions Nearest = new(SKFilterMode.Nearest, SKMipmapMode.None);
     private static readonly SKPaint PunchOut = new() { BlendMode = SKBlendMode.DstOut };
 
-    /// <summary>The cels' pictures (to send to the GPU before they're drawn, <see cref="GpuUploads"/>).</summary>
-    public IEnumerable<SKImage> Pictures() => Steps.Select(s => (s.Art as ImageCelArt)?.Image).Where(i => i != null);
+    /// <summary>The cels' pictures (to send to the GPU before they're drawn, <see cref="GpuUploads"/>): made once, as the game view looks at them each capture.</summary>
+    public SKImage[] Pictures() => _pictures ??= [.. Steps.Select(s => (s.Art as ImageCelArt)?.Image).Where(i => i != null)];
+
+    private SKImage[] _pictures;
+
+    /// <summary>
+    /// The steps' shaders as last drawn, kept while the colours they were tinted to (the strips) are the same ones and each
+    /// step's sampling hasn't changed: made each draw, a frame's cels made a shader builder, its children, a paint and their
+    /// handles each time, the most of what a room settled allocated. Drawn under its lock (the render thread, and a
+    /// thumbnail's on a worker); a shader made again frees the one it replaces (a draw recorded with it holds its own).
+    /// </summary>
+    private sealed class Drawn
+    {
+        public SKImage Palette, Fade;
+        public SKShader[] Shaders;
+        public bool[] Mipmapped;
+        public readonly SKPaint Fill = new();
+    }
+
+    private readonly Drawn _drawn = new();
 
     /// <summary>Whether a step has a shadow of its own (<see cref="DrawShadow"/>).</summary>
-    public bool HasShadow => Steps.Any(s => s.Shadow != null);
+    public bool HasShadow => _hasShadow ??= Steps.Any(s => s.Shadow != null); // asked each draw
+
+    private bool? _hasShadow;
 
     /// <summary>The picture's pixels the steps are in.</summary>
     private SKRect Picture => new(0, 0, Indices.Width, Indices.Height);
@@ -154,24 +188,42 @@ half4 main(float2 p) {
     /// </summary>
     public void Draw(SKCanvas canvas, SKRect bounds, SKImage palette, SKPaint paint = null, SKImage fade = null)
     {
-        canvas.Save();
-        ToPicture(canvas, bounds);
-        canvas.SaveLayer(Picture, paint);
-        foreach (var step in Steps)
+        var drawn = _drawn;
+        lock (drawn)
         {
-            if (step.Art == null)
+            if (drawn.Shaders == null || !ReferenceEquals(drawn.Palette, palette) || !ReferenceEquals(drawn.Fade, fade))
             {
-                canvas.DrawImage(step.Punch, Picture, Nearest, PunchOut);
-                continue;
+                if (drawn.Shaders != null) foreach (var old in drawn.Shaders) old?.Dispose();
+                drawn.Shaders = new SKShader[Steps.Count];
+                drawn.Mipmapped = new bool[Steps.Count];
+                (drawn.Palette, drawn.Fade) = (palette, fade);
             }
-            // Tinted takes the art's shader (and disposes it); without the effect, the art untinted.
-            var shader = (palette == null ? null : Tinted(step.Art.Shader(canvas, step.Matrix), palette, fade)) ?? step.Art.Shader(canvas, step.Matrix);
-            using (shader)
-            using (var fill = new SKPaint { Shader = shader })
-                canvas.DrawRect(step.Area, fill);
+            canvas.Save();
+            ToPicture(canvas, bounds);
+            canvas.SaveLayer(Picture, paint);
+            for (int i = 0; i < Steps.Count; i++)
+            {
+                var step = Steps[i];
+                if (step.Art == null)
+                {
+                    canvas.DrawImage(step.Punch, Picture, Nearest, PunchOut);
+                    continue;
+                }
+                bool mipmapped = step.Art.Mipmapped(canvas, step.Matrix);
+                if (drawn.Shaders[i] == null || drawn.Mipmapped[i] != mipmapped)
+                {
+                    drawn.Shaders[i]?.Dispose();
+                    // Tinted takes the art's shader (and disposes it); without the effect, the art untinted.
+                    drawn.Shaders[i] = (palette == null ? null : Tinted(step.Art.Shader(canvas, step.Matrix), palette, fade)) ?? step.Art.Shader(canvas, step.Matrix);
+                    drawn.Mipmapped[i] = mipmapped;
+                }
+                drawn.Fill.Shader = drawn.Shaders[i];
+                canvas.DrawRect(step.Area, drawn.Fill);
+            }
+            drawn.Fill.Shader = null;
+            canvas.Restore();
+            canvas.Restore();
         }
-        canvas.Restore();
-        canvas.Restore();
     }
 
     /// <summary>Draws the steps' own shadows over <paramref name="bounds"/> with <paramref name="paint"/> (the frame's shadow blend).</summary>

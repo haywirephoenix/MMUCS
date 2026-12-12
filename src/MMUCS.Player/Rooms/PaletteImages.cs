@@ -101,6 +101,53 @@ half4 main(float2 p) {
             canvas.DrawImage(indices, dest, sampling, paint);
             return;
         }
+        bool smooth = sampling.Filter == SKFilterMode.Linear;
+        var kept = Shaders.GetValue(indices, static _ => new Kept());
+        // The shader works in the index image's pixels; the canvas puts them over dest.
+        canvas.Save();
+        canvas.Translate(dest.Left, dest.Top);
+        canvas.Scale(dest.Width / indices.Width, dest.Height / indices.Height);
+        lock (kept)
+        {
+            if (kept.Shader == null || !ReferenceEquals(kept.Palette, palette) || kept.Smooth != smooth)
+            {
+                kept.Shader?.Dispose(); // a draw recorded with it holds its own
+                kept.Shader = Make(effect, indices, palette, smooth);
+                (kept.Palette, kept.Smooth) = (palette, smooth);
+            }
+            if (paint == null)
+            {
+                kept.Fill.Shader = kept.Shader;
+                canvas.DrawRect(new SKRect(0, 0, indices.Width, indices.Height), kept.Fill);
+                kept.Fill.Shader = null;
+            }
+            else
+            {
+                using var draw = paint.Clone();
+                draw.Shader = kept.Shader;
+                canvas.DrawRect(new SKRect(0, 0, indices.Width, indices.Height), draw);
+            }
+        }
+        canvas.Restore();
+    }
+
+    /// <summary>
+    /// An index image's shader as last drawn, kept while it's drawn in the same strip and sampling (a palette change makes a
+    /// new strip, so a fade makes it again each frame, a still room never): made each draw, every index image drawn made a
+    /// shader builder, its children, a paint and their handles each frame. Used under its lock.
+    /// </summary>
+    private sealed class Kept
+    {
+        public SKImage Palette;
+        public bool Smooth;
+        public SKShader Shader;
+        public readonly SKPaint Fill = new();
+    }
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<SKImage, Kept> Shaders = new();
+
+    private static SKShader Make(SKRuntimeEffect effect, SKImage indices, SKImage palette, bool smooth)
+    {
         // Not disposed: disposing a builder disposes its effect, which is shared. What it made is freed here.
         var builder = new SKRuntimeShaderBuilder(effect);
         using var indexShader = indices.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, Nearest);
@@ -108,16 +155,8 @@ half4 main(float2 p) {
         builder.Children["indices"] = indexShader;
         builder.Children["palette"] = paletteShader;
         builder.Uniforms["size"] = new[] { (float)indices.Width, indices.Height };
-        builder.Uniforms["smooth"] = sampling.Filter == SKFilterMode.Linear ? 1f : 0f;
-        using var shader = builder.Build();
-        // The shader works in the index image's pixels; the canvas puts them over dest.
-        canvas.Save();
-        canvas.Translate(dest.Left, dest.Top);
-        canvas.Scale(dest.Width / indices.Width, dest.Height / indices.Height);
-        using var draw = paint?.Clone() ?? new SKPaint();
-        draw.Shader = shader;
-        canvas.DrawRect(new SKRect(0, 0, indices.Width, indices.Height), draw);
-        canvas.Restore();
+        builder.Uniforms["smooth"] = smooth ? 1f : 0f;
+        return builder.Build();
     }
 
     /// <summary>An index image coloured in the palette it was last drawn in on the CPU, kept while the index image lives.</summary>

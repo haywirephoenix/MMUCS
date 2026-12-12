@@ -54,9 +54,14 @@ public sealed record HiResImage(SKImage Image, float X, float Y, float Width, fl
             canvas.DrawImage(Image, bounds, mipmaps ? Mipmapped : Sampling);
             return;
         }
-        using var paint = new SKPaint { Shader = tinted, IsAntialias = false };
+        // This thread's paint (drawn every frame: one each time made a paint and its handle).
+        var paint = _paint ??= new SKPaint { IsAntialias = false };
+        paint.Shader = tinted;
         canvas.DrawRect(bounds, paint);
+        paint.Shader = null;
     }
+
+    [ThreadStatic] private static SKPaint _paint;
 }
 
 /// <summary>
@@ -80,6 +85,7 @@ public static class HiResImages
     private sealed class Entry
     {
         public string Key, Folder;
+        public string Stat; // the file its time is looked at in (ModSheets.WrittenFile), found once
         public DateTime Written;
         public SKImage Image;
         public long Bytes, Checked;
@@ -389,6 +395,7 @@ public static class HiResImages
     {
         image = null;
         LinkedListNode<Entry> node;
+        string stat;
         lock (Kept)
         {
             if (!ByKey.TryGetValue(key, out node)) return false;
@@ -398,9 +405,10 @@ public static class HiResImages
                 image = node.Value.Image;
                 return true;
             }
+            stat = node.Value.Stat;
         }
         DateTime written;
-        try { written = ModSheets.Written(file); }
+        try { written = WrittenNow(stat); }
         catch (IOException) { return false; }
         lock (Kept)
         {
@@ -411,6 +419,26 @@ public static class HiResImages
             return true;
         }
     }
+
+    /// <summary>
+    /// <paramref name="path"/>'s time, looked at no more than every <see cref="Recheck"/> (a pack holds a costume's hundreds of
+    /// cels: each cel looked again at its file made garbage, and the same file's time hundreds of times every 2 s).
+    /// </summary>
+    private static DateTime WrittenNow(string path)
+    {
+        lock (Stamps)
+            if (Stamps.TryGetValue(path, out var stamp) && System.Diagnostics.Stopwatch.GetElapsedTime(stamp.Checked) < Recheck)
+                return stamp.Written;
+        var written = File.GetLastWriteTimeUtc(path);
+        lock (Stamps)
+        {
+            if (Stamps.Count > 4096) Stamps.Clear();
+            Stamps[path] = (System.Diagnostics.Stopwatch.GetTimestamp(), written);
+        }
+        return written;
+    }
+
+    private static readonly Dictionary<string, (long Checked, DateTime Written)> Stamps = new(StringComparer.Ordinal);
 
     private static void Touch(LinkedListNode<Entry> node)
     {
@@ -424,7 +452,8 @@ public static class HiResImages
     {
         if (TryKept(key, file, out var kept)) return kept;
         DateTime written;
-        try { written = ModSheets.Written(file); }
+        string stat;
+        try { written = WrittenNow(stat = ModSheets.WrittenFile(file)); }
         catch (IOException) { return null; }
         SKImage image = null;
         try { image = load(); }
@@ -443,7 +472,7 @@ public static class HiResImages
             }
             var entry = new Entry
             {
-                Key = key, Folder = Path.GetDirectoryName(file), Written = written, Image = image, Bytes = (long)image.Width * image.Height * 4,
+                Key = key, Folder = Path.GetDirectoryName(file), Stat = stat, Written = written, Image = image, Bytes = (long)image.Width * image.Height * 4,
                 Checked = System.Diagnostics.Stopwatch.GetTimestamp(),
             };
             ByKey[key] = Kept.AddFirst(entry);

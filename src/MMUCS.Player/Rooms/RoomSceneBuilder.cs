@@ -226,21 +226,14 @@ public static class RoomSceneBuilder
         bool renderMissing = true)
     {
         if (indexed) screen = PaletteImages.IndexScreen;
-        if (frames != null)
-        {
-            // Rendered on a worker after the engine has moved on: the tables as they are now, not as it leaves them.
-            shadowFactors = shadowFactors?.ToArray();
-            shadowGains = shadowGains?.ToArray();
-        }
         var list = new List<SceneActor>(pictures.Count);
         for (int i = 0; i < pictures.Count; i++)
         {
             var p = pictures[i];
-            string key = p.ShadowMode == 3 && shadowFactors != null
-                ? p.Key + ":" + Convert.ToHexString(shadowFactors) + (shadowGains == null ? "" : ":" + Convert.ToHexString(shadowGains)) : p.Key;
-            // fullSize (a debug view): rendered at 100% and scaled as it's drawn, without the engine's scale table's skipped rows.
+            // fullSize (smooth scaling): rendered at 100% and scaled as it's drawn, without the engine's scale table's skipped rows.
+            // The key's suffix made once for the tables as they are, the key once for the picture (not each capture).
+            string key = p.KeyWith(p.ShadowMode == 3 && shadowFactors != null ? ShadowSuffix(shadowFactors, shadowGains, fullSize) : fullSize ? ":full" : null);
             int renderScale = fullSize ? 255 : p.Scale;
-            if (fullSize) key += ":full";
             var data = p.Costume.Data;
             bool hiRes = indexed && data.ModCels != null;
             ActorImage image = null;
@@ -269,19 +262,17 @@ public static class RoomSceneBuilder
                 }
                 if (image == null && !Kept(key, out image))
                 {
-                    bool withHiRes = hiRes;
-                    ActorImage Render() => RenderActor(p, data, renderScale, screen, shadowFactors, shadowGains, withHiRes);
                     if (frames?.StandIn(p.Actor, p.Costume.Number) is { } last)
                     {
                         // On a worker; meanwhile the actor's last frame where it is now.
-                        frames.Render(key, Render);
+                        frames.Render(key, Renderer(p, data, renderScale, screen, shadowFactors, shadowGains, hiRes));
                         (image, standIn) = (last, true);
                         trace?.Invoke(p.Actor, $"costume {p.Costume.Number}: rendering, last frame (at {p.X},{p.Y} from {p.FromX},{p.FromY}, scale {p.Scale}, origin {last.OriginX},{last.OriginY})");
                     }
                     else if (!renderMissing && frames != null)
                     {
                         // A room held black as it's entered: on a worker too, the room held till it's in (counted in loading).
-                        frames.Render(key, Render);
+                        frames.Render(key, Renderer(p, data, renderScale, screen, shadowFactors, shadowGains, hiRes));
                         if (loading != null) loading.Value++;
                         trace?.Invoke(p.Actor, $"costume {p.Costume.Number}: rendering, room held");
                         continue;
@@ -289,7 +280,7 @@ public static class RoomSceneBuilder
                     else
                     {
                         // Nothing to stand in (an actor just shown, or long in a costume just put on): rendered here, never left out.
-                        image = Render();
+                        image = RenderActor(p, data, renderScale, screen, shadowFactors, shadowGains, hiRes);
                         if (frames != null) frames.Add(key, image);
                         else cache?[key] = image;
                         if (frames != null) trace?.Invoke(p.Actor, $"costume {p.Costume.Number}: rendered in the capture");
@@ -334,6 +325,36 @@ public static class RoomSceneBuilder
             image = null;
             return frames != null ? frames.TryGet(key, out image) : cache != null && cache.TryGetValue(key, out image);
         }
+    }
+
+    /// <summary>
+    /// The key suffix for a frame drawn in the shadow tables <paramref name="factors"/> and <paramref name="gains"/> (the same
+    /// string while they're the same, so a picture's key made with it is kept: <see cref="ActorPicture.KeyWith"/>).
+    /// </summary>
+    private static string ShadowSuffix(byte[] factors, byte[] gains, bool fullSize)
+    {
+        var kept = _shadowSuffix;
+        if (kept == null || !factors.AsSpan().SequenceEqual(kept.Factors) || !(gains ?? []).AsSpan().SequenceEqual(kept.Gains))
+        {
+            string suffix = ":" + Convert.ToHexString(factors) + (gains == null ? "" : ":" + Convert.ToHexString(gains));
+            _shadowSuffix = kept = new ShadowKeys([.. factors], gains == null ? [] : [.. gains], suffix, suffix + ":full");
+        }
+        return fullSize ? kept.FullSize : kept.Suffix;
+    }
+
+    private sealed record ShadowKeys(byte[] Factors, byte[] Gains, string Suffix, string FullSize);
+
+    [ThreadStatic] private static ShadowKeys _shadowSuffix;
+
+    /// <summary>
+    /// <see cref="RenderActor"/> to run on a worker after the engine has moved on: with the shadow tables as they are now,
+    /// not as it leaves them. A closure made only for a frame to render (a local function capturing the loop's variables
+    /// made one for every actor every capture).
+    /// </summary>
+    private static Func<ActorImage> Renderer(ActorPicture p, AkosData data, int scale, byte[] screen, byte[] shadowFactors, byte[] shadowGains, bool hiRes)
+    {
+        var (factors, gains) = (shadowFactors?.ToArray(), shadowGains?.ToArray());
+        return () => RenderActor(p, data, scale, screen, factors, gains, hiRes);
     }
 
     /// <summary>An actor's frame rendered (in indices for a scene with a palette), with its shadow and light layers and its hi-res cels' layer; null when it draws nothing.</summary>

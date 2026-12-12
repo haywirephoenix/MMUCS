@@ -129,7 +129,8 @@ public sealed class GameFrame
 
     private void Render(SKCanvas canvas, SKRect viewport, bool cursor)
     {
-        using var paint = new SKPaint { IsAntialias = false };
+        // This thread's paint, as a frame is drawn on the render thread many times a second.
+        var paint = _paint ??= new SKPaint { IsAntialias = false };
         paint.Color = Letterbox;
         canvas.DrawRect(viewport, paint);
         var picture = GameView.PictureRect(viewport);
@@ -219,6 +220,8 @@ public sealed class GameFrame
         if (cursor && Cursor is { } pointer) canvas.DrawImage(pointer.Image, Rect(pointer.Bounds), sampling);
         canvas.Restore();
     }
+
+    [ThreadStatic] private static SKPaint _paint;
 
     /// <summary>Cuts what's drawn next to where the room's background covers (black beyond it, as the letterbox is).</summary>
     private static void ClipToBackground(SKCanvas canvas, RoomScene room)

@@ -356,12 +356,15 @@ public sealed class ScriptedView
     private static bool ActorsNotUploaded(RoomScene scene, RoomScene upper)
     {
         if (!GpuUploads.Active) return false;
+        return NotUploaded(scene?.Actors) | NotUploaded(upper?.Actors);
+    }
+
+    private static bool NotUploaded(IReadOnlyList<SceneActor> actors)
+    {
         bool waiting = false;
-        foreach (var actors in new[] { scene?.Actors, upper?.Actors })
-            if (actors != null)
-                foreach (var a in actors)
-                    if (a.HiRes != null)
-                        foreach (var picture in a.HiRes.Pictures()) waiting |= !GpuUploads.IsUp(picture);
+        for (int i = 0; actors != null && i < actors.Count; i++)
+            if (actors[i].HiRes is { } hiRes)
+                foreach (var picture in hiRes.Pictures()) waiting |= !GpuUploads.IsUp(picture);
         return waiting;
     }
 
@@ -491,32 +494,40 @@ public sealed class ScriptedView
     private void WarmCostumes()
     {
         ProtectCostumes();
-        foreach (var pictures in new[] { Game.Vm.Actors.Pictures, Game.Vm.Actors.UpperPictures })
-            foreach (var p in pictures)
-            {
-                if (p.Costume is not { ModsPending: false, Data.ModCels: { } cels } costume) continue;
-                if (_warmed.Add((costume.Number, -1)))
-                {
-                    long bytes = 0;
-                    foreach (var cel in cels.Values)
-                        if (cel.HiRes is { } h) bytes += (long)h.Width * h.Height * h.Scale * h.Scale * 4;
-                    if (bytes > 0 && bytes <= HiResImages.MaxBytes / 4)
-                        foreach (var cel in cels.Values)
-                            if (cel.HiRes != null) HiResImages.Want(cel.HiRes, warm: true);
-                }
-                // The cels numbered near those on show: loaded if they aren't, and sent to the GPU once they are (only these: a
-                // room's preloaded cels are more than its texture cache holds), so an animation's next cel is up before it's drawn.
-                foreach (var placed in p.Frame?.Cels ?? [])
-                    for (int n = placed.Cel - WarmAround; n <= placed.Cel + WarmAround; n++)
-                    {
-                        if (!cels.TryGetValue(n, out var cel) || cel.HiRes == null) continue;
-                        if (HiResImages.TryCel(cel.HiRes, out var image, warm: true) && image != null && GpuUploads.Active) GpuUploads.Want(image);
-                    }
-            }
+        Warm(Game.Vm.Actors.Pictures);
+        Warm(Game.Vm.Actors.UpperPictures);
         if (_warmed.Count > 20000) _warmed.Clear();
     }
 
+    /// <summary><see cref="WarmCostumes"/> for one list of pictures (walked by index: each capture, a foreach over the list made garbage).</summary>
+    private void Warm(IReadOnlyList<ActorPicture> pictures)
+    {
+        for (int i = 0; i < pictures.Count; i++)
+        {
+            var p = pictures[i];
+            if (p.Costume is not { ModsPending: false, Data.ModCels: { } cels } costume) continue;
+            if (_warmed.Add((costume.Number, -1)))
+            {
+                long bytes = 0;
+                foreach (var cel in cels.Values)
+                    if (cel.HiRes is { } h) bytes += (long)h.Width * h.Height * h.Scale * h.Scale * 4;
+                if (bytes > 0 && bytes <= HiResImages.MaxBytes / 4)
+                    foreach (var cel in cels.Values)
+                        if (cel.HiRes != null) HiResImages.Want(cel.HiRes, warm: true);
+            }
+            // The cels numbered near those on show: loaded if they aren't, and sent to the GPU once they are (only these: a
+            // room's preloaded cels are more than its texture cache holds), so an animation's next cel is up before it's drawn.
+            foreach (var placed in p.Frame?.Cels ?? [])
+                for (int n = placed.Cel - WarmAround; n <= placed.Cel + WarmAround; n++)
+                {
+                    if (!cels.TryGetValue(n, out var cel) || cel.HiRes == null) continue;
+                    if (HiResImages.TryCel(cel.HiRes, out var image, warm: true) && image != null && GpuUploads.Active) GpuUploads.Want(image);
+                }
+        }
+    }
+
     private readonly HashSet<int> _protectedCostumes = [];
+    private readonly HashSet<int> _protectNow = []; // ProtectCostumes's costumes, made again each capture in the same set
     private int _protectRetry; // captures until costumes whose mods weren't in yet are looked at again (0: none waiting)
 
     /// <summary>
@@ -528,9 +539,11 @@ public sealed class ScriptedView
         var vm = Game.Vm;
         var store = Game.Scripts;
         if (store?.CostumeMods is not { Mods.Count: > 0 }) return;
-        var now = new HashSet<int>(vm.State.LockedCostumes);
-        foreach (var p in vm.Actors.Pictures) if (p.Costume is { } c) now.Add(c.Number);
-        foreach (var p in vm.Actors.UpperPictures) if (p.Costume is { } c) now.Add(c.Number);
+        var now = _protectNow;
+        now.Clear();
+        foreach (int n in vm.State.LockedCostumes) now.Add(n);
+        for (int i = 0; i < vm.Actors.Pictures.Count; i++) if (vm.Actors.Pictures[i].Costume is { } c) now.Add(c.Number);
+        for (int i = 0; i < vm.Actors.UpperPictures.Count; i++) if (vm.Actors.UpperPictures[i].Costume is { } c) now.Add(c.Number);
         if (now.SetEquals(_protectedCostumes) && (_protectRetry == 0 || --_protectRetry > 0)) return;
         var folders = new List<string>();
         var known = new HashSet<int>();
@@ -601,16 +614,33 @@ public sealed class ScriptedView
         finally { _decoding = false; }
     }
 
+    // The objects drawn (and their states) at the last capture and this one, and the scene key they made: a capture whose
+    // objects are as they were makes nothing (the key, a string of them all, was made every capture).
+    private List<(int Id, int State)> _drawnNow = [], _drawnLast = [];
+    private int _drawnRoom;
+    private string _drawnKey;
+
     /// <summary>Starts a new scene when the room, or a drawn object or its image, changed.</summary>
     private void UpdateScene()
     {
         var vm = Game.Vm;
         int room = vm.CurrentRoom;
         if (room == 0) return;
+        _drawnNow.Clear();
+        var objects = vm.RoomObjects;
+        for (int i = 0; i < objects.Count; i++)
+        {
+            int id = objects[i].Id;
+            if (vm.IsDrawn(id)) _drawnNow.Add((id, vm.LocalState(id)));
+        }
+        if (room == _drawnRoom && _drawnKey != null && (_drawnKey == _sceneKey || _drawnKey == _pendingKey) &&
+            System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_drawnNow).SequenceEqual(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_drawnLast)))
+            return;
         var drawn = new Dictionary<int, int>();
-        foreach (var o in vm.RoomObjects)
-            if (vm.IsDrawn(o.Id)) drawn[o.Id] = vm.LocalState(o.Id);
+        foreach (var (id, state) in _drawnNow) drawn[id] = state;
         string key = room + ":" + string.Join(",", drawn.Select(kv => $"{kv.Key}/{kv.Value}"));
+        (_drawnRoom, _drawnKey) = (room, key);
+        (_drawnLast, _drawnNow) = (_drawnNow, _drawnLast);
         if (key == _sceneKey || key == _pendingKey) return;
         if (RoomModelOf(room) is not { } model) return;
 

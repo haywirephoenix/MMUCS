@@ -101,9 +101,23 @@ public sealed class RoomScene
             if (o.HiRes != null) o.HiRes.Draw(canvas);
             else if (o.Image != null) DrawImage(canvas, o.Image, SKRect.Create(o.X, o.Y, o.Image.Width, o.Image.Height), sampling, Palette);
         beforeActors?.Invoke(canvas);
-        foreach (var a in Ordered(Actors))
-            DrawActor(canvas, a, Mask(a.ZPlane), sampling, cutColor, Palette, Fade);
+        // In draw order, sorted into this thread's list (drawn every frame: Ordered's sort made a few objects each time).
+        var ordered = _ordered ??= new List<SceneActor>();
+        ordered.Clear();
+        for (int i = 0; i < Actors.Count; i++)
+        {
+            var a = Actors[i];
+            if (a?.Image == null) continue;
+            // Insertion, after any equal: stable, as OrderBy is (a handful of actors).
+            int at = ordered.Count;
+            while (at > 0 && (ordered[at - 1].Depth > a.Depth || ordered[at - 1].Depth == a.Depth && ordered[at - 1].Actor > a.Actor)) at--;
+            ordered.Insert(at, a);
+        }
+        foreach (var a in ordered) DrawActor(canvas, a, Mask(a.ZPlane), sampling, cutColor, Palette, Fade);
+        ordered.Clear(); // lets go of the frame's actors
     }
+
+    [ThreadStatic] private static List<SceneActor> _ordered;
 
     /// <summary>An image over <paramref name="bounds"/>: in colour, or an index image in <paramref name="palette"/>'s colours.</summary>
     private static void DrawImage(SKCanvas canvas, SKImage image, SKRect bounds, SKSamplingOptions sampling, SKImage palette, SKPaint paint = null)
@@ -169,15 +183,19 @@ public sealed class RoomScene
         canvas.Restore();
         // The shade (the hi-res cels' own with it), cut by the same plane, multiplied onto what's under it (the actor
         // included); then the light.
-        foreach (var (layer, blend, hiRes) in new[] { (a.Shadow, Multiply, a.HiRes is { HasShadow: true }), (a.Light, Dodge, false) })
-        {
-            if (layer == null && !hiRes) continue;
-            canvas.SaveLayer(bounds, blend);
-            if (layer != null) canvas.DrawImage(layer, bounds, sampling);
-            if (hiRes) a.HiRes.DrawShadow(canvas, bounds, null);
-            canvas.DrawImage(mask, 0, 0, MaskOut);
-            canvas.Restore();
-        }
+        Cut(canvas, a.Shadow, Multiply, a.HiRes is { HasShadow: true } ? a.HiRes : null, bounds, mask, sampling);
+        Cut(canvas, a.Light, Dodge, null, bounds, mask, sampling);
+    }
+
+    /// <summary>A shade or light <paramref name="layer"/> (and <paramref name="hiRes"/>'s own shadows) cut by <paramref name="mask"/>, blended with <paramref name="blend"/>.</summary>
+    private static void Cut(SKCanvas canvas, SKImage layer, SKPaint blend, HiResActor hiRes, SKRect bounds, SKImage mask, SKSamplingOptions sampling)
+    {
+        if (layer == null && hiRes == null) return;
+        canvas.SaveLayer(bounds, blend);
+        if (layer != null) canvas.DrawImage(layer, bounds, sampling);
+        hiRes?.DrawShadow(canvas, bounds, null);
+        canvas.DrawImage(mask, 0, 0, MaskOut);
+        canvas.Restore();
     }
 
     /// <summary>The cuts made of an image, by where it stood and the mask: an actor standing still is cut once.</summary>
