@@ -244,16 +244,20 @@ public sealed class ScriptedView
         _actorsWaiting = loading.Value > 0 | _actorFrames.TakeStandIns() > 0;
         if (_actorsWaiting && System.Threading.Volatile.Read(ref _arrived) == 1) CelLoaded(); // one came in while this capture drew
         bool actors = loading.Value > 0 | ActorsNotUploaded(room, upper);
+        // A room entered between frames (the console) has no actors yet if its entry put them on in a script it started: shown
+        // before its first frame (its scene built in time, its mods read cold), it showed bare and its preload found nothing on
+        // show. Paused, it's shown as it is.
+        bool entering = game.IsPlaying && game.Loop?.RoomJustEntered == true;
         // An actor that's just put on a costume whose frame is on its way: the whole last frame is held (up to
         // ActorFrames.MaxSwitchSeconds), as the scripts change the scene round it with the costume.
         bool switching = _actorFrames.TakeSwitches() > 0;
-        bool settling = page || (!sameRoom && actors) || (sameRoom && switching);
+        bool settling = page || (!sameRoom && (actors || entering)) || (sameRoom && switching);
         Settling(settling);
         if (settling)
         {
             double waited = System.Diagnostics.Stopwatch.GetElapsedTime(_settlingSince).TotalSeconds;
             if (waited < (sameRoom ? HoldSeconds : NewRoomSeconds))
-                return sameRoom ? Traced(Held(), $"held: {(pending ? "scene building " : "")}{(page ? "page " : "")}{(switching ? "costume switch " : "")}") : Traced(Black(), $"black: new room{(page ? ", page" : "")}{(actors ? ", actors" : "")}");
+                return sameRoom ? Traced(Held(), $"held: {(pending ? "scene building " : "")}{(page ? "page " : "")}{(switching ? "costume switch " : "")}") : Traced(Black(), $"black: new room{(page ? ", page" : "")}{(actors ? ", actors" : "")}{(entering ? ", entering" : "")}");
             if (!sameRoom && !_toldNewRoom)
             {
                 _toldNewRoom = true;
