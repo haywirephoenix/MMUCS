@@ -122,6 +122,31 @@ public class ModPackTests : IDisposable
     }
 
     [Fact]
+    public void A_rooms_background_is_packed_in_its_folder_and_its_picture_unpacked_from_there_the_same()
+    {
+        string room = Path.Combine(_dir, "rooms", "015_town"), file = Path.Combine(room, ModPacker.BackgroundFile);
+        Png(file, 64, 24, (x, y) => Pattern(x, y, 3));
+        var png = Images(room, ModPacker.BackgroundFile)[ModPacker.BackgroundFile];
+        Assert.Contains(room, ModPacker.Folders(_dir));
+
+        ModPacker.PackMod(_dir, 4);
+
+        Assert.False(File.Exists(file));
+        Assert.True(File.Exists(Path.Combine(room, ModPack.FileName)));
+        Assert.True(ModSheets.Exists(file)); // as HiResMods.Background finds it
+        var picture = HiResImages.Get(file);
+        Assert.NotNull(picture);
+        var argb = new uint[64 * 24];
+        var pinned = System.Runtime.InteropServices.GCHandle.Alloc(argb, System.Runtime.InteropServices.GCHandleType.Pinned);
+        try
+        {
+            Assert.True(picture.ReadPixels(new SkiaSharp.SKImageInfo(64, 24, SkiaSharp.SKColorType.Bgra8888, SkiaSharp.SKAlphaType.Unpremul), pinned.AddrOfPinnedObject(), 64 * 4));
+        }
+        finally { pinned.Free(); }
+        Assert.Equal(png.Argb, argb);
+    }
+
+    [Fact]
     public void A_file_put_in_a_packed_folder_comes_first_and_packing_again_takes_it_in()
     {
         string dir = Costume();
