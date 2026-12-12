@@ -26,8 +26,9 @@ public static partial class ModPacker
     /// Copies the hi-res mod at <paramref name="source"/> into <paramref name="dest"/> (made; it mustn't hold anything) at
     /// the lower <paramref name="scale"/> (one of <see cref="LowerScales"/>), called <paramref name="name"/>: every picture
     /// halved as the game view halves a smaller cel (<see cref="Halving.Halve"/>: alpha-weighted, so an upscale's colour under
-    /// see-through pixels doesn't bleed in), its game-pixel cel worked out again at the new scale, and packed (version 2);
-    /// the rest of the mod copied as it is, and its mod.json given the new scale and name, turned on. The source is only read.
+    /// see-through pixels doesn't bleed in), its game-pixel cel the one its full-size pixels work out to (so the copy reads
+    /// in game pixels as the original does), and packed (version 2); the rest of the mod copied as it is, and its mod.json
+    /// given the new scale and name, turned on. The source is only read.
     /// A smaller copy for smaller screens: a 2× copy of a 4× mod is a quarter of its pixels, so it unpacks four times faster.
     /// An overlay's erasing pixels stay erasing where they were at least half of the pixels halved together.
     /// </summary>
@@ -64,7 +65,7 @@ public static partial class ModPacker
         GameMods.WriteEdited(Path.Combine(dest, "mod.json"), json);
 
         return Each(dest, [.. pictureFolders.Select(rel => Path.Combine(dest, rel))],
-            dir => RescaleFolder(Path.Combine(source, Path.GetRelativePath(dest, dir)), dir, levels, scale), progress, token);
+            dir => RescaleFolder(Path.Combine(source, Path.GetRelativePath(dest, dir)), dir, levels, from), progress, token);
     }
 
     /// <summary>A folder's picture: its pack, a PNG, or a sheet's layout (what <see cref="Pack"/> takes in).</summary>
@@ -77,83 +78,121 @@ public static partial class ModPacker
     }
 
     /// <summary>
-    /// The pictures of <paramref name="src"/> halved <paramref name="levels"/> times into <paramref name="dst"/> (whose other
-    /// files are there already): its pack's images straight into a new pack, its PNGs and sheets as files that
-    /// <see cref="Pack"/> then takes in, so they still come before the pack's, as they did.
+    /// The pictures of <paramref name="src"/> (a mod at <paramref name="modScale"/>) halved <paramref name="levels"/> times into
+    /// a new pack in <paramref name="dst"/> (whose other files are there already), in <see cref="Pack"/>'s order so the same
+    /// image wins: its own PNGs, then its sheets', then what its pack has that those don't replace. A hi-res cel keeps the
+    /// game-pixel cel its full-size pixels work out to (game pixels don't change with the scale): worked out again from
+    /// halved pixels, an opaque outline softened at a silhouette's edge read as the export's shadow (dark and part
+    /// see-through), so outline blocks turned into shadow or see-through and dark pixels left the colours' average
+    /// (costume 154's hands came out another colour). A folder whose sheets have problems is left out of the copy.
     /// </summary>
-    private static Result RescaleFolder(string src, string dst, int levels, int scale)
+    private static Result RescaleFolder(string src, string dst, int levels, int modScale)
     {
         int f = 1 << levels;
+        var sheetProblems = ModSheets.In(src).Problems;
+        if (sheetProblems.Count > 0) return new Result(0, 0, 0, 0, [.. sheetProblems.Select(p => $"{p} (its pictures weren't copied)")]);
         long before = 0;
-        int images = 0;
         bool costume = string.Equals(Path.GetFileName(Path.GetDirectoryName(dst)), "costumes", StringComparison.OrdinalIgnoreCase);
         var offsets = costume ? CostumeCelMods.ReadOffsets(dst, null) : null;
+        var parallel = new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) };
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var sheets = new List<ModPack.Sheet>();
+        var items = new List<ModPack.Item>();
 
-        // The pack's images, halved.
+        // An image at its own scale, halved; one at a scale this doesn't halve to a whole one is packed as it is.
+        ModPack.Item Halve(ModPack.Entry entry, uint[] argb, bool tidy, bool first)
+        {
+            if (entry.Scale % f != 0) return Make(entry, argb, tidy, first, costume, offsets);
+            var (halved, w, h) = Halved((uint[])argb.Clone(), entry.Width, entry.Height, levels);
+            var copy = new ModPack.Entry
+            {
+                Name = entry.Name, Sheet = entry.Sheet, X = entry.X, Y = entry.Y, W = entry.W, H = entry.H, Scale = entry.Scale / f,
+                Width = w, Height = h,
+            };
+            return Make(copy, halved, tidy, first, costume, offsets, (argb, entry.Width, entry.Height, entry.Scale));
+        }
+
+        var layouts = Directory.EnumerateFiles(src, "*" + SpriteSheet.LayoutExtension).Order(StringComparer.Ordinal).ToList();
+        var pictures = layouts.Select(l => l[..^SpriteSheet.LayoutExtension.Length] + ".png").ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var loose = Directory.EnumerateFiles(src, "*.png").Where(p => !pictures.Contains(p)).Order(StringComparer.Ordinal).ToList();
+        var looseFirst = loose.Select(p => names.Add(Path.GetFileName(p))).ToArray();
+        var looseItems = new ModPack.Item[loose.Count];
+        Parallel.For(0, loose.Count, parallel, i =>
+        {
+            var png = PngReader.Load(loose[i]);
+            int w = png.Width, h = png.Height;
+            looseItems[i] = Halve(new ModPack.Entry
+            {
+                Name = Path.GetFileName(loose[i]), Scale = modScale, W = (w + modScale - 1) / modScale, H = (h + modScale - 1) / modScale, Width = w, Height = h,
+            }, png.ToArgb(), tidy: false, looseFirst[i]);
+        });
+        items.AddRange(looseItems);
+        before += loose.Sum(p => new FileInfo(p).Length);
+
+        foreach (string layoutFile in layouts)
+        {
+            string picture = layoutFile[..^SpriteSheet.LayoutExtension.Length] + ".png";
+            var layout = SpriteSheet.ReadLayout(layoutFile);
+            var png = ModSheets.Decoder?.Invoke(picture) ?? PngReader.Load(picture);
+            var argb = png.ToArgb();
+            int s = png.Width / layout.Width;
+            before += new FileInfo(picture).Length + new FileInfo(layoutFile).Length;
+            int index = sheets.Count;
+            sheets.Add(new ModPack.Sheet(Path.GetFileName(picture), File.ReadAllText(layoutFile), s % f == 0 ? s / f : s));
+            var frameNames = layout.Frames.Select(r => r.File.Replace('\\', '/')).Select(n => n[(n.LastIndexOf('/') + 1)..]).ToArray();
+            var frameFirst = frameNames.Select(n => names.Add(n)).ToArray();
+            var sheetItems = new ModPack.Item[layout.Frames.Count];
+            Parallel.For(0, layout.Frames.Count, parallel, i =>
+            {
+                var r = layout.Frames[i];
+                int w = r.W * s, h = r.H * s;
+                var cut = new uint[w * h];
+                for (int y = 0; y < h; y++) Array.Copy(argb, (r.Y * s + y) * png.Width + r.X * s, cut, y * w, w);
+                ModSheets.TidyAlpha(cut);
+                sheetItems[i] = Halve(new ModPack.Entry { Name = frameNames[i], Sheet = index, X = r.X, Y = r.Y, W = r.W, H = r.H, Scale = s, Width = w, Height = h }, cut, tidy: true, frameFirst[i]);
+            });
+            items.AddRange(sheetItems);
+        }
+
         string packFile = Path.Combine(src, ModPack.FileName);
         if (File.Exists(packFile))
         {
             var old = ModPack.Open(packFile);
             before += new FileInfo(packFile).Length;
-            var sheets = old.Sheets.Select(sh => sh.Scale % f == 0 ? sh with { Scale = sh.Scale / f } : sh).ToList();
-            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var first = old.Entries.Select(e => names.Add(e.Name)).ToArray();
-            var items = new ModPack.Item[old.Entries.Count];
-            Parallel.For(0, items.Length, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) }, i =>
-            {
-                var e = old.Entries[i];
-                if (e.Scale % f != 0)
+            var sheetMap = new Dictionary<int, int>();
+            for (int i = 0; i < old.Sheets.Count; i++)
+                if (!sheets.Any(sh => sh.Picture.Equals(old.Sheets[i].Picture, StringComparison.OrdinalIgnoreCase)))
                 {
-                    // Not at a scale this halves to a whole one (a picture of its own scale): kept as it is.
-                    items[i] = new ModPack.Item(Copy(e, e.Width, e.Height, e.Scale, e.Opaque, first[i]), ModPack.StoredPixels(e), first[i] ? ModPack.StoredSmall(e) : null);
-                    return;
+                    sheetMap[i] = sheets.Count;
+                    var sh = old.Sheets[i];
+                    sheets.Add(sh.Scale % f == 0 ? sh with { Scale = sh.Scale / f } : sh);
                 }
+            var kept = new List<(ModPack.Entry Old, int Sheet, bool First)>();
+            foreach (var e in old.Entries)
+            {
+                int sheet = -1;
+                if (e.FromSheet && !sheetMap.TryGetValue(e.Sheet, out sheet)) continue;
+                if (!e.FromSheet && loose.Any(p => Path.GetFileName(p).Equals(e.Name, StringComparison.OrdinalIgnoreCase))) continue;
+                kept.Add((e, sheet, names.Add(e.Name)));
+            }
+            var keptItems = new ModPack.Item[kept.Count];
+            Parallel.For(0, kept.Count, parallel, i =>
+            {
+                var (e, sheet, first) = kept[i];
                 var argb = ModPack.Pixels(e);
                 if (e.TidyOnRead) ModSheets.TidyAlpha(argb);
-                var (halved, w, h) = Halved(argb, e.Width, e.Height, levels);
-                items[i] = Make(Copy(e, w, h, e.Scale / f, false, first[i]), halved, tidy: e.FromSheet, first[i], costume, offsets);
-            });
-            WritePack(Path.Combine(dst, ModPack.FileName), sheets, [.. items]);
-            images += items.Length;
-        }
-
-        // Its own PNGs and sheets, halved as files, then packed with the rest.
-        bool loose = false;
-        foreach (string file in Directory.EnumerateFiles(src, "*.png").Order(StringComparer.Ordinal))
-        {
-            string layoutFile = SpriteSheet.LayoutOf(file);
-            var png = ModSheets.Decoder?.Invoke(file) ?? PngReader.Load(file);
-            before += new FileInfo(file).Length;
-            var argb = png.ToArgb();
-            bool sheet = File.Exists(layoutFile);
-            if (sheet)
-            {
-                File.Copy(layoutFile, Path.Combine(dst, Path.GetFileName(layoutFile)));
-                before += new FileInfo(layoutFile).Length;
-                ModSheets.TidyAlpha(argb);
-                // A sheet at a scale this doesn't halve to a whole one is kept as it is.
-                if (png.Width / SpriteSheet.ReadLayout(layoutFile).Width % f != 0)
+                keptItems[i] = Halve(new ModPack.Entry
                 {
-                    File.Copy(file, Path.Combine(dst, Path.GetFileName(file)));
-                    loose = true;
-                    continue;
-                }
-            }
-            var (halved, w, h) = Halved(argb, png.Width, png.Height, levels);
-            WritePng(Path.Combine(dst, Path.GetFileName(file)), halved, w, h);
-            loose = true;
+                    Name = e.Name, Sheet = sheet, X = e.X, Y = e.Y, W = e.W, H = e.H, Scale = e.Scale, Width = e.Width, Height = e.Height,
+                }, argb, tidy: e.FromSheet, first);
+            });
+            items.AddRange(keptItems);
         }
-        if (!loose) return new Result(1, images, before, File.Exists(Path.Combine(dst, ModPack.FileName)) ? new FileInfo(Path.Combine(dst, ModPack.FileName)).Length : 0, []);
-        var packed = Pack(dst, scale);
-        return new Result(1, packed.Images, before, packed.BytesAfter, packed.Problems);
 
-        static ModPack.Entry Copy(ModPack.Entry e, int width, int height, int entryScale, bool opaque, bool isFirst) => new()
-        {
-            Name = e.Name, Sheet = e.Sheet, X = e.X, Y = e.Y, W = e.W, H = e.H, Scale = entryScale, Width = width, Height = height,
-            Opaque = opaque,
-            SmallVersion = isFirst && entryScale == e.Scale ? e.SmallVersion : 0, SmallScale = isFirst && entryScale == e.Scale ? e.SmallScale : 0,
-            SmallOverGame = e.SmallOverGame,
-        };
+        if (items.Count == 0) return new Result(1, 0, before, 0, []);
+        string dstPack = Path.Combine(dst, ModPack.FileName);
+        WritePack(dstPack, sheets, items);
+        return new Result(1, names.Count, before, new FileInfo(dstPack).Length, []);
     }
 
     /// <summary>
@@ -161,7 +200,7 @@ public static partial class ModPacker
     /// pixels (alpha 1) are taken out first, so they aren't averaged in as a faint colour, and put back where they were at
     /// least half of the pixels halved together.
     /// </summary>
-    internal static (uint[] Argb, int Width, int Height) Halved(uint[] argb, int width, int height, int levels)
+    public static (uint[] Argb, int Width, int Height) Halved(uint[] argb, int width, int height, int levels)
     {
         for (int level = 0; level < levels && (width > 1 || height > 1); level++)
         {

@@ -277,10 +277,11 @@ public static partial class ModPacker
     /// An image packed: its pixels cleaned (<see cref="Clean"/>), compressed and checked to come back the same, and, for a
     /// hi-res cel of a <paramref name="costume"/> folder that comes <paramref name="first"/> by its name, what
     /// CostumeCelMods.Read works out from its pixels (its game-pixel cel), worked out once here, drawn over the game's where
-    /// <paramref name="offsets"/> say so. Many at once: it's the slow part.
+    /// <paramref name="offsets"/> say so; from <paramref name="smallFrom"/> instead when it's given (the same image at a higher
+    /// scale, for a copy at a lower one: <see cref="RescaleMod"/>). Many at once: it's the slow part.
     /// </summary>
     private static ModPack.Item Make(ModPack.Entry entry, uint[] raw, bool tidy, bool first, bool costume,
-        Dictionary<string, (int? X, int? Y, bool OverGame)> offsets)
+        Dictionary<string, (int? X, int? Y, bool OverGame)> offsets, (uint[] Argb, int Width, int Height, int Scale) smallFrom = default)
     {
         Clean(raw, tidy);
         byte[] small = null;
@@ -288,10 +289,12 @@ public static partial class ModPacker
         bool over = false;
         if (first && costume && entry.Scale > 1 && entry.Name.StartsWith("cel_", StringComparison.OrdinalIgnoreCase))
         {
-            var argb = (uint[])raw.Clone();
+            var (argb, w, h, s) = smallFrom.Argb == null ? ((uint[])raw.Clone(), entry.Width, entry.Height, entry.Scale)
+                : ((uint[])smallFrom.Argb.Clone(), smallFrom.Width, smallFrom.Height, smallFrom.Scale);
+            if (smallFrom.Argb != null) Clean(argb, tidy);
             over = offsets.GetValueOrDefault(Path.GetFileNameWithoutExtension(entry.Name)).OverGame;
             var erased = over ? ModOverlay.TakeErased(argb) : null;
-            small = ModPack.PackSmall(CostumeCelMods.DownScale(argb, entry.Width, entry.Height, entry.Scale, erased));
+            small = ModPack.PackSmall(CostumeCelMods.DownScale(argb, w, h, s, erased));
             smallScale = entry.Scale;
         }
         bool opaque = ModPack.IsOpaque(raw);
