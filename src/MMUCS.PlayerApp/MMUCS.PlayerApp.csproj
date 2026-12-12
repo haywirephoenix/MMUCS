@@ -25,6 +25,14 @@
     <RuntimeHostConfigurationOption Include="System.Runtime.TieredCompilation.CallCountingDelayMs" Value="0" />
   </ItemGroup>
 
+  <PropertyGroup>
+    <!-- Server GC, its heaps sized to the app as it runs (DATAS): entering a hi-res room allocates some 200 MB/s while its
+         costumes are read, and the workstation GC's frequent collections paused the frame for 5-6 ms at a time (113-204 ms
+         in a room's first 8-9 s; with these 17-24 ms, for some 90 MB more). -->
+    <ServerGarbageCollection>true</ServerGarbageCollection>
+    <GarbageCollectionAdaptationMode>1</GarbageCollectionAdaptationMode>
+  </PropertyGroup>
+
 
   <ItemGroup>
     <ProjectReference Include="..\MMUCS.Desktop\MMUCS.Desktop.csproj" />
