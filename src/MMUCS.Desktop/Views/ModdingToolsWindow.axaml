@@ -268,11 +268,11 @@
     </Grid>
 
     <!-- Pack -->
-    <Grid Grid.Column="1" Margin="24,18,24,8" RowDefinitions="Auto,Auto,Auto,*" IsVisible="{Binding IsPack}">
+    <Grid Grid.Column="1" Margin="24,18,24,8" RowDefinitions="Auto,Auto,Auto,Auto,*" IsVisible="{Binding IsPack}">
       <StackPanel Spacing="6">
         <TextBlock Classes="h1" Text="Pack mods" />
         <TextBlock Classes="hint"
-                   Text="Packing puts each costume and objects folder's images (its PNGs, sheets and their layouts) into one file, images.mmpack, that the game reads some four times faster than the PNGs, with what a costume's cels work out to already worked out, so rooms open sooner. The mod takes about the same room on disk. Unpack to edit the images: it writes the PNGs back, with the same pixels." />
+                   Text="Packing puts each costume and objects folder's images (its PNGs, sheets and their layouts) into one file, images.mmpack, that the game reads some four times faster than the PNGs, with what a costume's cels work out to already worked out, so rooms open sooner. What the game never shows (the colour under see-through pixels, an opaque picture's alpha) is left out, so an upscaled mod's pack is often smaller than its PNGs. Unpack to edit the images: it writes the PNGs back, with the same pixels as shown." />
         <TextBlock Classes="hint"
                    Text="A PNG or sheet put in a packed folder is used before the pack's, so an image can be changed without unpacking; pack again to take it in. A folder whose sheets have problems (see Check mods) is left as it is." />
       </StackPanel>
@@ -282,7 +282,23 @@
         <Button Content="Refresh" Command="{Binding Pack.RefreshCommand}" IsEnabled="{Binding IsIdle}" />
         <Button Content="Open mod folder" Click="OnOpenPackFolder" IsEnabled="{Binding Pack.Selected, Converter={x:Static ObjectConverters.IsNotNull}}" />
       </StackPanel>
-      <StackPanel Grid.Row="2" Spacing="4" Margin="0,0,0,8">
+      <StackPanel Grid.Row="2" Spacing="6" Margin="0,0,0,10" IsVisible="{Binding Pack.HasLowerScales}">
+        <TextBlock Classes="hint"
+                   Text="A copy at a lower scale, for smaller screens: every picture halved as the game halves a far-away actor's, into a new mod beside this one (2× of a 4× mod is a quarter of the pixels, read four times faster, and enough for a 1080p screen). This mod is only read." />
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <TextBlock Text="Copy at" VerticalAlignment="Center" />
+          <ComboBox ItemsSource="{Binding Pack.RescaleScales}" SelectedItem="{Binding Pack.RescaleScale}" IsEnabled="{Binding IsIdle}" MinWidth="70" />
+          <TextBlock Text="named" VerticalAlignment="Center" />
+          <TextBox Text="{Binding Pack.RescaleName}" IsEnabled="{Binding IsIdle}" Width="230" />
+          <TextBlock Text="in _mods/" VerticalAlignment="Center" />
+          <TextBox Text="{Binding Pack.RescaleFolder}" IsEnabled="{Binding IsIdle}" Width="170" />
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <CheckBox Content="Turn this mod off once the copy is made" IsChecked="{Binding Pack.TurnOffOriginal}" IsEnabled="{Binding IsIdle}" />
+          <Button Content="Make copy" Command="{Binding Pack.RescaleCommand}" IsEnabled="{Binding Pack.CanRescale}" MinWidth="90" />
+        </StackPanel>
+      </StackPanel>
+      <StackPanel Grid.Row="3" Spacing="4" Margin="0,0,0,8">
         <TextBlock Text="{Binding Pack.Summary}" TextWrapping="Wrap" FontSize="12" FontWeight="SemiBold"
                    IsVisible="{Binding Pack.Summary, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
         <ItemsControl ItemsSource="{Binding Pack.Lines}">
@@ -297,7 +313,7 @@
           </ItemsControl.ItemTemplate>
         </ItemsControl>
       </StackPanel>
-      <Border Grid.Row="3" BorderBrush="{DynamicResource PanelHeaderBrush}" BorderThickness="1">
+      <Border Grid.Row="4" BorderBrush="{DynamicResource PanelHeaderBrush}" BorderThickness="1">
         <Grid RowDefinitions="Auto,*">
           <Grid ColumnDefinitions="20,260,*,100" Background="{DynamicResource PanelHeaderBrush}">
             <TextBlock Grid.Column="1" Classes="hint" Text="Mod" Margin="4,4" />

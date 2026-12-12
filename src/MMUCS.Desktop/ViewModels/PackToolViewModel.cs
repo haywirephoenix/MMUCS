@@ -16,10 +16,17 @@ namespace MMUCS.Desktop.ViewModels;
 /// <summary>A mod in the Pack tool's list: its name, how much of it is packed, and its size on disk.</summary>
 public sealed record PackModRow(GameMods.Mod Mod, string Name, string State, string Size, ModCheck.Level Level) : LevelRow(Level);
 
+/// <summary>A scale the Pack tool can copy a mod at (<see cref="ModPacker.LowerScales"/>), shown as "×2".</summary>
+public sealed record ScaleChoice(int Scale)
+{
+    public override string ToString() => $"×{Scale}";
+}
+
 /// <summary>
 /// The Modding Tools window's Pack: packs a mod's images (<see cref="ModPacker"/>), each costume and objects folder into one
-/// file the game reads faster, or unpacks them back into PNGs to edit. The window's progress, Cancel and busy state are the
-/// parent's.
+/// file the game reads faster, or unpacks them back into PNGs to edit; and copies a hi-res mod at a lower scale for smaller
+/// screens (<see cref="ModPacker.RescaleMod"/>), its pictures halved, turning the original off. The window's progress,
+/// Cancel and busy state are the parent's.
 /// </summary>
 public sealed partial class PackToolViewModel : ObservableObject
 {
@@ -40,8 +47,60 @@ public sealed partial class PackToolViewModel : ObservableObject
     public ObservableCollection<LevelLine> Lines { get; } = [];
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CanPack), nameof(CanUnpack))]
+    [NotifyPropertyChangedFor(nameof(CanPack), nameof(CanUnpack), nameof(CanRescale))]
     public partial PackModRow Selected { get; set; }
+
+    /// <summary>The scales the selected mod can be copied at: none unless it's hi-res at 4 or more.</summary>
+    [ObservableProperty] public partial IReadOnlyList<ScaleChoice> RescaleScales { get; set; } = [];
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanRescale))]
+    public partial ScaleChoice RescaleScale { get; set; }
+
+    /// <summary>The copy's name in the Mods view.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanRescale))]
+    public partial string RescaleName { get; set; }
+
+    /// <summary>The copy's folder in _mods (a name, not a path): one that isn't there yet, or is empty.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanRescale))]
+    public partial string RescaleFolder { get; set; }
+
+    /// <summary>Whether the original is turned off once the copy is made (both on, the first by folder name wins).</summary>
+    [ObservableProperty] public partial bool TurnOffOriginal { get; set; } = true;
+
+    public bool HasLowerScales => RescaleScales.Count > 0;
+
+    partial void OnRescaleScalesChanged(IReadOnlyList<ScaleChoice> value) => OnPropertyChanged(nameof(HasLowerScales));
+
+    partial void OnSelectedChanged(PackModRow value)
+    {
+        RescaleScales = value == null ? [] : [.. ModPacker.LowerScales(value.Mod.Scale).Select(s => new ScaleChoice(s))];
+        RescaleScale = RescaleScales.FirstOrDefault();
+    }
+
+    partial void OnRescaleScaleChanged(ScaleChoice value)
+    {
+        if (Selected is not { } row || value == null) return;
+        // Named for the scale: "Upscaled Actors [BYOF]" ×2 is "Upscaled Actors [BYOF] ×2", in UpscaledActors_2x.
+        RescaleName = $"{row.Mod.Name} ×{value.Scale}";
+        RescaleFolder = $"{Path.GetFileName(row.Mod.Folder.TrimEnd(Path.DirectorySeparatorChar))}_{value.Scale}x";
+    }
+
+    /// <summary>The folder the copy goes into, or null while the folder name isn't one (empty, a path, or a folder with things in it).</summary>
+    public string RescaleDestination
+    {
+        get
+        {
+            if (Selected is not { } row || string.IsNullOrWhiteSpace(RescaleFolder) || RescaleFolder.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+                RescaleFolder.Trim() is "." or "..") return null;
+            string dest = Path.Combine(Path.GetDirectoryName(row.Mod.Folder.TrimEnd(Path.DirectorySeparatorChar))!, RescaleFolder.Trim());
+            return Directory.Exists(dest) && Directory.EnumerateFileSystemEntries(dest).Any() ? null : dest;
+        }
+    }
+
+    public bool CanRescale => _parent.IsIdle && Selected != null && RescaleScale != null && !string.IsNullOrWhiteSpace(RescaleName) && RescaleDestination != null;
 
     [ObservableProperty] public partial string Summary { get; set; }
 
@@ -52,6 +111,7 @@ public sealed partial class PackToolViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(CanPack));
         OnPropertyChanged(nameof(CanUnpack));
+        OnPropertyChanged(nameof(CanRescale));
     }
 
     /// <summary>Another tool packed a mod: the list is made again the next time the tool is shown.</summary>
@@ -99,6 +159,42 @@ public sealed partial class PackToolViewModel : ObservableObject
     private static string S(int n) => n == 1 ? "" : "s";
 
     private static string Megabytes(long bytes) => $"{bytes / (1024.0 * 1024):N0} MB";
+
+    /// <summary>
+    /// Copies the selected mod at <see cref="RescaleScale"/> into <see cref="RescaleDestination"/>, then turns the original
+    /// off when asked. A copy cancelled or failed part way is taken away again (its folder was empty or not there).
+    /// </summary>
+    [RelayCommand]
+    public async Task RescaleAsync()
+    {
+        if (!CanRescale) return;
+        var mod = Selected.Mod;
+        int scale = RescaleScale.Scale;
+        string dest = RescaleDestination, name = RescaleName.Trim();
+        bool turnOff = TurnOffOriginal;
+        using var cts = _parent.Begin();
+        var progress = new Progress<(int Done, int Total)>(p => _parent.Report(p.Done, p.Total, $"Copying {mod.Name} at ×{scale}"));
+        Lines.Clear();
+        var started = DateTime.UtcNow;
+        try
+        {
+            var result = await Task.Run(() => ModPacker.RescaleMod(mod.Folder, dest, scale, name, progress, cts.Token), cts.Token);
+            if (turnOff) ModRepository.SetEnabled(mod.Folder, false);
+            double seconds = (DateTime.UtcNow - started).TotalSeconds;
+            Summary = $"Copied {mod.Name} at ×{scale} as {name} ({Path.GetFileName(dest)}) in {seconds:N0} s: its {result.Images:N0} images in {result.Folders} folder{S(result.Folders)}, " +
+                      $"{Megabytes(result.BytesBefore)} became {Megabytes(result.BytesAfter)}." + (turnOff ? $" {mod.Name} is off." : "") +
+                      (result.Problems.Count > 0 ? $" {result.Problems.Count} folder{S(result.Problems.Count)} had problems:" : "");
+            foreach (string p in result.Problems) Lines.Add(new LevelLine(ModCheck.Level.Warning, p));
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException)
+        {
+            try { if (Directory.Exists(dest)) Directory.Delete(dest, recursive: true); }
+            catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException) { }
+            Summary = ex is OperationCanceledException ? "Cancelled: the copy was taken away again, and the mod is as it was." : $"The copy wasn't made ({ex.Message}); the mod is as it was.";
+        }
+        finally { _parent.End(); }
+        await RefreshAsync();
+    }
 
     [RelayCommand]
     public Task PackAsync() => RunAsync(pack: true);
