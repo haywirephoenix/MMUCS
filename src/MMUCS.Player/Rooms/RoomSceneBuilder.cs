@@ -181,13 +181,14 @@ public static class RoomSceneBuilder
     /// </summary>
     /// <remarks>With <paramref name="hiRes"/> the picture leaves out what the frame's hi-res mod cels cover (<see cref="HiResFrame"/> draws them).</remarks>
     public static (RgbaImage Image, int OriginX, int OriginY)? CostumeFrame(AkosData data, ScummBlock akos, AkosFrame frame, int scale, bool mirrored,
-        byte[] screen = null, int[] remap = null, AkosShadow shadow = null, bool hiRes = false, CancellationToken token = default)
+        byte[] screen = null, int[] remap = null, AkosShadow shadow = null, bool hiRes = false, CancellationToken token = default,
+        Func<int, byte[]> buffer = null)
     {
         if (frame is not { IsEmpty: false }) return null;
         lock (data)
         {
             if (screen == null) AkosParser.UpdatePaletteOnly(data, akos, data.DefaultPaletteIndex);
-            var rgba = AkosFrames.RenderScaled(data, frame, scale, out int ox, out int oy, mirrored, screen, remap, shadow, hiRes, token: token);
+            var rgba = AkosFrames.RenderScaled(data, frame, scale, out int ox, out int oy, mirrored, screen, remap, shadow, hiRes, token: token, buffer: buffer);
             return rgba == null ? null : (rgba, ox, oy);
         }
     }
@@ -198,10 +199,10 @@ public static class RoomSceneBuilder
     /// (made by <see cref="CostumeFrame"/> with hiRes), or null when the frame draws none.
     /// </summary>
     public static HiResActor HiResFrame(AkosData data, AkosFrame frame, int scale, bool mirrored, int[] remap, bool shadowLayer,
-        int width, int height, int originX, int originY)
+        int width, int height, int originX, int originY, int actorScale = 255)
     {
         var plan = HiResPlanFor(data, frame, scale, mirrored, remap, shadowLayer);
-        return plan == null ? null : HiResActor.Build(plan, width, height, originX, originY);
+        return plan == null ? null : HiResActor.Build(plan, width, height, originX, originY, actorScale);
     }
 
     /// <summary>
@@ -223,13 +224,17 @@ public static class RoomSceneBuilder
     public static List<SceneActor> SceneActors(IReadOnlyList<ActorPicture> pictures, int planes,
         Dictionary<string, ActorImage> cache = null, double slide = 1, byte[] screen = null, byte[] shadowFactors = null, bool indexed = false, byte[] shadowGains = null,
         bool fullSize = false, System.Runtime.CompilerServices.StrongBox<int> loading = null, ActorFrames frames = null, Action<int, string> trace = null,
-        bool renderMissing = true)
+        bool renderMissing = true, SKRect? view = null)
     {
         if (indexed) screen = PaletteImages.IndexScreen;
         var list = new List<SceneActor>(pictures.Count);
         for (int i = 0; i < pictures.Count; i++)
         {
             var p = pictures[i];
+            // An actor off the screen (out of view, in room pixels) isn't drawn, nor its frames rendered as it animates there
+            // (four of room 14's seven, by the fort, while the camera's on the beach); once it's been shown, that is: one never
+            // drawn yet has its frame made, to stand in on a worker's next as it comes into view.
+            if (view is { } seen && !InView(p, seen) && (frames == null || frames.ShownAt(p.Actor) != null)) continue;
             // fullSize (smooth scaling): rendered at 100% and scaled as it's drawn, without the engine's scale table's skipped rows.
             // The key's suffix made once for the tables as they are, the key once for the picture (not each capture).
             string key = p.KeyWith(p.ShadowMode == 3 && shadowFactors != null ? ShadowSuffix(shadowFactors, shadowGains, fullSize) : fullSize ? ":full" : null);
@@ -250,7 +255,7 @@ public static class RoomSceneBuilder
             if (image == null && !Kept(key, out image))
             {
                 if (hiRes && loading != null && HiResPlanFor(data, p.Frame, renderScale, p.Mirrored, p.Remap, p.ShadowMode == 3 && shadowFactors != null) is { } plan &&
-                    !CelsLoaded(plan))
+                    !CelsLoaded(plan, p.Scale))
                 {
                     // While its hi-res cels load the actor stays in its last frame (rendering on workers), else the frame is drawn
                     // from the mod's cels in game pixels, whole (not with holes where the hi-res cels go); again once they're in.
@@ -310,13 +315,14 @@ public static class RoomSceneBuilder
             // Rendered at full size and scaled smoothly: over the engine's picture at this scale (about the origin as it slides),
             // not scaled about the origin, so an actor made of pieces (a boat in three costumes in room 10) meets as the engine's do.
             // Not one the walk boxes scale: its scale changes as it walks, and fitted to the engine's whole pixels at each it jitters.
-            else if (!standIn && !p.BoxScaled && renderScale != p.Scale && image.Image is { } full &&
+            else if (!standIn && !p.BoxScaled && renderScale != p.Scale && image.Width > 0 &&
                 AkosFrames.DrawnBounds(data, p.Frame, renderScale, p.Mirrored) is var (fl, ft, fr, fb) &&
-                fr - fl == full.Width && fb - ft == full.Height &&
+                fr - fl == image.Width && fb - ft == image.Height &&
                 EngineFit(data, p.Frame, p.Scale, renderScale, p.Mirrored, (fl, ft, fr, fb)) is var (ax, bx, ay, by))
                 (left, top, across, down) = ((ax * fl + bx) * slid, (ay * ft + by) * slid, ax * slid, ay * slid);
             frames?.Shown(p.Actor, p.Costume.Number, image, standIn, x, y, left, top, across, down);
-            list.Add(new SceneActor(image.Image, x + left, y + top, across, plane, i, p.Actor, image.Shadow, image.Light, image.HiRes, down));
+            list.Add(new SceneActor(image.Image, x + left, y + top, across, plane, i, p.Actor, image.Shadow, image.Light, image.HiRes, down,
+                image.ShadowArea, image.LightArea));
         }
         return list;
 
@@ -325,6 +331,17 @@ public static class RoomSceneBuilder
             image = null;
             return frames != null ? frames.TryGet(key, out image) : cache != null && cache.TryGetValue(key, out image);
         }
+    }
+
+    /// <summary>Whether any of <paramref name="p"/>'s frame, where it's drawn now or was last frame (it slides between), is in <paramref name="view"/>.</summary>
+    private static bool InView(ActorPicture p, SKRect view)
+    {
+        if (p.Frame is not { IsEmpty: false } frame || p.Costume?.Data is not { } data) return true;
+        var (l, t, r, b) = frame.Bounds;
+        float f = AkosFrames.DrawnScale(data, p.Scale) / 255f;
+        float left = (p.Mirrored ? -r : l) * f, right = (p.Mirrored ? -l : r) * f;
+        return Math.Max(p.X, p.FromX) + right >= view.Left && Math.Min(p.X, p.FromX) + left <= view.Right &&
+            Math.Max(p.Y, p.FromY) + b * f >= view.Top && Math.Min(p.Y, p.FromY) + t * f <= view.Bottom;
     }
 
     /// <summary>
@@ -360,20 +377,45 @@ public static class RoomSceneBuilder
     /// <summary>An actor's frame rendered (in indices for a scene with a palette), with its shadow and light layers and its hi-res cels' layer; null when it draws nothing.</summary>
     private static ActorImage RenderActor(ActorPicture p, AkosData data, int scale, byte[] screen, byte[] shadowFactors, byte[] shadowGains, bool hiRes)
     {
+        // The picture and its shade drawn in pooled buffers, copied out (only what they cover) and given back: each frame
+        // rendered made its picture and two layers its size, megabytes a second as a room's actors animated.
+        byte[] rented = null;
+        var shadow = shadowFactors != null ? new AkosShadow(p.ShadowMode, shadowFactors, shadowGains) { Pooled = true } : null;
         try
         {
-            var shadow = shadowFactors != null ? new AkosShadow(p.ShadowMode, shadowFactors, shadowGains) : null;
-            if (CostumeFrame(data, p.Costume.Block, p.Frame, scale, p.Mirrored, screen, screen == null ? null : p.Remap, shadow, hiRes, default) is not var (rgba, ox, oy))
+            if (CostumeFrame(data, p.Costume.Block, p.Frame, scale, p.Mirrored, screen, screen == null ? null : p.Remap, shadow, hiRes, default, Rent) is not var (rgba, ox, oy))
                 return null;
             var plan = hiRes ? HiResPlanFor(data, p.Frame, scale, p.Mirrored, p.Remap, shadow?.Mode == 3) : null;
-            return new ActorImage(SkiaImages.Of(rgba), shadow?.Image is { } layer ? SkiaImages.Of(layer) : null, ox, oy,
-                shadow?.Light is { } light ? SkiaImages.Of(light) : null,
-                plan == null ? null : HiResActor.Build(plan, rgba.Width, rgba.Height, ox, oy));
+            var hiResActor = plan == null ? null : HiResActor.Build(plan, rgba.Width, rgba.Height, ox, oy, p.Scale);
+            // A frame its hi-res cels cover whole leaves its picture empty (every frame of room 14's actors): none made then,
+            // the hi-res layer's size the frame's.
+            bool empty = hiResActor != null && rgba.Data.AsSpan(0, rgba.Width * rgba.Height * 4).IndexOfAnyExcept((byte)0) < 0;
+            (int X, int Y, int Width, int Height) shadowArea = default, lightArea = default;
+            var layer = shadow == null ? null : shadow.Cropped(false, out shadowArea);
+            var light = shadow == null ? null : shadow.Cropped(true, out lightArea);
+            return new ActorImage(empty ? null : SkiaImages.Copy(rgba), layer == null ? null : SkiaImages.Copy(layer), ox, oy,
+                light == null ? null : SkiaImages.Copy(light), hiResActor)
+            {
+                ShadowArea = layer == null ? default : SKRectI.Create(shadowArea.X, shadowArea.Y, shadowArea.Width, shadowArea.Height),
+                LightArea = light == null ? default : SKRectI.Create(lightArea.X, lightArea.Y, lightArea.Width, lightArea.Height),
+            };
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             MMUCS.Core.Diagnostics.Log.Warn($"Game actor {p.Actor} costume {p.Costume.Number}: {ex.Message}");
             return null;
+        }
+        finally
+        {
+            if (rented != null) System.Buffers.ArrayPool<byte>.Shared.Return(rented);
+            shadow?.Release();
+        }
+
+        byte[] Rent(int bytes)
+        {
+            rented = System.Buffers.ArrayPool<byte>.Shared.Rent(bytes);
+            Array.Clear(rented, 0, bytes);
+            return rented;
         }
     }
 
@@ -384,11 +426,11 @@ public static class RoomSceneBuilder
     }
 
     /// <summary>Whether every hi-res cel of <paramref name="plan"/> is loaded, asking for those that aren't (all at once, so they load together).</summary>
-    private static bool CelsLoaded(AkosFrames.HiResFrame plan)
+    private static bool CelsLoaded(AkosFrames.HiResFrame plan, int actorScale)
     {
         bool loaded = true;
         foreach (var step in plan.Steps)
-            if (step.Cel != null) loaded &= HiResImages.TryCel(step.Cel, out _);
+            if (step.Cel != null) loaded &= HiResImages.TryCel(step.Cel, HiResImages.LevelFor(step.Cel, actorScale), out _);
         return loaded;
     }
 
@@ -396,7 +438,19 @@ public static class RoomSceneBuilder
     /// A rendered actor frame: its picture, its shadow and light layers (or null), where the actor's origin is in them, and its
     /// hi-res mod cels' layer (or null).
     /// </summary>
-    public sealed record ActorImage(SKImage Image, SKImage Shadow, int OriginX, int OriginY, SKImage Light = null, HiResActor HiRes = null);
+    public sealed record ActorImage(SKImage Image, SKImage Shadow, int OriginX, int OriginY, SKImage Light = null, HiResActor HiRes = null)
+    {
+        /// <summary>The frame's size: its picture's, or its hi-res layer's when its cels cover it whole and it has no picture.</summary>
+        public int Width => Image?.Width ?? HiRes?.Indices.Width ?? 0;
+
+        public int Height => Image?.Height ?? HiRes?.Indices.Height ?? 0;
+
+        /// <summary>Where <see cref="Shadow"/> goes in the frame (it's cut to what it shades); empty: over the whole frame.</summary>
+        public SKRectI ShadowArea { get; init; }
+
+        /// <summary>Where <see cref="Light"/> goes in the frame, as <see cref="ShadowArea"/>.</summary>
+        public SKRectI LightArea { get; init; }
+    }
 
     /// <summary>The most an actor moves in a frame and still slides there; further is a jump, drawn where it lands.</summary>
     public const int MaxSlide = 32;

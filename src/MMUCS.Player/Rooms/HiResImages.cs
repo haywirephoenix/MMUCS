@@ -82,6 +82,42 @@ public static class HiResImages
     /// <summary>How long a kept picture is taken as current without looking at its file again.</summary>
     public static readonly TimeSpan Recheck = TimeSpan.FromSeconds(2);
 
+    /// <summary>The most a cel is halved (<see cref="LevelFor"/>): 32 times smaller across.</summary>
+    public const int MaxLevel = 5;
+
+    private static float _displayScale = 4;
+
+    /// <summary>
+    /// Device pixels to a game pixel at the largest the game's been shown (4 until it's shown larger: a 4K screen is 6): what
+    /// <see cref="LevelFor"/> fits cels to. It only grows, so a cel loaded smaller is never too small for a window shown before.
+    /// </summary>
+    public static float DisplayScale => Volatile.Read(ref _displayScale);
+
+    /// <summary>The game was drawn at <paramref name="scale"/> device pixels to a game pixel: <see cref="DisplayScale"/> grows to it (in whole steps).</summary>
+    public static void Displayed(float scale)
+    {
+        float whole = MathF.Ceiling(scale);
+        if (whole > Volatile.Read(ref _displayScale)) Volatile.Write(ref _displayScale, whole);
+    }
+
+    /// <summary>
+    /// How many times <paramref name="cel"/> can be halved for an actor drawn at <paramref name="actorScale"/> (255 is full
+    /// size) and stay sharper than the screen shows it (<see cref="DisplayScale"/>): 0 for one drawn at its size or near it.
+    /// The map's Guybrush, at scale 12, is drawn under a twentieth of his size: his cels at 4× were 8 MB each, a costume a GB.
+    /// </summary>
+    public static int LevelFor(AkosHiResCel cel, int actorScale) => cel == null ? 0 : LevelFor(cel.Scale, actorScale);
+
+    /// <summary><see cref="LevelFor(AkosHiResCel, int)"/> for a cel at <paramref name="celScale"/> times the game's pixels.</summary>
+    public static int LevelFor(int celScale, int actorScale)
+    {
+        if (actorScale <= 0 || actorScale >= 255) return 0;
+        // Device pixels to a pixel of the cel's PNG as drawn: halved while a halved pixel still covers no more than one.
+        double device = actorScale / 255.0 * DisplayScale / Math.Max(1, celScale);
+        int level = 0;
+        while (level < MaxLevel && device * (2 << level) <= 1) level++;
+        return level;
+    }
+
     private sealed class Entry
     {
         public string Key, Folder;
@@ -166,29 +202,45 @@ public static class HiResImages
     /// A hi-res costume cel's PNG as the game view draws it (<see cref="CostumeCelMods.HiResPixels"/>: its shadow left to the
     /// game's), or null when it won't decode. It decodes it here when it isn't kept: the game view asks with <see cref="TryCel"/>.
     /// </summary>
-    public static SKImage Cel(AkosHiResCel cel)
+    public static SKImage Cel(AkosHiResCel cel, int level = 0)
     {
         if (cel == null) return null;
-        lock (Failed) if (Failed.Contains(CelKey(cel))) return null; // a worker found it won't decode: not tried again on the view's thread
-        return Get(CelKey(cel), cel.File, () => DecodeCel(cel));
+        string key = CelKey(cel, level);
+        lock (Failed) if (Failed.Contains(key)) return null; // a worker found it won't decode: not tried again on the view's thread
+        return Get(key, cel.File, () => DecodeCel(cel, level));
     }
 
     /// <summary>
-    /// A cel's key in the cache, made once for each cel (the same cel object is asked for every frame, a few hundred times a
-    /// frame: made each time, the keys were some 60 MB of garbage in a room's first seconds).
+    /// A cel's key in the cache at a <see cref="LevelFor">level</see>, made once for each (the same cel object is asked for
+    /// every frame, a few hundred times a frame: made each time, the keys were some 60 MB of garbage in a room's first seconds).
     /// </summary>
-    private static string CelKey(AkosHiResCel cel) => CelKeys.GetValue(cel, static c => c.File + "#cel");
+    private static string CelKey(AkosHiResCel cel, int level)
+    {
+        var keys = CelKeys.GetValue(cel, static _ => new string[MaxLevel + 1]);
+        level = Math.Clamp(level, 0, MaxLevel);
+        return keys[level] ??= level == 0 ? cel.File + "#cel" : cel.File + "#cel/" + (1 << level);
+    }
 
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<AkosHiResCel, string> CelKeys = new();
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<AkosHiResCel, string[]> CelKeys = new();
+
+    /// <summary>
+    /// How much larger the PNG is than <paramref name="image"/>, a cel's picture made smaller (<see cref="LevelFor"/>), across
+    /// and down: what its drawing scales it by to cover the PNG's place. 1, 1 for a picture at its size.
+    /// </summary>
+    public static (float X, float Y) Reduction(SKImage image) =>
+        image != null && Reduced.TryGetValue(image, out var r) ? r.Value : (1f, 1f);
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<SKImage, System.Runtime.CompilerServices.StrongBox<(float, float)>> Reduced = new();
 
     /// <summary>
     /// A cel's picture over its own pixels: unpacked into an array on the pinned heap, uninitialised (every pixel is written),
     /// that the picture draws from as it is, BGRA (0xAARRGGBB little-endian), so a cel isn't copied after it's unpacked. The
     /// array lives while the picture does (its release holds it).
     /// </summary>
-    private static SKImage DecodeCel(AkosHiResCel cel)
+    private static SKImage DecodeCel(AkosHiResCel cel, int level)
     {
         if (!BitConverter.IsLittleEndian) throw new PlatformNotSupportedException("big-endian");
+        if (level > 0) return DecodeSmaller(cel, level);
         uint[] pixels = null;
         int width = 0, height = 0;
         CostumeCelMods.HiResPixels(cel, (w, h) =>
@@ -198,6 +250,63 @@ public static class HiResImages
             return pixels;
         });
         return Over(pixels, width, height);
+    }
+
+    /// <summary>
+    /// A cel's picture halved <paramref name="level"/> times, each halving averaging its pixels (smoothly, as mipmaps are made):
+    /// unpacked at its size into a pooled buffer, halved through pooled buffers, kept only at the size it's drawn at.
+    /// </summary>
+    private static SKImage DecodeSmaller(AkosHiResCel cel, int level)
+    {
+        uint[] full = null;
+        int width = 0, height = 0;
+        try
+        {
+            CostumeCelMods.HiResPixels(cel, (w, h) =>
+            {
+                (width, height) = (w, h);
+                full = System.Buffers.ArrayPool<uint>.Shared.Rent(w * h);
+                return full.AsSpan(0, w * h);
+            });
+            uint[] from = full;
+            int fw = width, fh = height;
+            for (int i = 0; i < level && (fw > 1 || fh > 1); i++)
+            {
+                int hw = Math.Max(1, (fw + 1) / 2), hh = Math.Max(1, (fh + 1) / 2);
+                bool last = i == level - 1 || hw == 1 && hh == 1;
+                var to = last ? GC.AllocateUninitializedArray<uint>(hw * hh, pinned: true) : System.Buffers.ArrayPool<uint>.Shared.Rent(hw * hh);
+                Scale(from, fw, fh, to, hw, hh);
+                if (!ReferenceEquals(from, full)) System.Buffers.ArrayPool<uint>.Shared.Return(from);
+                (from, fw, fh) = (to, hw, hh);
+                if (last) break;
+            }
+            var image = Over(from, fw, fh);
+            Reduced.AddOrUpdate(image, new System.Runtime.CompilerServices.StrongBox<(float, float)>(((float)width / fw, (float)height / fh)));
+            return image;
+        }
+        finally
+        {
+            if (full != null) System.Buffers.ArrayPool<uint>.Shared.Return(full);
+        }
+    }
+
+    /// <summary>Scales <paramref name="from"/> (BGRA, unpremultiplied) into <paramref name="to"/> smoothly, the colours weighted by their alpha.</summary>
+    private static void Scale(uint[] from, int fw, int fh, uint[] to, int tw, int th)
+    {
+        var fromHandle = System.Runtime.InteropServices.GCHandle.Alloc(from, System.Runtime.InteropServices.GCHandleType.Pinned);
+        var toHandle = System.Runtime.InteropServices.GCHandle.Alloc(to, System.Runtime.InteropServices.GCHandleType.Pinned);
+        try
+        {
+            using var source = new SKPixmap(new SKImageInfo(fw, fh, SKColorType.Bgra8888, SKAlphaType.Unpremul), fromHandle.AddrOfPinnedObject(), fw * 4);
+            using var target = new SKPixmap(new SKImageInfo(tw, th, SKColorType.Bgra8888, SKAlphaType.Unpremul), toHandle.AddrOfPinnedObject(), tw * 4);
+            if (!source.ScalePixels(target, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.None)))
+                throw new InvalidOperationException($"couldn't scale a {fw}×{fh} cel to {tw}×{th}");
+        }
+        finally
+        {
+            fromHandle.Free();
+            toHandle.Free();
+        }
     }
 
     /// <summary>A picture drawn from <paramref name="pixels"/> as they are (BGRA, unpremultiplied; an array on the pinned heap), which it holds while it lives.</summary>
@@ -212,13 +321,17 @@ public static class HiResImages
     /// A hi-res costume cel's picture when it's kept (true; null in <paramref name="image"/> when it won't decode); else false,
     /// and it's loaded on a worker, before cels only <paramref name="warm"/>ed (wanted soon rather than now). Never decodes here.
     /// </summary>
-    public static bool TryCel(AkosHiResCel cel, out SKImage image, bool warm = false)
+    public static bool TryCel(AkosHiResCel cel, out SKImage image, bool warm = false) => TryCel(cel, 0, out image, warm);
+
+    /// <summary><see cref="TryCel(AkosHiResCel, out SKImage, bool)"/> for the cel's picture at <paramref name="level"/> (<see cref="LevelFor"/>).</summary>
+    public static bool TryCel(AkosHiResCel cel, int level, out SKImage image, bool warm = false)
     {
         image = null;
         if (cel == null) return true;
-        if (TryKept(CelKey(cel), cel.File, out image)) return true;
-        lock (Failed) if (Failed.Contains(CelKey(cel))) return true;
-        Want(cel, warm);
+        string key = CelKey(cel, level);
+        if (TryKept(key, cel.File, out image)) return true;
+        lock (Failed) if (Failed.Contains(key)) return true;
+        Want(cel, level, warm);
         return false;
     }
 
@@ -235,9 +348,10 @@ public static class HiResImages
     }
 
     // Cels to load: the ones a frame waits for (Urgent) before the ones warmed for later; each once (Wanted).
-    private sealed class Request(AkosHiResCel cel)
+    private sealed class Request(AkosHiResCel cel, int level)
     {
         public AkosHiResCel Cel { get; } = cel;
+        public int Level { get; } = level;
         private string _sheet;
         private bool _found;
 
@@ -268,10 +382,13 @@ public static class HiResImages
     private static int MaxWorkers => Math.Clamp(Environment.ProcessorCount / 2, 1, 6);
 
     /// <summary>Asks for <paramref name="cel"/> to be loaded on a worker; a cel wanted now that was only warmed moves to the front.</summary>
-    public static void Want(AkosHiResCel cel, bool warm = false)
+    public static void Want(AkosHiResCel cel, bool warm = false) => Want(cel, 0, warm);
+
+    /// <summary><see cref="Want(AkosHiResCel, bool)"/> for the cel's picture at <paramref name="level"/> (<see cref="LevelFor"/>).</summary>
+    public static void Want(AkosHiResCel cel, int level, bool warm = false)
     {
         if (cel == null) return;
-        string key = CelKey(cel);
+        string key = CelKey(cel, level);
         lock (Wanted)
         {
             if (Wanted.TryGetValue(key, out var wanted))
@@ -283,7 +400,7 @@ public static class HiResImages
                 Wanted[key] = (wanted.Node, false);
                 return;
             }
-            Wanted[key] = ((warm ? Later : Urgent).AddLast(new Request(cel)), warm);
+            Wanted[key] = ((warm ? Later : Urgent).AddLast(new Request(cel, level)), warm);
             if (_workers >= MaxWorkers) return;
             _workers++;
         }
@@ -319,12 +436,13 @@ public static class HiResImages
             }
             var cel = request.Cel;
             sheet = request.Sheet;
+            string key = CelKey(cel, request.Level);
             SKImage image = null;
-            try { image = Cel(cel); }
+            try { image = Cel(cel, request.Level); }
             catch (Exception ex) { Log.Warn($"Hi-res mod cel {cel.File}: {ex.Message}"); }
             // Not sent to the GPU here: a room's preload is more than its texture cache holds. The view sends those near the cels on show.
-            if (image == null) lock (Failed) Failed.Add(CelKey(cel));
-            lock (Wanted) Wanted.Remove(CelKey(cel));
+            if (image == null) lock (Failed) Failed.Add(key);
+            lock (Wanted) Wanted.Remove(key);
             Loaded?.Invoke();
         }
     }

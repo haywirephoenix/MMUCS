@@ -12,7 +12,8 @@ public static class SkiaImages
 
     public static SKImage Of(RgbaImage image) => image == null ? null : Images.GetValue(image, Copy);
 
-    private static SKImage Copy(RgbaImage image)
+    /// <summary>A copy of <paramref name="image"/>'s pixels, not kept (for one whose buffer goes back to a pool once it's copied).</summary>
+    public static SKImage Copy(RgbaImage image)
     {
         var info = new SKImageInfo(image.Width, image.Height, SKColorType.Rgba8888, SKAlphaType.Unpremul);
         var handle = GCHandle.Alloc(image.Data, GCHandleType.Pinned);

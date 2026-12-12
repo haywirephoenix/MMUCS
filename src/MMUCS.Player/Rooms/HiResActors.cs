@@ -336,9 +336,10 @@ half4 main(float2 p) {
     /// <summary>
     /// The steps for <paramref name="plan"/>, whose picture is <paramref name="width"/>×<paramref name="height"/> with the
     /// origin at <paramref name="originX"/>,<paramref name="originY"/>, each PNG cel's art from <see cref="HiResImages.Cel"/>;
-    /// null when the plan doesn't match that picture or a PNG won't decode.
+    /// null when the plan doesn't match that picture or a PNG won't decode. Each cel's picture is at the size the actor's
+    /// <paramref name="actorScale"/> shows it (<see cref="HiResImages.LevelFor"/>), scaled up as it's drawn to cover its place.
     /// </summary>
-    public static HiResActor Build(AkosFrames.HiResFrame plan, int width, int height, int originX, int originY)
+    public static HiResActor Build(AkosFrames.HiResFrame plan, int width, int height, int originX, int originY, int actorScale = 255)
     {
         if (plan == null || plan.Width != width || plan.Height != height || plan.OriginX != originX || plan.OriginY != originY) return null;
         var steps = new List<Step>(plan.Steps.Count);
@@ -350,12 +351,13 @@ half4 main(float2 p) {
                     SKImage.FromPixelCopy(new SKImageInfo(width, height, SKColorType.Alpha8, SKAlphaType.Premul), step.Punch, width)));
                 continue;
             }
-            if (HiResImages.Cel(step.Cel) is not { } png) return null;
+            if (HiResImages.Cel(step.Cel, HiResImages.LevelFor(step.Cel, actorScale)) is not { } png) return null;
             var art = new ImageCelArt(png);
             // The art fills its cel's area, Width×Height game pixels at its scale, as far as it reaches (a PNG's size over
             // the scale is rounded up to the area's); mirrored, its left edge is at the area's right.
             var area = new SKRect(step.Left, step.Top, step.Right, step.Bottom);
-            float sx = area.Width / (step.Cel.Width * step.Cel.Scale), sy = area.Height / (step.Cel.Height * step.Cel.Scale);
+            var (rx, ry) = HiResImages.Reduction(png);
+            float sx = area.Width / (step.Cel.Width * step.Cel.Scale) * rx, sy = area.Height / (step.Cel.Height * step.Cel.Scale) * ry;
             var matrix = step.Mirror
                 ? new SKMatrix(-sx, 0, area.Right, 0, sy, area.Top, 0, 0, 1)
                 : new SKMatrix(sx, 0, area.Left, 0, sy, area.Top, 0, 0, 1);

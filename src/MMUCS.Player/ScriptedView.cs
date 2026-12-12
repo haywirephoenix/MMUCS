@@ -103,6 +103,7 @@ public sealed class ScriptedView
     private const double HoldSeconds = 0.5; // the longest the last frame is held for a scene or images of the same room
     private const double NewRoomSeconds = 15; // the longest a new room stays black for its images (some go on failing)
     private bool _toldNewRoom; // said that a new room showed before its images were all in
+    private float _displayScale = HiResImages.DisplayScale; // the display scale the actors' frames were made for
     private System.Threading.SynchronizationContext _capturing; // the thread that captures (Changed goes there)
     private int _celPosted; // a capture for a loaded cel is on its way
     private int _arrived; // a cel or actor frame came in since the capture began
@@ -195,6 +196,14 @@ public sealed class ScriptedView
         }
         UpdateCutscene(null);
         _capturing ??= System.Threading.SynchronizationContext.Current;
+        if (HiResImages.DisplayScale != _displayScale)
+        {
+            // Shown larger than before: the actors' frames made again, their hi-res cels at the size it needs.
+            _displayScale = HiResImages.DisplayScale;
+            _actorImages.Clear();
+            _actorFrames.Clear();
+            _warmed.Clear();
+        }
         UpdateScene();
         Upgrade();
         UpdateColours();
@@ -371,7 +380,7 @@ public sealed class ScriptedView
     private int _preloadRoom = -1;
     private List<int> _roomCostumes; // the costumes kept in the room's file, once a worker has listed them (and read their mods)
     private readonly HashSet<int> _preloaded = []; // costumes whose cels are asked for (or that have none, or don't fit)
-    private readonly List<AkosHiResCel> _preloadCels = [];
+    private readonly List<(AkosHiResCel Cel, int Level)> _preloadCels = [];
     private long _preloadBytes;
     private bool _preloadDone;
 
@@ -419,18 +428,23 @@ public sealed class ScriptedView
                 }
             if (_preloadDone) return false;
         }
-        bool waiting = _roomCostumes == null;
+        bool waiting = false;
         long budget = (long)(HiResImages.MaxBytes * PreloadShare);
         var vm = Game.Vm;
-        // The costumes on show, then those the game holds locked (the verb coin, Guybrush), then the room's. A locked one
-        // neither on show nor the room's is loaded behind the room rather than holding it black (Guybrush, on the title).
-        var shown = vm.Actors.Pictures.Concat(vm.Actors.UpperPictures).Select(p => p.Costume?.Number ?? 0).ToList();
+        // The costumes on show, then those the game holds locked (the verb coin, Guybrush). Not the rest of the room's: which
+        // its scripts put on can hang on the game's state (room 13's Guybrush is costume 64, or 65 tarred and feathered), and
+        // all of them came to 451 cels, a GB; one put on later loads as it's drawn, the actor in its last frame meanwhile.
+        // A locked one neither on show nor the room's is loaded behind the room (Guybrush, on the title). Each costume's
+        // cels at the size the largest actor in it shows them (HiResImages.LevelFor): the map's tiny Guybrush, much smaller.
+        var scales = new Dictionary<int, int>();
+        foreach (var p in vm.Actors.Pictures.Concat(vm.Actors.UpperPictures))
+            if (p.Costume?.Number is int c and > 0) scales[c] = Math.Max(scales.GetValueOrDefault(c), p.Scale);
         var locked = vm.State.LockedCostumes.ToArray();
-        var order = shown.Concat(locked).Concat(_roomCostumes ?? []);
-        foreach (int n in order)
+        foreach (int n in scales.Keys.Concat(locked))
         {
             if (n <= 0 || _preloaded.Contains(n)) continue;
-            bool behind = Array.IndexOf(locked, n) >= 0 && !shown.Contains(n) && _roomCostumes?.Contains(n) != true;
+            bool behind = Array.IndexOf(locked, n) >= 0 && !scales.ContainsKey(n) && _roomCostumes?.Contains(n) != true;
+            int scale = scales.GetValueOrDefault(n, 255);
             // Made on a worker if it isn't yet: parsing a costume takes a capture's time (Guybrush's, 20 ms).
             if (!store.TryCostume(n, out var costume))
             {
@@ -447,20 +461,21 @@ public sealed class ScriptedView
             if (costume?.Data?.ModCels is not { } cels) continue;
             long bytes = 0;
             foreach (var cel in cels.Values)
-                if (cel.HiRes is { } h) bytes += (long)h.Width * h.Height * h.Scale * h.Scale * 4;
+                if (cel.HiRes is { } h) bytes += ((long)h.Width * h.Height * h.Scale * h.Scale * 4) >> (2 * HiResImages.LevelFor(h, scale));
             if (bytes == 0 || _preloadBytes + bytes > budget) continue; // too much for the cache: loaded as it's drawn
             _preloadBytes += bytes;
             foreach (var cel in cels.Values)
                 if (cel.HiRes != null)
                 {
-                    HiResImages.Want(cel.HiRes, warm: true);
-                    if (!behind) _preloadCels.Add(cel.HiRes);
+                    int level = HiResImages.LevelFor(cel.HiRes, scale);
+                    HiResImages.Want(cel.HiRes, level, warm: true);
+                    if (!behind) _preloadCels.Add((cel.HiRes, level));
                 }
         }
         // Checked on from the first not in last time: one looked up checks its file now and then (each of a room's thousand).
         if (!waiting)
             for (; _preloadChecked < _preloadCels.Count; _preloadChecked++)
-                if (!HiResImages.TryCel(_preloadCels[_preloadChecked], out _, warm: true))
+                if (!HiResImages.TryCel(_preloadCels[_preloadChecked].Cel, _preloadCels[_preloadChecked].Level, out _, warm: true))
                 {
                     waiting = true;
                     break;
@@ -506,14 +521,15 @@ public sealed class ScriptedView
         {
             var p = pictures[i];
             if (p.Costume is not { ModsPending: false, Data.ModCels: { } cels } costume) continue;
-            if (_warmed.Add((costume.Number, -1)))
+            // Every cel at the size this actor shows them (HiResImages.LevelFor): asked for again at another size.
+            if (_warmed.Add((costume.Number, -1 - CostumeLevel(cels, p.Scale))))
             {
                 long bytes = 0;
                 foreach (var cel in cels.Values)
-                    if (cel.HiRes is { } h) bytes += (long)h.Width * h.Height * h.Scale * h.Scale * 4;
+                    if (cel.HiRes is { } h) bytes += ((long)h.Width * h.Height * h.Scale * h.Scale * 4) >> (2 * HiResImages.LevelFor(h, p.Scale));
                 if (bytes > 0 && bytes <= HiResImages.MaxBytes / 4)
                     foreach (var cel in cels.Values)
-                        if (cel.HiRes != null) HiResImages.Want(cel.HiRes, warm: true);
+                        if (cel.HiRes != null) HiResImages.Want(cel.HiRes, HiResImages.LevelFor(cel.HiRes, p.Scale), warm: true);
             }
             // The cels numbered near those on show: loaded if they aren't, and sent to the GPU once they are (only these: a
             // room's preloaded cels are more than its texture cache holds), so an animation's next cel is up before it's drawn.
@@ -521,10 +537,25 @@ public sealed class ScriptedView
                 for (int n = placed.Cel - WarmAround; n <= placed.Cel + WarmAround; n++)
                 {
                     if (!cels.TryGetValue(n, out var cel) || cel.HiRes == null) continue;
-                    if (HiResImages.TryCel(cel.HiRes, out var image, warm: true) && image != null && GpuUploads.Active) GpuUploads.Want(image);
+                    if (HiResImages.TryCel(cel.HiRes, HiResImages.LevelFor(cel.HiRes, p.Scale), out var image, warm: true) && image != null && GpuUploads.Active)
+                        GpuUploads.Want(image);
                 }
         }
     }
+
+    /// <summary>
+    /// The level (<see cref="HiResImages.LevelFor"/>) a costume's cels are shown at by an actor at <paramref name="scale"/>: its
+    /// first hi-res cel's, whose scale is found once for the costume's cels (asked each capture: looking through them made garbage).
+    /// </summary>
+    private static int CostumeLevel(IReadOnlyDictionary<int, AkosModCel> cels, int scale) =>
+        scale >= 255 ? 0 : HiResImages.LevelFor(CelScales.GetValue(cels, static c =>
+        {
+            foreach (var (_, cel) in c)
+                if (cel.HiRes != null) return new System.Runtime.CompilerServices.StrongBox<int>(cel.HiRes.Scale);
+            return new System.Runtime.CompilerServices.StrongBox<int>(1);
+        }).Value, scale);
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<IReadOnlyDictionary<int, AkosModCel>, System.Runtime.CompilerServices.StrongBox<int>> CelScales = new();
 
     private readonly HashSet<int> _protectedCostumes = [];
     private readonly HashSet<int> _protectNow = []; // ProtectCostumes's costumes, made again each capture in the same set
@@ -817,7 +848,19 @@ public sealed class ScriptedView
         if (_holdActorFrames) pictures = [.. pictures.Select(Held)];
         return RoomSceneBuilder.SceneActors(pictures, scene.ZMasks.Count, _actorImages, Game.ActorSlide, _screen, Game.Vm.Palette.ShadowFactors, indexed: true,
             shadowGains: Game.Vm.Palette.ShadowGains, fullSize: FullSizeActors, loading: loading, frames: RenderActorsOnWorkers ? _actorFrames : null,
-            trace: Trace == null ? null : (actor, what) => _traced.Add($"actor {actor} {what}"), renderMissing: showing);
+            trace: Trace == null ? null : (actor, what) => _traced.Add($"actor {actor} {what}"), renderMissing: showing, view: CameraView());
+    }
+
+    /// <summary>How far past the screen's edges an actor still counts as on it: its frames made before it walks in.</summary>
+    private const int ViewMargin = 160;
+
+    /// <summary>The room the screen shows, where the camera is and where it's going (the smooth camera trails the engine's), and <see cref="ViewMargin"/> round it.</summary>
+    private SKRect CameraView()
+    {
+        var (now, target) = (Game.Camera, Game.CameraTarget);
+        float half = (float)GameState.PageSize.Width / 2 + ViewMargin, halfDown = (float)GameState.PageSize.Height / 2 + ViewMargin;
+        return new SKRect((float)Math.Min(now.X, target.X) - half, (float)Math.Min(now.Y, target.Y) - halfDown,
+            (float)Math.Max(now.X, target.X) + half, (float)Math.Max(now.Y, target.Y) + halfDown);
     }
 
     /// <summary>The picture with the frame its actor had first in this costume while frames are held.</summary>

@@ -134,6 +134,8 @@ public sealed class GameFrame
         paint.Color = Letterbox;
         canvas.DrawRect(viewport, paint);
         var picture = GameView.PictureRect(viewport);
+        // How large the game's shown, in device pixels to a game pixel: hi-res cels are kept no larger than that needs.
+        if (picture.Width > 0) Rooms.HiResImages.Displayed(picture.Width / (float)GameState.CanvasWidth * canvas.TotalMatrix.ScaleX);
         if (picture.Width <= 0 || picture.Height <= 0) return;
         paint.Color = Room != null ? Letterbox : IsRunning ? Stage : StageStopped;
         canvas.DrawRect(picture, paint);
