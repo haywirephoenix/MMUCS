@@ -15,6 +15,14 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- Hot code is optimized as soon as it's called 30 times, not once no new method has been compiled for 100 ms: entering
+         a room compiles new methods throughout, so its costumes' palette import and cel decoding ran unoptimized the whole
+         time (room 13's map was black 1 s, 0.5 s with this). -->
+    <RuntimeHostConfigurationOption Include="System.Runtime.TieredCompilation.CallCountingDelayMs" Value="0" />
+  </ItemGroup>
+
+
+  <ItemGroup>
     <!-- Real Skia rendering without a screen: views, bindings and draw operations run as in the app. -->
     <PackageReference Include="Avalonia.Headless" Version="12.1.6" />
     <PackageReference Include="Avalonia.Skia" Version="12.1.6" />
