@@ -20,7 +20,7 @@ public static class ScummBackgroundCache
     
     private const string CacheBucket = "backgrounds";
     
-    private static readonly Dictionary<int, BackgroundResult> RamCache = [];
+    private static readonly Dictionary<int, BackgroundResult> RamCache = []; // locked: scenes are built on workers, two at once for a room
     private const int HeaderSize = 12;
     public static string GetBackgroundCachePath(int roomId)
     {
@@ -36,7 +36,10 @@ public static class ScummBackgroundCache
     int paletteIndex,
     CancellationToken token)
     {
-        if (!cacheDisabled && RamCache.TryGetValue(roomId, out var cachedResult))
+        BackgroundResult cachedResult = default;
+        bool cached;
+        lock (RamCache) cached = !cacheDisabled && RamCache.TryGetValue(roomId, out cachedResult);
+        if (cached)
         {
             var (paletteBytes, outImage) = RoomDecoders.ResolveImageAndPalette(room, rmhd, cachedResult.Surface, paletteIndex);
             return new BackgroundResult(cachedResult.Surface, paletteBytes, outImage);
@@ -79,7 +82,7 @@ public static class ScummBackgroundCache
         }, token);
         
         if (result.Surface != null && !cacheDisabled && !token.IsCancellationRequested)
-            RamCache[roomId] = result;
+            lock (RamCache) RamCache[roomId] = result;
 
         return result;
     }
@@ -154,14 +157,14 @@ public static class ScummBackgroundCache
     
     public static void ClearRamCache()
     {
-        RamCache.Clear();
+        lock (RamCache) RamCache.Clear();
     }
     
     public static void ClearDiskCache()
     {
         try
         {
-            RamCache.Clear();
+            lock (RamCache) RamCache.Clear();
             string globalPath = CorePaths.CacheDir(CacheBucket);
 
             if (Directory.Exists(globalPath))
