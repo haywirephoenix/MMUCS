@@ -11,14 +11,15 @@ namespace MMUCS.Runtime.Scripts;
 /// lifted by the elevation), and the z-plane it's cut by (<see cref="FromBox"/>: the walk box's, which the
 /// engine keeps within the room's planes). <see cref="FromX"/>, <see cref="FromY"/>: where the frame before
 /// drew it (its own place when it wasn't drawn or wore another costume), and <see cref="FromScale"/> how big (0: as now),
-/// for a view that slides actors between frames.
+/// for a view that slides actors between frames. <see cref="BoxScaled"/>: its scale is the walk boxes' (it doesn't ignore them),
+/// so it changes as the actor walks.
 /// <see cref="Remap"/> is the actor's own colours for the costume's (<c>actor N palette</c>, <c>remap-costume</c>):
 /// a screen colour for each costume colour, 0xFF for the costume's own (AKPL); null when there are none.
 /// The colours are the screen's (<see cref="ScreenPalette"/>) when it's drawn.
 /// <see cref="ShadowMode"/> is how its shadow colours draw (<see cref="AkosShadow"/>).
 /// </summary>
 public sealed record ActorPicture(int Actor, Costume Costume, AkosFrame Frame, bool Mirrored, int Scale, int X, int Y, int ZPlane, bool FromBox, int FromX, int FromY,
-    int[] Remap = null, int ShadowMode = 0, int FromScale = 0)
+    int[] Remap = null, int ShadowMode = 0, int FromScale = 0, bool BoxScaled = false)
 {
     /// <summary>What decides the picture's pixels in palette indices (not where it is, nor the palette), for caching them.</summary>
     public string Key { get; } = $"{Costume.Number}:{(Mirrored ? 1 : 0)}:{Scale}:" + string.Join(";", Frame.Cels.Select(c => $"{c.Cel},{c.X},{c.Y}"))
@@ -586,7 +587,7 @@ public sealed partial class ActorTable
         int fromScale = same && a.LastPictureScale > 0 ? a.LastPictureScale : scale;
         (a.LastPicturePlace, a.LastPictureScale) = ((a.X, y, a.Costume), scale);
         return new ActorPicture(a.Number, costume, frame, mirrored, scale, a.X, y, fromBox ? BoxMask(a.Walkbox) : a.ForceClip, fromBox, X, Y,
-            ActorPicture.RemapOf(a.Palette, costume.Data.Palette.Length), a.ShadowMode, fromScale);
+            ActorPicture.RemapOf(a.Palette, costume.Data.Palette.Length), a.ShadowMode, fromScale, !a.IgnoreBoxes);
     }
 
     /// <summary>

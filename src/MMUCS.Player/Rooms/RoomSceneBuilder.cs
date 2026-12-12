@@ -293,29 +293,27 @@ public static class RoomSceneBuilder
             var (x, y) = Slid(p, slide);
             // The picture is rendered at this frame's scale; sliding, it's drawn larger or smaller about the actor's
             // origin (its feet) by how far its scale has to go from the last frame's, so it grows as smoothly as it moves.
-            float s = SlidScale(p, slide) * p.Scale / renderScale;
-            // A stand-in at the scale it was drawn at, which its picture was rendered for: not this frame's, whose costume can
-            // differ. One of the costume before stays where it was too, as the new costume's place can be another (a costume
-            // drawn from the room's middle); in the same costume it goes where the actor is now.
+            float slid = SlidScale(p, slide), s = slid * p.Scale / renderScale;
+            // Its picture's top left from the origin, and its scale across and down.
+            float left = -image.OriginX * s, top = -image.OriginY * s, across = s, down = s;
             if (standIn && frames.ShownAt(p.Actor) is { } shownAt)
             {
-                s = shownAt.Scale;
+                // A stand-in as it was drawn, which its picture was rendered for: not this frame's, whose costume can differ.
+                // One of the costume before stays where it was too, as the new costume's place can be another (a costume
+                // drawn from the room's middle); in the same costume it goes where the actor is now.
+                (left, top, across, down) = (shownAt.Left, shownAt.Top, shownAt.Scale, shownAt.ScaleY);
                 if (shownAt.Costume != p.Costume.Number) (x, y) = (shownAt.X, shownAt.Y);
             }
-            frames?.Shown(p.Actor, p.Costume.Number, image, standIn, s, x, y);
             // Rendered at full size and scaled smoothly: over the engine's picture at this scale (about the origin as it slides),
             // not scaled about the origin, so an actor made of pieces (a boat in three costumes in room 10) meets as the engine's do.
-            if (!standIn && renderScale != p.Scale && image.Image is { } full &&
-                AkosFrames.DrawnBounds(data, p.Frame, p.Scale, p.Mirrored) is var (l, t, r, b) &&
+            // Not one the walk boxes scale: its scale changes as it walks, and fitted to the engine's whole pixels at each it jitters.
+            else if (!standIn && !p.BoxScaled && renderScale != p.Scale && image.Image is { } full &&
                 AkosFrames.DrawnBounds(data, p.Frame, renderScale, p.Mirrored) is var (fl, ft, fr, fb) &&
-                fr - fl == full.Width && fb - ft == full.Height)
-            {
-                float slid = SlidScale(p, slide);
-                list.Add(new SceneActor(full, x + l * slid, y + t * slid, (r - l) * slid / full.Width, plane, i, p.Actor, image.Shadow, image.Light, image.HiRes,
-                    (b - t) * slid / full.Height));
-                continue;
-            }
-            list.Add(new SceneActor(image.Image, x - image.OriginX * s, y - image.OriginY * s, s, plane, i, p.Actor, image.Shadow, image.Light, image.HiRes));
+                fr - fl == full.Width && fb - ft == full.Height &&
+                EngineFit(data, p.Frame, p.Scale, renderScale, p.Mirrored, (fl, ft, fr, fb)) is var (ax, bx, ay, by))
+                (left, top, across, down) = ((ax * fl + bx) * slid, (ay * ft + by) * slid, ax * slid, ay * slid);
+            frames?.Shown(p.Actor, p.Costume.Number, image, standIn, x, y, left, top, across, down);
+            list.Add(new SceneActor(image.Image, x + left, y + top, across, plane, i, p.Actor, image.Shadow, image.Light, image.HiRes, down));
         }
         return list;
 
@@ -381,6 +379,28 @@ public static class RoomSceneBuilder
         double t = Math.Max(0, slide);
         return ((float)(p.FromX + dx * t), (float)(p.FromY + dy * t));
     }
+
+    /// <summary>
+    /// How a costume's full-size picture (at <paramref name="renderScale"/>) maps onto the engine's at <paramref name="scale"/>, across and
+    /// down: an engine pixel from the actor's origin is A·u + B for a full-size one u. Fitted to the first frame of the costume met at that
+    /// scale (its picture's edges where the engine draws them) and kept for the costume's other frames, so the parts that stay put in an
+    /// animation stay put on the screen: a fit to each frame's own edges moves the whole picture whenever a part sticks out further
+    /// (the boat in room 10 rocking). Null for a frame the engine draws nothing of.
+    /// </summary>
+    private static (float Ax, float Bx, float Ay, float By)? EngineFit(AkosData data, AkosFrame frame, int scale, int renderScale, bool mirror,
+        (int L, int T, int R, int B) full)
+    {
+        var fits = Fits.GetOrCreateValue(data);
+        lock (fits)
+        {
+            if (fits.TryGetValue((scale, renderScale, mirror), out var fit)) return fit;
+            if (AkosFrames.DrawnBounds(data, frame, scale, mirror) is not var (l, t, r, b)) return null;
+            float ax = (float)(r - l) / (full.R - full.L), ay = (float)(b - t) / (full.B - full.T);
+            return fits[(scale, renderScale, mirror)] = (ax, l - ax * full.L, ay, t - ay * full.T);
+        }
+    }
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<AkosData, Dictionary<(int, int, bool), (float, float, float, float)>> Fits = new();
 
     /// <summary>
     /// How much bigger than its picture (rendered at this frame's scale) to draw an actor <paramref name="slide"/> of the

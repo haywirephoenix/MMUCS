@@ -31,9 +31,9 @@ public class ActorFramesTests
         Assert.Same(image, got);
         Assert.Equal(1, renders);
 
-        frames.Shown(3, 7, image, scale: 0.8f, x: 150, y: 342);
+        frames.Shown(3, 7, image, x: 150, y: 342, left: -20, top: -60, scale: 0.8f, scaleY: 0.75f);
         Assert.Same(image, frames.StandIn(3, 7));
-        Assert.Equal((7, 150f, 342f, 0.8f), frames.ShownAt(3)); // a stand-in is drawn at the scale and (for a costume switch) place it was shown at
+        Assert.Equal(new ActorFrames.Placement(7, 150, 342, -20, -60, 0.8f, 0.75f), frames.ShownAt(3)); // a stand-in is drawn as it was shown (for a costume switch, where too)
         Assert.Equal(0, frames.TakeSwitches()); // in its own costume: no switch
         // A costume just put on: the last frame of the one before, only for a moment, and counted, so the view holds its frame.
         Assert.Same(image, frames.StandIn(3, 8));
@@ -45,7 +45,7 @@ public class ActorFramesTests
         // A stand-in shown isn't the actor's own frame; its own one, in the new costume, is.
         frames.Shown(3, 8, image, standIn: true, x: 320, y: 240);
         Assert.Null(frames.StandIn(3, 8));
-        Assert.Equal((7, 150f, 342f, 0.8f), frames.ShownAt(3));
+        Assert.Equal(new ActorFrames.Placement(7, 150, 342, -20, -60, 0.8f, 0.75f), frames.ShownAt(3));
         var walking = new RoomSceneBuilder.ActorImage(null, null, 5, 6);
         frames.Shown(3, 8, walking);
         Assert.Same(walking, frames.StandIn(3, 8));

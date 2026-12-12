@@ -474,5 +474,29 @@ public class RoomSceneTests
         // Each piece ends where the next begins.
         Assert.Equal(smooth[1].X, smooth[0].X + smooth[0].Image.Width * smooth[0].Scale, 3);
         Assert.Equal(smooth[2].X, smooth[1].X + smooth[1].Image.Width * smooth[1].Scale, 3);
+        // One the walk boxes scale is scaled evenly about its origin instead, so it doesn't jitter as its scale changes.
+        var walker = RoomSceneBuilder.SceneActors([boat[1] with { BoxScaled = true }], 0, indexed: true, fullSize: true)[0];
+        Assert.Equal(220f / 255, walker.Scale, 3);
+        Assert.Equal(walker.Scale, walker.Down);
+        // As the middle piece animates (rocking, positions 248-408), its frames keep the costume's mapping onto the engine's
+        // picture: its origin stays where it is and its scale with it, so the parts that don't move don't jitter.
+        var middle = store.Costume(38);
+        var origins = new HashSet<(double, double, double, double)>();
+        for (int position = 248; position <= 408; position += 8)
+        {
+            var frame = AkosFrames.ComposeAt(middle.Data, [position]);
+            var a = RoomSceneBuilder.SceneActors([Piece(6, 38, position, 228)], 0, indexed: true, fullSize: true)[0];
+            var (l, t, _, _) = AkosFrames.DrawnBounds(middle.Data, frame, 255, false).Value;
+            origins.Add((Math.Round(a.X - l * a.Scale, 3), Math.Round(a.Y - t * a.Down, 3), Math.Round(a.Scale, 4), Math.Round(a.Down, 4)));
+        }
+        Assert.Single(origins);
+        // In the game a new frame renders on a worker, the last one standing in meanwhile: drawn just as it was, fitted, not
+        // scaled about its origin (which moved the piece each time a frame came in).
+        var frames = new ActorFrames();
+        var shown = RoomSceneBuilder.SceneActors([Piece(6, 38, 248, 228)], 0, indexed: true, fullSize: true, frames: frames)[0];
+        var standIn = RoomSceneBuilder.SceneActors([Piece(6, 38, 256, 228)], 0, indexed: true, fullSize: true, frames: frames)[0];
+        Assert.Equal(1, frames.TakeStandIns());
+        Assert.Same(shown.Image, standIn.Image);
+        Assert.Equal((shown.X, shown.Y, shown.Scale, shown.Down), (standIn.X, standIn.Y, standIn.Scale, standIn.Down));
     }
 }

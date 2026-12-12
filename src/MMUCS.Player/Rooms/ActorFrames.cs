@@ -19,7 +19,13 @@ public sealed class ActorFrames
 
     private readonly Dictionary<string, RoomSceneBuilder.ActorImage> _images = new(StringComparer.Ordinal);
     private readonly HashSet<string> _rendering = new(StringComparer.Ordinal);
-    private readonly Dictionary<int, (int Costume, RoomSceneBuilder.ActorImage Image, float Scale, float X, float Y)> _shown = [];
+    private readonly Dictionary<int, (int Costume, RoomSceneBuilder.ActorImage Image, Placement Place)> _shown = [];
+
+    /// <summary>
+    /// Where an actor's frame was drawn: its origin in the room (<see cref="X"/>, <see cref="Y"/>), its picture's top left from there
+    /// (<see cref="Left"/>, <see cref="Top"/>, room pixels) and its scale to the room across and down.
+    /// </summary>
+    public readonly record struct Placement(int Costume, float X, float Y, float Left, float Top, float Scale, float ScaleY);
     private int _generation;
 
     /// <summary>A frame was rendered (on a worker).</summary>
@@ -99,8 +105,12 @@ public sealed class ActorFrames
         }
     }
 
-    /// <summary>Notes the frame <paramref name="actor"/> is shown in (a stand-in isn't its own: its last frame stays as it was).</summary>
-    public void Shown(int actor, int costume, RoomSceneBuilder.ActorImage image, bool standIn = false, float scale = 1, float x = 0, float y = 0)
+    /// <summary>
+    /// Notes the frame <paramref name="actor"/> is shown in and how it's drawn (<paramref name="left"/>, <paramref name="top"/>: its
+    /// picture's top left from its origin at <paramref name="x"/>, <paramref name="y"/>); a stand-in isn't its own: its last frame stays as it was.
+    /// </summary>
+    public void Shown(int actor, int costume, RoomSceneBuilder.ActorImage image, bool standIn = false, float x = 0, float y = 0, float left = 0, float top = 0,
+        float scale = 1, float scaleY = 1)
     {
         if (standIn)
         {
@@ -109,20 +119,21 @@ public sealed class ActorFrames
         }
         lock (_images)
         {
-            _shown[actor] = (costume, image, scale, x, y);
+            _shown[actor] = (costume, image, new Placement(costume, x, y, left, top, scale, scaleY));
             _switching.Remove(actor);
         }
     }
 
     /// <summary>
-    /// Where and how <paramref name="actor"/>'s last frame was drawn: its costume, the place of its origin in the room and
-    /// its picture's scale to the room, so a stand-in is drawn as it was. A costume just put on can be drawn at another
+    /// Where and how <paramref name="actor"/>'s last frame was drawn: its costume, the place of its origin in the room, its
+    /// picture's place from there and its scale to the room, so a stand-in is drawn as it was (a smoothly scaled frame fitted
+    /// over the engine's picture too, not scaled about its origin, which moved the boat's pieces in room 10 as each new frame came in). A costume just put on can be drawn at another
     /// scale (Guybrush's pick-up, at 255 where he walks at 207) and from another place (his slap on Bill's back, a costume
     /// drawn from the room's middle with its cels placed about it).
     /// </summary>
-    public (int Costume, float X, float Y, float Scale)? ShownAt(int actor)
+    public Placement? ShownAt(int actor)
     {
-        lock (_images) return _shown.TryGetValue(actor, out var shown) ? (shown.Costume, shown.X, shown.Y, shown.Scale) : null;
+        lock (_images) return _shown.TryGetValue(actor, out var shown) ? shown.Place : null;
     }
 
     /// <summary>Keeps a frame rendered elsewhere (in the capture) as <paramref name="key"/>.</summary>
