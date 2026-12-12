@@ -37,6 +37,17 @@ internal static class ModsCommand
             int toAt = a.IndexOf("--to");
             return Pack(a[packAt + 1], toAt >= 0 && toAt + 1 < a.Count ? a[toAt + 1] : a[packAt + 1]);
         }
+        int compareAt = a.IndexOf("--compare");
+        if (compareAt >= 0)
+        {
+            if (compareAt + 2 >= a.Count || a[compareAt + 1].StartsWith("--") || a[compareAt + 2].StartsWith("--"))
+            {
+                Console.Error.WriteLine("mods --compare A B [--only TEXT]: B is A copied at a lower scale");
+                return 2;
+            }
+            int onlyAt = a.IndexOf("--only");
+            return ModsCompare.Run(root, a[compareAt + 1], a[compareAt + 2], onlyAt >= 0 && onlyAt + 1 < a.Count ? a[onlyAt + 1] : null);
+        }
         int rescaleAt = a.IndexOf("--rescale");
         if (rescaleAt >= 0)
         {

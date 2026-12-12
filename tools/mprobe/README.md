@@ -141,6 +141,12 @@ mprobe mods --rescale ~/Games/COMI/_mods/UpscaledActors --scale 2              #
 mprobe mods --rescale ~/Games/COMI/_mods/UpscaledActors --scale 2 --out ~/x --name "Actors 2×"
 ```
 
+`mods --compare A B [--only TEXT]` holds B, a copy of A at a lower scale, to A: each picture against A's halved as the copy halves it (pixels that differ, by how much at most, and both alpha spreads: see-through / part / opaque), and each costume cel as the game reads it from both, game pixel by game pixel, with the most common colour changes (palette index and RGB). `--only` keeps the folders whose path has TEXT in it:
+
+```bash
+mprobe mods --compare ~/Games/COMI/_mods/UpscaledActors ~/Games/COMI/_mods/UpscaledActors_2x --only akos_02EFF276
+```
+
 ## Checking the interpreter
 
 ```bash
