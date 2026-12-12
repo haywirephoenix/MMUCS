@@ -359,7 +359,7 @@ public static class RoomSceneBuilder
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<IReadOnlyDictionary<int, AkosModCel>, int[]> CelScales = new();
 
     /// <summary>Whether any of <paramref name="p"/>'s frame, where it's drawn now or was last frame (it slides between), is in <paramref name="view"/>.</summary>
-    private static bool InView(ActorPicture p, SKRect view)
+    internal static bool InView(ActorPicture p, SKRect view)
     {
         if (p.Frame is not { IsEmpty: false } frame || p.Costume?.Data is not { } data) return true;
         var (l, t, r, b) = frame.Bounds;

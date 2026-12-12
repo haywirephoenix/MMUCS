@@ -432,15 +432,22 @@ public sealed class ScriptedView
         // all of them came to 451 cels, a GB; one put on later loads as it's drawn, the actor in its last frame meanwhile.
         // A locked one neither on show nor the room's is loaded behind the room (Guybrush, on the title). Each costume's
         // cels at the size the largest actor in it shows them (HiResImages.LevelFor): the map's tiny Guybrush, much smaller.
-        var scales = new Dictionary<int, int>();
+        // An actor off the screen (room 15's actor 17 at 0,0, costume 83's 142 MB) isn't: loaded as it comes into view.
+        // A locked one off the screen still at its actor's scale (not whole: Guybrush's, 532 MB).
+        var (scales, offScreen) = (new Dictionary<int, int>(), new Dictionary<int, int>());
+        var view = CameraView();
         foreach (var p in vm.Actors.Pictures.Concat(vm.Actors.UpperPictures))
-            if (p.Costume?.Number is int c and > 0) scales[c] = Math.Max(scales.GetValueOrDefault(c), p.Scale);
+            if (p.Costume?.Number is int c and > 0)
+            {
+                var into = RoomSceneBuilder.InView(p, view) ? scales : offScreen;
+                into[c] = Math.Max(into.GetValueOrDefault(c), p.Scale);
+            }
         var locked = vm.State.LockedCostumes.ToArray();
         foreach (int n in scales.Keys.Concat(locked))
         {
             if (n <= 0 || _preloaded.Contains(n)) continue;
             bool behind = Array.IndexOf(locked, n) >= 0 && !scales.ContainsKey(n) && _roomCostumes?.Contains(n) != true;
-            int scale = scales.GetValueOrDefault(n, 255);
+            int scale = scales.TryGetValue(n, out int shown) ? shown : offScreen.GetValueOrDefault(n, 255);
             // Made on a worker if it isn't yet: parsing a costume takes a capture's time (Guybrush's, 20 ms).
             if (!store.TryCostume(n, out var costume))
             {
