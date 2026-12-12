@@ -79,18 +79,20 @@ public sealed partial class PackToolViewModel : ObservableObject
 
     private static PackModRow Row(GameMods.Mod mod)
     {
-        var (packed, loose) = ModPacker.State(mod.Folder);
+        var (packed, loose, uncleaned) = ModPacker.State(mod.Folder);
         string state = (packed, loose) switch
         {
             (0, _) => $"not packed: {loose} folder{S(loose)} of images",
             (_, 0) => $"packed: {packed} folder{S(packed)}",
             _ => $"{packed} folder{S(packed)} packed, {loose} with PNGs not packed",
         };
+        // Packs made before packing cleaned the pixels: packing again makes them about a third of the size.
+        if (uncleaned > 0) state += $" ({uncleaned} pack{S(uncleaned)} from before cleaning: Pack shrinks {(uncleaned == 1 ? "it" : "them")})";
         long bytes = 0;
         foreach (string dir in ModPacker.Folders(mod.Folder))
             foreach (var f in new DirectoryInfo(dir).EnumerateFiles()) bytes += f.Length;
-        // Ok: all packed; Note: none packed; Warning: some of each.
-        var level = packed == 0 ? ModCheck.Level.Note : loose == 0 ? ModCheck.Level.Ok : ModCheck.Level.Warning;
+        // Ok: all packed (and cleaned); Note: none packed; Warning: some of each, or packs to clean.
+        var level = packed == 0 ? ModCheck.Level.Note : loose == 0 && uncleaned == 0 ? ModCheck.Level.Ok : ModCheck.Level.Warning;
         return new PackModRow(mod, mod.Name + (mod.Enabled ? "" : " (off)"), state, Megabytes(bytes), level);
     }
 
