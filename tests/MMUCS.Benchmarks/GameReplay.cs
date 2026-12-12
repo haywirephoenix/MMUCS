@@ -17,7 +17,7 @@ namespace MMUCS.Benchmarks;
 /// (memory still held then is kept by something; memory freed only then was garbage waiting on the GC).
 /// <para>Options after the game: <c>--file F</c> (default: the latest recording), <c>--presents N</c> per jiffy
 /// (default 2, a 120 Hz display), <c>--no-smooth</c>, <c>--every S</c> seconds for a memory line within a room
-/// (default 10), <c>--collect</c> (a full collection at each line, to show what's held), <c>--seconds S</c> (run on past the recording's end, the game left idle), <c>--draw</c>, <c>--gpu</c> (drawn on the GPU, a surfaceless GL context, each frame waited for: slow first draws of new pictures show as they happen; pictures go up ahead as the window sends them, unless <c>--no-uploads</c>), <c>--trace</c> (each room's time from the change to its first frame, ticks over 8 ms, what the view holds a room for, the time a save's thumbnail takes, and a draw over 30 ms on the GPU split into Render and the GPU, then drawn again), <c>--fast</c> (as fast as it goes, not in real time: scenes built in the
+/// (default 10), <c>--collect</c> (a full collection at each line, to show what's held), <c>--seconds S</c> (run on past the recording's end, the game left idle), <c>--draw</c>, <c>--gpu</c> (drawn on the GPU, a surfaceless GL context, each frame waited for: slow first draws of new pictures show as they happen; pictures go up ahead as the window sends them, unless <c>--no-uploads</c>), <c>--trace</c> (each room's time from the change to its first frame, ticks over 8 ms, what the view holds a room for, the time a save's thumbnail takes, and a draw over 30 ms on the GPU split into Render and the GPU, then drawn again), <c>--allocations</c> (what each room allocated, by type, from the runtime's allocation samples), <c>--fast</c> (as fast as it goes, not in real time: scenes built in the
 /// background may not arrive). Set up as the game window is: costumes' mods read on workers, rooms' costumes preloaded. Hi-res mods are on when the game's mods folder enables them, as in the window. No sound.</para>
 /// </summary>
 public static class GameReplay
@@ -36,6 +36,8 @@ public static class GameReplay
         double every = double.TryParse(Opt("--every"), System.Globalization.CultureInfo.InvariantCulture, out var e) ? e : 10;
         bool smooth = !args.Contains("--no-smooth");
         bool trace = args.Contains("--trace");
+        // --allocations: what was allocated in each room, by type (sampled).
+        using var sampler = args.Contains("--allocations") ? new AllocationSampler() : null;
         bool gpu = args.Contains("--gpu"), noUploads = args.Contains("--no-uploads"), drawing = gpu || args.Contains("--draw"), fast = args.Contains("--fast");
 
         var (boot, events) = InputRecording.Read(file);
@@ -98,6 +100,7 @@ public static class GameReplay
             if (game.CurrentRoom != seg.Room)
             {
                 seg.Print(proc, "");
+                sampler?.Print($"in room {seg.Room}");
                 seg = new Segment(game);
                 if (trace)
                 {
@@ -163,6 +166,7 @@ public static class GameReplay
             }
         }
         seg.Print(proc, "");
+        sampler?.Print($"in room {seg.Room}");
         last?.Release();
         Console.WriteLine($"last scene build: {view.Building.Status} {view.Building.Exception?.GetBaseException().Message}");
 
