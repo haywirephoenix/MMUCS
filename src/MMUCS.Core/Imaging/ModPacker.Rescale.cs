@@ -109,7 +109,7 @@ public static partial class ModPacker
                     return;
                 }
                 var argb = ModPack.Pixels(e);
-                if (e.FromSheet) ModSheets.TidyAlpha(argb);
+                if (e.TidyOnRead) ModSheets.TidyAlpha(argb);
                 var (halved, w, h) = Halved(argb, e.Width, e.Height, levels);
                 items[i] = Make(Copy(e, w, h, e.Scale / f, false, first[i]), halved, tidy: e.FromSheet, first[i], costume, offsets);
             });
@@ -147,7 +147,7 @@ public static partial class ModPacker
         var packed = Pack(dst, scale);
         return new Result(1, packed.Images, before, packed.BytesAfter, packed.Problems);
 
-        ModPack.Entry Copy(ModPack.Entry e, int width, int height, int entryScale, bool opaque, bool isFirst) => new()
+        static ModPack.Entry Copy(ModPack.Entry e, int width, int height, int entryScale, bool opaque, bool isFirst) => new()
         {
             Name = e.Name, Sheet = e.Sheet, X = e.X, Y = e.Y, W = e.W, H = e.H, Scale = entryScale, Width = width, Height = height,
             Opaque = opaque,

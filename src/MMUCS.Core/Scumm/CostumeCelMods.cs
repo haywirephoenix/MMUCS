@@ -352,7 +352,7 @@ public sealed class CostumeCelMods
             (w, h) = (entry.Width, entry.Height);
             argb = buffer(w, h);
             ModPack.PixelsInto(entry, argb);
-            LeaveOutShadow(argb, w, h, cel, tidy: entry.FromSheet);
+            LeaveOutShadow(argb, w, h, cel, tidy: entry.TidyOnRead);
             return;
         }
         var png = ModSheets.Load(cel.File);

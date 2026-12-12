@@ -179,7 +179,7 @@ public static class ModSheets
         if (frame.Packed is { } entry)
         {
             var pixels = ModPack.Pixels(entry);
-            if (entry.FromSheet) TidyAlpha(pixels);
+            if (entry.TidyOnRead) TidyAlpha(pixels);
             return new PngImage { Width = entry.Width, Height = entry.Height, Argb = pixels };
         }
         var sheet = Picture(frame.Picture);

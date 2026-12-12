@@ -65,8 +65,14 @@ public sealed class ModPack
         /// </summary>
         public bool Opaque { get; init; }
 
-        /// <summary>Whether it was on a sheet: its alpha is tidied as it's read, as a sheet's picture's is (<see cref="ModSheets.TidyAlpha(uint[])"/>).</summary>
+        /// <summary>Whether it was on a sheet: its alpha is tidied, as a sheet's picture's is (<see cref="ModSheets.TidyAlpha(uint[])"/>).</summary>
         public bool FromSheet => Sheet >= 0;
+
+        /// <summary>
+        /// Whether its alpha is still to be tidied as it's read: a sheet's image in a version 1 pack. A version 2 pack's
+        /// were tidied as they were packed (<see cref="ModPacker.Clean"/>), so reading one is the unpacking alone.
+        /// </summary>
+        public bool TidyOnRead => FromSheet && !Pack.Cleaned;
     }
 
     /// <summary>The pack's file.</summary>
