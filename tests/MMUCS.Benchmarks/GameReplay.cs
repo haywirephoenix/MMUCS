@@ -17,8 +17,8 @@ namespace MMUCS.Benchmarks;
 /// (memory still held then is kept by something; memory freed only then was garbage waiting on the GC).
 /// <para>Options after the game: <c>--file F</c> (default: the latest recording), <c>--presents N</c> per jiffy
 /// (default 2, a 120 Hz display), <c>--no-smooth</c>, <c>--every S</c> seconds for a memory line within a room
-/// (default 10), <c>--collect</c> (a full collection at each line, to show what's held), <c>--seconds S</c> (run on past the recording's end, the game left idle), <c>--draw</c>, <c>--gpu</c> (drawn on the GPU, a surfaceless GL context, each frame waited for: slow first draws of new pictures show as they happen; pictures go up ahead as the window sends them, unless <c>--no-uploads</c>), <c>--fast</c> (as fast as it goes, not in real time: scenes built in the
-/// background may not arrive). Hi-res mods are on when the game's mods folder enables them, as in the window. No sound.</para>
+/// (default 10), <c>--collect</c> (a full collection at each line, to show what's held), <c>--seconds S</c> (run on past the recording's end, the game left idle), <c>--draw</c>, <c>--gpu</c> (drawn on the GPU, a surfaceless GL context, each frame waited for: slow first draws of new pictures show as they happen; pictures go up ahead as the window sends them, unless <c>--no-uploads</c>), <c>--trace</c> (each room's time from the change to its first frame, ticks over 8 ms, what the view holds a room for, the time a save's thumbnail takes, and a draw over 30 ms on the GPU split into Render and the GPU, then drawn again), <c>--fast</c> (as fast as it goes, not in real time: scenes built in the
+/// background may not arrive). Set up as the game window is: costumes' mods read on workers, rooms' costumes preloaded. Hi-res mods are on when the game's mods folder enables them, as in the window. No sound.</para>
 /// </summary>
 public static class GameReplay
 {
@@ -35,22 +35,38 @@ public static class GameReplay
         int presents = int.TryParse(Opt("--presents"), out var p) ? Math.Max(1, p) : 2;
         double every = double.TryParse(Opt("--every"), System.Globalization.CultureInfo.InvariantCulture, out var e) ? e : 10;
         bool smooth = !args.Contains("--no-smooth");
+        bool trace = args.Contains("--trace");
         bool gpu = args.Contains("--gpu"), noUploads = args.Contains("--no-uploads"), drawing = gpu || args.Contains("--draw"), fast = args.Contains("--fast");
 
         var (boot, events) = InputRecording.Read(file);
         long endJiffy = events.Find(x => x.Kind == "end") is { Kind: not null } end ? end.Jiffy : events.Count > 0 ? events[^1].Jiffy + 60 : 600;
         if (double.TryParse(Opt("--seconds"), System.Globalization.CultureInfo.InvariantCulture, out var secs)) endJiffy = (long)(secs * 60);
         var root = ScummProject.Load(ScummProject.FindRelatedFiles(Host.GameFile), null);
-        using var game = new ScriptedGame();
+        // As the game window sets it up: costumes' mods read on workers, rooms' costumes preloaded, actors drawn on workers.
+        using var game = new ScriptedGame { CostumeModsInBackground = true };
         game.Load(root, Host.GameFile);
         game.BootParam = boot;
         game.SmoothCamera = smooth;
         game.SmoothWalk = smooth;
-        var view = new ScriptedView(game) { Text = SubtitleRenderer.Create(game.Fonts, SubtitleFontKind.Game, null, true) };
+        var view = new ScriptedView(game) { RenderActorsOnWorkers = true, PreloadRooms = true, Text = SubtitleRenderer.Create(game.Fonts, SubtitleFontKind.Game, null, true) };
         var hiRes = HiResMods.Load(Host.GameFile);
         Console.WriteLine($"{Path.GetFileName(file)}: {events.Count} inputs over {endJiffy / 60.0:0} s, boot {boot}; {presents} presents a jiffy{(drawing ? ", drawn" : ", not drawn")}, smooth camera {(smooth ? "on" : "off")}; " +
                           $"hi-res mods: {(hiRes.Mods.Count == 0 ? "none" : string.Join(", ", hiRes.Mods))}");
+        GameFrame last = null;
+        // A save's thumbnail (the F1 menu takes one before it draws itself), as the window takes it (on a worker): timed.
+        game.TakeThumbnail = () =>
+        {
+            if (last == null) return null;
+            long t = Stopwatch.GetTimestamp();
+            var png = last.PagePngAsync(ScriptedGame.ThumbnailWidth, ScriptedGame.ThumbnailHeight);
+            png.ContinueWith(_ => Console.WriteLine($"         thumbnail drawn on a worker in {Stopwatch.GetElapsedTime(t).TotalMilliseconds:0} ms"));
+            return png;
+        };
         game.StartReplay(events);
+        long traceJiffy = 0;
+        string lastTrace = null;
+        // --trace: what the view holds a room for, each line once while it lasts.
+        if (trace) view.Trace = line => { if (line != lastTrace) Console.WriteLine($"         jiffy {traceJiffy}: {line}"); lastTrace = line; };
         game.Play();
 
         // On the GPU with --gpu (a surfaceless GL context, as the window draws), else on the CPU.
@@ -67,18 +83,27 @@ public static class GameReplay
         var proc = Process.GetCurrentProcess();
         var seg = new Segment(game);
         long nextSample = (long)(every * 60);
-        GameFrame last = null;
         var watch = new Stopwatch();
         var clock = Stopwatch.StartNew();
         Console.WriteLine("   room  seconds  captures  capture ms (avg/max)  draw ms (avg/max)  palette changes  MB/s made  GCs 0/1/2, paused  managed MB  working set MB  private MB  shown");
+        long entered = -1; // --trace: the clock (ms) when the room changed, until its first frame shows it
         for (long j = 0; j < endJiffy && game.IsPlaying; j++)
         {
+            traceJiffy = j;
+            long ticked = Stopwatch.GetTimestamp();
             game.Tick();
+            double tick = Stopwatch.GetElapsedTime(ticked).TotalMilliseconds;
+            if (trace && tick > 8) Console.WriteLine($"         jiffy {j}: tick {tick:0.0} ms (room {game.CurrentRoom})");
             seg.Scales(game);
             if (game.CurrentRoom != seg.Room)
             {
                 seg.Print(proc, "");
                 seg = new Segment(game);
+                if (trace)
+                {
+                    Console.WriteLine($"         jiffy {j}: entered room {game.CurrentRoom}");
+                    entered = (long)clock.Elapsed.TotalMilliseconds - (long)tick;
+                }
             }
             for (int k = 0; k < presents; k++)
             {
@@ -90,14 +115,33 @@ public static class GameReplay
                 var frame = view.Capture();
                 double capture = watch.Elapsed.TotalMilliseconds;
                 watch.Restart();
+                long cacheBefore = 0;
+                double recorded = 0;
+                if (trace && gpuSurface != null) gpuSurface.Context.GetResourceCacheUsage(out _, out cacheBefore);
                 if (drawing)
                 {
                     surface.Canvas.Clear(SKColors.Black);
                     frame.Render(surface.Canvas, viewport);
+                    recorded = watch.Elapsed.TotalMilliseconds;
                     if (gpuSurface != null) gpuSurface.Finish();
                     else surface.Canvas.Flush();
                 }
                 double draw = watch.Elapsed.TotalMilliseconds;
+                if (trace && entered >= 0 && frame.Room != null && !ReferenceEquals(frame.Room, RoomScene.Blank))
+                {
+                    Console.WriteLine($"         jiffy {j}: room {game.CurrentRoom} first shown {clock.Elapsed.TotalMilliseconds - entered:0} ms after the change ({frame.Room.Actors.Count} actors)");
+                    entered = -1;
+                }
+                // --trace: a slow draw drawn again at once; fast the second time, the cost was the pictures' first use.
+                if (trace && gpuSurface != null && draw > 30)
+                {
+                    watch.Restart();
+                    surface.Canvas.Clear(SKColors.Black);
+                    frame.Render(surface.Canvas, viewport);
+                    gpuSurface.Finish();
+                    gpuSurface.Context.GetResourceCacheUsage(out _, out long cacheAfter);
+                    Console.WriteLine($"         jiffy {j}: slow draw {draw:0.0} ms ({recorded:0.0} ms of it in Render, the rest on the GPU; GPU cache {(cacheAfter - cacheBefore) / 1048576.0:+0.0;-0.0} MB); again {watch.Elapsed.TotalMilliseconds:0.0} ms");
+                }
                 // As the window does after each frame: pictures wanted on the GPU go up (timed apart from the frame).
                 if (gpuSurface != null && !noUploads)
                 {

@@ -1,0 +1,10 @@
+# MMUCS input recording, made for timing: room 21, the F1 menu and back, then room 86
+boot 0
+0 move 0,0
+120 console room 21
+600 key 315
+606 key-up 315
+1000 key 315
+1006 key-up 315
+1400 console room 86
+1900 move 1,1
