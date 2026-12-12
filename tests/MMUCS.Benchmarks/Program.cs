@@ -21,13 +21,14 @@ var benchmarks = new (string Name, string About, Action Run)[]
     ("mods", "the image mods beside the game: reading them, a modded costume's first use, hi-res picture lookups", ModImages.Run),
     ("modplay", "a room played in real time with the image mods: hitches with costume mods read in the step and on workers", ModPlay.Run),
     ("modcodecs", "a room's hi-res sheets as PNG against zstd, LZ4 and QOI: size on disk, decode time, the same pixels", ModCodecs.Run),
+    ("modindex", "reading costumes' mod cels (what an actor waits on to be drawn hi-res), step by step", ModIndex.Run),
     ("modpack", "a mod's costume folders packed against their PNGs: reading their cels and hi-res pixels (on a copy)", ModPacking.Run),
     ("audio", "the sound device: reading the play position, clock against real time (plays sound)", Audio.Run),
 };
 
 string name = args.Length > 0 ? args[0] : null;
 string game = args.Length > 1 ? args[1] : Environment.GetEnvironmentVariable("MMUCS_GAME");
-var chosen = name == "all" ? [.. benchmarks.Where(b => b.Name is not ("audio" or "replay" or "mods" or "modplay" or "modcodecs" or "modpack"))] : benchmarks.Where(b => b.Name == name).ToArray();
+var chosen = name == "all" ? [.. benchmarks.Where(b => b.Name is not ("audio" or "replay" or "mods" or "modplay" or "modcodecs" or "modpack" or "modindex"))] : benchmarks.Where(b => b.Name == name).ToArray();
 if (chosen.Length == 0 || string.IsNullOrEmpty(game) || !File.Exists(game))
 {
     Console.WriteLine("usage: MMUCS.Benchmarks <benchmark|all> [path/to/COMI.LA0]   (or set MMUCS_GAME)");
