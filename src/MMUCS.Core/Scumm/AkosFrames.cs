@@ -534,6 +534,7 @@ public static class AkosFrames
         return t;
     }
 
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     private static bool Kept(int index, int scale) => ScaleTable[index & 0xFF] < scale;
 
     /// <summary>
@@ -546,8 +547,16 @@ public static class AkosFrames
     /// </summary>
     private static int[] ScaledColumns(int offset, int width, int scale, bool mirror)
     {
-        const int Size = 384;
         var cols = new int[width];
+        ScaledColumns(cols, offset, scale, mirror);
+        return cols;
+    }
+
+    /// <summary><see cref="ScaledColumns(int, int, int, bool)"/> into <paramref name="cols"/>, a cel's width of them.</summary>
+    private static void ScaledColumns(Span<int> cols, int offset, int scale, bool mirror)
+    {
+        const int Size = 384;
+        int width = cols.Length;
         int step = -1, move = offset, x = 0;
         if (move < 0) { move = -move; step = 1; }
         if (!mirror)
@@ -571,21 +580,27 @@ public static class AkosFrames
                 if (Kept(idx, scale)) x--;
             }
         }
-        return cols;
     }
 
     /// <summary>Where the engine draws each of a cel's rows at <paramref name="scale"/>, or int.MinValue for a dropped row.</summary>
     private static int[] ScaledRows(int offset, int height, int scale)
     {
-        const int Size = 384;
         var rows = new int[height];
+        ScaledRows(rows, offset, scale);
+        return rows;
+    }
+
+    /// <summary><see cref="ScaledRows(int, int, int)"/> into <paramref name="rows"/>, a cel's height of them.</summary>
+    private static void ScaledRows(Span<int> rows, int offset, int scale)
+    {
+        const int Size = 384;
+        int height = rows.Length;
         int step = -1, move = offset, y = 0;
         if (move < 0) { move = -move; step = 1; }
         int j = Size - move, start = j;
         for (int i = 0; i < move; i++) if (Kept(j++, scale)) y -= step;
         for (int r = 0, idx = start; r < height; r++, idx++)
             rows[r] = Kept(idx, scale) ? y++ : int.MinValue;
-        return rows;
     }
 
     /// <summary>
@@ -665,12 +680,23 @@ public static class AkosFrames
         if (frame == null || frame.IsEmpty) return null;
         scale = Math.Max(DrawnScale(d, scale), 1);
         int l = int.MaxValue, t = int.MaxValue, r = int.MinValue, b = int.MinValue;
+        // The cels' columns and rows worked out in this buffer (asked for each capture for each actor drawn smoothly scaled:
+        // an array of each made kilobytes of garbage a capture), or a pooled one for a cel larger than it.
+        Span<int> stack = stackalloc int[1024];
         foreach (var c in frame.Cels)
         {
             var surface = GetCel(d, c.Cel, token);
             if (surface == null) continue;
-            foreach (int x in Columns(c.X, surface.Width, scale, mirror)) { l = Math.Min(l, x); r = Math.Max(r, x + 1); }
-            foreach (int y in Rows(c.Y, surface.Height, scale)) if (y != int.MinValue) { t = Math.Min(t, y); b = Math.Max(b, y + 1); }
+            int n = Math.Max(surface.Width, surface.Height);
+            int[] rented = n > stack.Length ? System.Buffers.ArrayPool<int>.Shared.Rent(n) : null;
+            var buffer = rented ?? stack;
+            var cols = buffer[..surface.Width];
+            Columns(cols, c.X, scale, mirror);
+            foreach (int x in cols) { l = Math.Min(l, x); r = Math.Max(r, x + 1); }
+            var rows = buffer[..surface.Height];
+            Rows(rows, c.Y, scale);
+            foreach (int y in rows) if (y != int.MinValue) { t = Math.Min(t, y); b = Math.Max(b, y + 1); }
+            if (rented != null) System.Buffers.ArrayPool<int>.Shared.Return(rented);
         }
         return l == int.MaxValue || t == int.MaxValue || r <= l || b <= t ? null : (l, t, r, b);
     }
@@ -680,6 +706,7 @@ public static class AkosFrames
         d.ModCels != null && d.ModCels.TryGetValue(cel, out var mod) && mod.HiRes != null ? mod : null;
 
     /// <summary>A pixel a hi-res PNG covers: nothing drawn there, nor the shadow of a cel under it (the PNG covers that too).</summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     private static void Hole(byte[] rgba, int o, AkosShadow shadow)
     {
         rgba[o] = rgba[o + 1] = rgba[o + 2] = rgba[o + 3] = 0;
@@ -692,19 +719,39 @@ public static class AkosFrames
     /// </summary>
     private static int[] Columns(int offset, int width, int scale, bool mirror)
     {
-        if (scale < 255) return ScaledColumns(offset, width, scale, mirror);
         var cols = new int[width];
-        for (int i = 0; i < width; i++) cols[i] = mirror ? -(offset + i) - 1 : offset + i;
+        Columns(cols, offset, scale, mirror);
         return cols;
+    }
+
+    /// <summary><see cref="Columns(int, int, int, bool)"/> into <paramref name="cols"/>, a cel's width of them.</summary>
+    private static void Columns(Span<int> cols, int offset, int scale, bool mirror)
+    {
+        if (scale < 255)
+        {
+            ScaledColumns(cols, offset, scale, mirror);
+            return;
+        }
+        for (int i = 0; i < cols.Length; i++) cols[i] = mirror ? -(offset + i) - 1 : offset + i;
     }
 
     /// <summary>The rows' counterpart of <see cref="Columns"/>: int.MinValue for a dropped row.</summary>
     private static int[] Rows(int offset, int height, int scale)
     {
-        if (scale < 255) return ScaledRows(offset, height, scale);
         var rows = new int[height];
-        for (int i = 0; i < height; i++) rows[i] = offset + i;
+        Rows(rows, offset, scale);
         return rows;
+    }
+
+    /// <summary><see cref="Rows(int, int, int)"/> into <paramref name="rows"/>, a cel's height of them.</summary>
+    private static void Rows(Span<int> rows, int offset, int scale)
+    {
+        if (scale < 255)
+        {
+            ScaledRows(rows, offset, scale);
+            return;
+        }
+        for (int i = 0; i < rows.Length; i++) rows[i] = offset + i;
     }
 
     /// <summary>

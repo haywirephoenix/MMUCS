@@ -51,9 +51,10 @@ public sealed class AkosShadow
 
     internal void Start(int width, int height)
     {
+        // The layers made when a pixel first goes in them: most frames shade little or nothing, and two frame-sized arrays
+        // made for every frame rendered were most of what a settled room's animation allocated.
         (_width, _height, _any, _anyLight) = (width, height, false, false);
-        _layer = new byte[width * height * 4];
-        _light = new byte[width * height * 4];
+        _layer = _light = null;
     }
 
     /// <summary>Shadow table <paramref name="table"/> shades pixel offset <paramref name="o"/>; over a shaded one it shades it again.</summary>
@@ -63,6 +64,7 @@ public sealed class AkosShadow
         if (Gains is { } gains && (gains[f] | gains[f + 1] | gains[f + 2]) != 0)
         {
             // A table that brightens: over light, the two scales multiply (1 − (1 − a)(1 − b) in dodge amounts).
+            _light ??= new byte[_width * _height * 4];
             if (_light[o + 3] == 0)
             {
                 _light[o] = gains[f];
@@ -85,6 +87,7 @@ public sealed class AkosShadow
 
     private void Multiply(int o, byte r, byte g, byte b)
     {
+        _layer ??= new byte[_width * _height * 4];
         if (_layer[o + 3] == 0)
         {
             _layer[o] = r;
@@ -104,16 +107,20 @@ public sealed class AkosShadow
     /// <summary>An opaque pixel drawn over offset <paramref name="o"/> covers its shade and its light.</summary>
     internal void Clear(int o)
     {
-        if (_layer[o + 3] != 0) _layer[o] = _layer[o + 1] = _layer[o + 2] = _layer[o + 3] = 0;
-        if (_light[o + 3] != 0) _light[o] = _light[o + 1] = _light[o + 2] = _light[o + 3] = 0;
+        if (_layer != null && _layer[o + 3] != 0) _layer[o] = _layer[o + 1] = _layer[o + 2] = _layer[o + 3] = 0;
+        if (_light != null && _light[o + 3] != 0) _light[o] = _light[o + 1] = _light[o + 2] = _light[o + 3] = 0;
     }
 
     internal void Mirror()
     {
-        foreach (var layer in new[] { _layer, _light })
-            for (int y = 0; y < _height; y++)
-                for (int i = y * _width, j = i + _width - 1; i < j; i++, j--)
-                    for (int k = 0; k < 4; k++)
-                        (layer[i * 4 + k], layer[j * 4 + k]) = (layer[j * 4 + k], layer[i * 4 + k]);
+        Mirror(_layer);
+        Mirror(_light);
+    }
+
+    private void Mirror(byte[] layer)
+    {
+        if (layer == null) return;
+        var pixels = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, uint>(layer.AsSpan());
+        for (int y = 0; y < _height; y++) pixels.Slice(y * _width, _width).Reverse();
     }
 }

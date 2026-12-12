@@ -162,8 +162,10 @@ public static class ModSheets
     public static bool Exists(string file) => File.Exists(file) || Find(file) != null;
 
     /// <summary>When <paramref name="file"/> was last written: the PNG's time, else its sheet's picture's.</summary>
-    public static DateTime Written(string file) =>
-        File.Exists(file) || Find(file) is not { } frame ? File.GetLastWriteTimeUtc(file) : File.GetLastWriteTimeUtc(frame.Picture);
+    public static DateTime Written(string file) => File.GetLastWriteTimeUtc(WrittenFile(file));
+
+    /// <summary>The file whose time <see cref="Written"/> gives for <paramref name="file"/>: its PNG, else its sheet's picture or pack.</summary>
+    public static string WrittenFile(string file) => File.Exists(file) || Find(file) is not { } frame ? file : frame.Picture;
 
     /// <summary>
     /// The mod image <paramref name="file"/>: its PNG, else its part of the sheet that has it (at the sheet's scale), else
