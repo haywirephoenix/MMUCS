@@ -318,4 +318,52 @@ public class ModdingToolsTests
         }
         finally { Directory.Delete(dir, true); }
     }
+
+    [Fact]
+    public async Task Pack_copies_a_hi_res_mod_at_half_its_scale_and_turns_the_original_off()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "mmucs-modding-tools-" + Guid.NewGuid().ToString("N"));
+        string mods = Path.Combine(dir, "_mods"), mod = Path.Combine(mods, "Actors"), game = Path.Combine(dir, "COMI.LA0");
+        try
+        {
+            string costume = Path.Combine(mod, "rooms", "001_logo", "costumes", "akos_0");
+            Directory.CreateDirectory(costume);
+            File.WriteAllText(game, "");
+            File.WriteAllText(Path.Combine(mod, "mod.json"), "{ \"enabled\": true, \"name\": \"Actors\", \"scale\": 4 }");
+            var rgba = new byte[16 * 8 * 4];
+            for (int i = 0; i < rgba.Length; i++) rgba[i] = (byte)(i % 4 == 3 ? 255 : i * 37);
+            Png(Path.Combine(costume, "cel_000.png"), 16, 8, rgba);
+            Directory.CreateDirectory(Path.Combine(mods, "Taken"));
+            File.WriteAllText(Path.Combine(mods, "Taken", "x"), "");
+
+            // Opened on another tool, so the Pack tool lists the mods once, here (shown, it lists them on its own as well).
+            var vm = new ModdingToolsViewModel(null, game, null, ModdingTool.CheckMods);
+            await vm.Pack.RefreshAsync();
+            vm.Pack.Selected = vm.Pack.Mods.Single();
+            Assert.True(vm.Pack.HasLowerScales);
+            Assert.Equal(["×2"], vm.Pack.RescaleScales.Select(s => s.ToString()));
+            Assert.Equal("Actors ×2", vm.Pack.RescaleName);
+            Assert.Equal("Actors_2x", vm.Pack.RescaleFolder);
+            Assert.True(vm.Pack.CanRescale);
+            vm.Pack.RescaleFolder = "Taken"; // has something in it
+            Assert.False(vm.Pack.CanRescale);
+            vm.Pack.RescaleFolder = "../Actors_2x";
+            Assert.False(vm.Pack.CanRescale);
+            vm.Pack.RescaleFolder = "Actors_2x";
+
+            await vm.Pack.RescaleAsync();
+
+            Assert.Contains("Actors is off", vm.Pack.Summary);
+            var copy = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(mods, "Actors_2x", "mod.json")))!;
+            Assert.Equal(2, (int)copy["scale"]!);
+            Assert.Equal("Actors ×2", (string)copy["name"]!);
+            Assert.False((bool)System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(mod, "mod.json")))!["enabled"]!);
+            var cel = ModSheets.Load(Path.Combine(mods, "Actors_2x", "rooms", "001_logo", "costumes", "akos_0", "cel_000.png"));
+            Assert.Equal((8, 4), (cel.Width, cel.Height));
+            Assert.True(File.Exists(Path.Combine(costume, "cel_000.png"))); // the original only read
+            Assert.Equal(2, vm.Pack.Mods.Count);
+            Assert.DoesNotContain(vm.Pack.Mods, r => r.Mod.Scale == 2 && ModPacker.LowerScales(r.Mod.Scale).Count > 0);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
 }
