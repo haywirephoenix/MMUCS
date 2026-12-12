@@ -326,6 +326,7 @@ public static class StateFile
                     foreach (var (k, _) in entries) add.Invoke(collection, [k]);
                 }
             }
+            Convert();
             return root;
         }
 
@@ -371,10 +372,41 @@ public static class StateFile
             foreach (var (field, known) in _fields[typeId])
             {
                 var value = Value();
-                if (known && !Set(() => field.SetValue(target, value), () => $"the saved {Describe(field)}, a {Describe(value?.GetType())} where it's now a {Describe(field.FieldType)},"))
+                if (known && !Converting(target, field, value) &&
+                    !Set(() => field.SetValue(target, value), () => $"the saved {Describe(field)}, a {Describe(value?.GetType())} where it's now a {Describe(field.FieldType)},"))
                     Set(() => field.SetValue(target, Fresh(field)), () => $"a fresh {Describe(field)}");
             }
             foreach (var field in _absent[typeId]) Set(() => field.SetValue(target, Fresh(field)), () => $"a fresh {Describe(field)}");
+        }
+
+        /// <summary>
+        /// Whether <paramref name="value"/> is a saved collection for a field that's an array now (a list kept as an
+        /// <c>IReadOnlyList</c> made an array, as the room's object slots were): noted, and copied into an array of the
+        /// field's type once the whole file's read (<see cref="Convert"/>), as the collection may not be filled yet.
+        /// </summary>
+        private bool Converting(object target, FieldInfo field, object value)
+        {
+            if (value == null || !field.FieldType.IsArray || field.FieldType.IsInstanceOfType(value) || value is not IEnumerable) return false;
+            _conversions.Add((target, field, (IEnumerable)value));
+            return true;
+        }
+
+        private readonly List<(object Target, FieldInfo Field, IEnumerable Source)> _conversions = [];
+
+        /// <summary>The fields <see cref="Converting"/> noted, given their collections' elements as arrays (else started fresh).</summary>
+        private void Convert()
+        {
+            foreach (var (target, field, source) in _conversions)
+            {
+                var element = field.FieldType.GetElementType();
+                var items = new List<object>();
+                foreach (var item in source) items.Add(item);
+                var array = Array.CreateInstance(element, items.Count);
+                if (!Set(() => { for (int i = 0; i < items.Count; i++) array.SetValue(items[i], i); field.SetValue(target, array); },
+                        () => $"the saved {Describe(field)}, a {Describe(source.GetType())} as a {Describe(field.FieldType)},"))
+                    Set(() => field.SetValue(target, Fresh(field)), () => $"a fresh {Describe(field)}");
+            }
+            _conversions.Clear();
         }
 
         /// <summary>

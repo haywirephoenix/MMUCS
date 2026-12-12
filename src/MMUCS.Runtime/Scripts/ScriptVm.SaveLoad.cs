@@ -74,6 +74,14 @@ public sealed partial class ScriptVm
         if (State[EngineVars.CameraThresholdX] == 0 && State[EngineVars.CameraThresholdY] == 0
             && State[EngineVars.CameraAccelX] == 0 && State[EngineVars.CameraAccelY] == 0)
             EngineVars.ResetCamera(State);
+        if (_roomObjects.Length == 0 && CurrentRoom != 0 && Scripts.Places(CurrentRoom).Count > 0)
+        {
+            // A save without the room's object slots, made after a load that lost them (a build that read an older
+            // save's slots as none): the room's slots again, in the objects' states, so its hotspots are back.
+            _roomObjects = [.. System.Linq.Enumerable.Select(Scripts.Places(CurrentRoom), p => p.Own())];
+            _localStates = new int[_roomObjects.Length + 1];
+            UpdateObjectStates();
+        }
         _blastObjects.Clear();
         BlastObjects = [];
         Guarded("drawing the loaded actors", Actors.Redraw);
