@@ -57,9 +57,10 @@ public sealed class HiResMods
     public Image Background(RoomModel room)
     {
         if (_mods.Count == 0 || room == null) return null;
-        string relative = Path.Combine("rooms", ScummExporters.RoomFolderName(room), "background.png");
+        string relative = Path.Combine("rooms", ScummExporters.RoomFolderName(room), ModPacker.BackgroundFile);
+        // Its PNG, or in the room folder's pack (ModPacker): found at its own path either way.
         foreach (var mod in _mods)
-            if (Path.Combine(mod.Folder, relative) is var file && File.Exists(file)) return new Image(mod.Name, file, mod.Scale);
+            if (Path.Combine(mod.Folder, relative) is var file && ModSheets.Exists(file)) return new Image(mod.Name, file, mod.Scale);
         return null;
     }
 

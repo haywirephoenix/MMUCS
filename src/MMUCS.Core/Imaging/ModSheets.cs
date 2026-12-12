@@ -242,7 +242,10 @@ public static class ModSheets
     /// pass) brings a sheet's solid areas back at 252–254 and leaves faint specks round its images; the rest (soft
     /// edges, the 40% shadows) is kept as it is.
     /// </summary>
-    public static void TidyAlpha(uint[] argb)
+    public static void TidyAlpha(uint[] argb) => TidyAlpha(argb.AsSpan());
+
+    /// <summary><see cref="TidyAlpha(uint[])"/> in place in <paramref name="argb"/>.</summary>
+    public static void TidyAlpha(Span<uint> argb)
     {
         for (int i = 0; i < argb.Length; i++)
         {

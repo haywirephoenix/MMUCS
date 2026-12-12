@@ -191,17 +191,20 @@ public sealed class CostumeCelMods
         // A packed cel is read on its own (it's no sheet to decode), so each is its own group.
         var bySheet = found.Values.Where(c => c.Number < d.CelOffsets.Length)
             .GroupBy(c => ModSheets.Find(c.File) is { Packed: null } frame ? frame.Picture : c.File, StringComparer.OrdinalIgnoreCase).ToList();
-        System.Threading.Tasks.Parallel.ForEach(bySheet, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = Workers }, sheet =>
-        {
-            foreach (var cel in sheet)
+        // Each worker keeps the colours it's matched (NearestColours) for the next cels it reads.
+        System.Threading.Tasks.Parallel.ForEach(bySheet, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = Workers },
+            () => new NearestColours(), (sheet, _, nearest) =>
             {
-                try { cels[cel.Number] = Read(d, cel); }
-                catch (Exception ex) when (ex is IOException or InvalidDataException or FormatException or IndexOutOfRangeException)
+                foreach (var cel in sheet)
                 {
-                    lock (Problems) Problems.Add($"{cel.Mod}: {Path.GetFileName(cel.File)}: {ex.Message}");
+                    try { cels[cel.Number] = Read(d, cel, nearest); }
+                    catch (Exception ex) when (ex is IOException or InvalidDataException or FormatException or IndexOutOfRangeException)
+                    {
+                        lock (Problems) Problems.Add($"{cel.Mod}: {Path.GetFileName(cel.File)}: {ex.Message}");
+                    }
                 }
-            }
-        });
+                return nearest;
+            }, _ => { });
         // In cel order, as the cels were found: a view going through them goes through the sheets in turn.
         d.ModCels = cels.IsEmpty ? null : cels.OrderBy(kv => kv.Key).ToDictionary(kv => kv.Key, kv => kv.Value);
     }
@@ -216,7 +219,9 @@ public sealed class CostumeCelMods
     /// <paramref name="cel"/>'s PNG as the costume in <paramref name="d"/> draws it: in its own colours, at its offset,
     /// over the game's cel when it's <see cref="Cel.OverGame"/>. It throws when the PNG won't read.
     /// </summary>
-    public static AkosModCel Read(AkosData d, Cel cel)
+    public static AkosModCel Read(AkosData d, Cel cel) => Read(d, cel, null);
+
+    private static AkosModCel Read(AkosData d, Cel cel, NearestColours nearest)
     {
         var game = AkosDecoders.DecodeCel(d, cel.Number, default);
         uint[] argb;
@@ -242,7 +247,7 @@ public sealed class CostumeCelMods
                 (argb, width, height, erased) = (small.Argb, small.Width, small.Height, small.Erased);
             }
         }
-        var surface = Quantize(d, argb, width, height, game);
+        var surface = Quantize(d, argb, width, height, game, nearest);
         var placed = new AkosModCel(surface, cel.X ?? 0, cel.Y ?? 0, cel.File, HiRes: hiRes);
         return cel.OverGame && game != null
             ? (placed with { Overlay = new AkosModOverlay(surface, game, cel.X ?? 0, cel.Y ?? 0, d.TransparentIndex, erased) }).MovedTo(cel.X ?? 0, cel.Y ?? 0)
@@ -327,32 +332,83 @@ public sealed class CostumeCelMods
         return alpha >= 128 ? PixelKind.Opaque : PixelKind.Clear;
     }
 
+    /// <summary>Where <see cref="HiResPixels"/> puts a cel's pixels: a buffer of <c>width</c>×<c>height</c> given once they're known.</summary>
+    public delegate Span<uint> PixelBuffer(int width, int height);
+
     /// <summary>
-    /// A hi-res cel's PNG as the game view draws it (RGBA, unpremultiplied): as its author drew it, but for the part-see-through
-    /// pixels in the game pixels that are its shadow (<see cref="AkosHiResCel.Shadow"/>), which are left out for the game's
-    /// shadow to draw; and an overlay's erasing pixels left out. It throws when the PNG won't read.
+    /// A hi-res cel's PNG as the game view draws it, into the buffer <paramref name="buffer"/> gives: 0xAARRGGBB,
+    /// unpremultiplied (B, G, R, A in memory: BGRA), as its author drew it, but for the part-see-through pixels in the game
+    /// pixels that are its shadow (<see cref="AkosHiResCel.Shadow"/>), which are left out for the game's shadow to draw; and an
+    /// overlay's erasing pixels left out. A packed cel is unpacked straight into the buffer and its shadow left out there (the
+    /// pack keeps the pixels as they were drawn: unpacking it gives them back), so a cel costs an unpacking and a pass over its
+    /// pixels, not copies (a big costume's cels come to hundreds of MB). It throws when the PNG won't read.
     /// </summary>
-    public static RgbaImage HiResPixels(AkosHiResCel cel)
+    public static void HiResPixels(AkosHiResCel cel, PixelBuffer buffer)
     {
+        Span<uint> argb;
+        int w, h;
+        if (!File.Exists(cel.File) && ModSheets.Find(cel.File) is { Packed: { } entry })
+        {
+            (w, h) = (entry.Width, entry.Height);
+            argb = buffer(w, h);
+            ModPack.PixelsInto(entry, argb);
+            LeaveOutShadow(argb, w, h, cel, tidy: entry.FromSheet);
+            return;
+        }
         var png = ModSheets.Load(cel.File);
-        var argb = png.ToArgb();
-        int w = png.Width, h = png.Height, s = cel.Scale;
-        var rgba = new byte[w * h * 4];
-        for (int y = 0; y < h; y++)
-            for (int x = 0; x < w; x++)
+        (w, h) = (png.Width, png.Height);
+        argb = buffer(w, h);
+        png.ToArgb().CopyTo(argb);
+        LeaveOutShadow(argb, w, h, cel, tidy: false);
+    }
+
+    /// <summary>
+    /// Clears <paramref name="argb"/>'s see-through pixels, its erasing ones, and its part-see-through ones in <paramref name="cel"/>'s
+    /// shadow; first, with <paramref name="tidy"/>, its alpha tidied as a sheet's is (<see cref="ModSheets.TidyAlpha(uint[])"/>).
+    /// One pass, a vector of pixels at a time where they're all opaque or all see-through, as most of a cel's are.
+    /// </summary>
+    private static void LeaveOutShadow(Span<uint> argb, int width, int height, AkosHiResCel cel, bool tidy)
+    {
+        int s = cel.Scale, lanes = System.Numerics.Vector<uint>.Count;
+        // Pixels a vector can skip: all opaque (alpha 255; 247 and over is too, once tidied: left to the pixel-by-pixel pass).
+        var opaque = new System.Numerics.Vector<uint>(0xFF000000u);
+        for (int y = 0; y < height; y++)
+        {
+            var row = argb.Slice(y * width, width);
+            int by = y / s, inShadow = by * cel.Width;
+            bool shadowRow = by < cel.Height;
+            int x = 0;
+            while (x < row.Length)
             {
-                uint c = argb[y * w + x];
-                uint alpha = c >> 24;
-                if (alpha == 0 || ModOverlay.Erases(c)) continue;
-                int bx = x / s, by = y / s;
-                if (alpha < 255 && bx < cel.Width && by < cel.Height && cel.Shadow[by * cel.Width + bx]) continue;
-                int o = (y * w + x) * 4;
-                rgba[o] = (byte)(c >> 16);
-                rgba[o + 1] = (byte)(c >> 8);
-                rgba[o + 2] = (byte)c;
-                rgba[o + 3] = (byte)alpha;
+                if (x + lanes <= row.Length)
+                {
+                    var v = new System.Numerics.Vector<uint>(row.Slice(x, lanes));
+                    var alpha = v & opaque;
+                    if (System.Numerics.Vector.EqualsAll(alpha, opaque)) { x += lanes; continue; }
+                    if (System.Numerics.Vector.EqualsAll(alpha, System.Numerics.Vector<uint>.Zero))
+                    {
+                        System.Numerics.Vector<uint>.Zero.CopyTo(row.Slice(x, lanes));
+                        x += lanes;
+                        continue;
+                    }
+                }
+                int end = Math.Min(row.Length, x + lanes);
+                for (; x < end; x++)
+                {
+                    uint c = row[x];
+                    uint a = c >> 24;
+                    if (tidy)
+                    {
+                        if (a is > 0 and <= ModSheets.AlphaFloor) a = 0;
+                        else if (a is >= ModSheets.AlphaCeiling and < 255) (a, row[x]) = (255, c | 0xFF000000);
+                    }
+                    if (a == 255) continue;
+                    if (a == 0 || ModOverlay.Erases(c)) { row[x] = 0; continue; }
+                    int bx = x / s;
+                    if (shadowRow && bx < cel.Width && cel.Shadow[inShadow + bx]) row[x] = 0;
+                }
             }
-        return new RgbaImage(w, h, rgba);
+        }
     }
 
     /// <summary>
@@ -374,16 +430,42 @@ public sealed class CostumeCelMods
         return ModOverlay.Strip(argb, modded, game, -x, -y, d.TransparentIndex);
     }
 
+    /// <summary>The colours below this the game keeps for itself (v8: 0–23, ScummVM <c>remapPaletteColor</c>'s search starts after them).</summary>
+    public const int FixedColours = 24;
+
+    /// <summary>
+    /// Each colour's nearest choice, kept across one costume's cels (<see cref="Quantize"/>): the cels of a costume share most
+    /// of their colours, and searching the palette for each new one was most of the import. A table for each list of choices
+    /// (they differ by the fixed colours a cel's game cel draws in); one per thread, as nothing in it is locked.
+    /// </summary>
+    internal sealed class NearestColours
+    {
+        internal sealed class Table
+        {
+            // Open-addressed, at most half full: a key is the colour with bit 24 set; 0 is empty.
+            public uint[] Keys = new uint[1024];
+            public byte[] Found = new byte[1024];
+            public int Kept;
+        }
+
+        private readonly Dictionary<string, Table> _tables = new(StringComparer.Ordinal);
+
+        public Table For(byte[] choices)
+        {
+            string key = Convert.ToHexString(choices);
+            if (!_tables.TryGetValue(key, out var table)) _tables[key] = table = new Table();
+            return table;
+        }
+    }
+
     /// <summary>
     /// ARGB pixels as the costume's own indices (see the class summary); <paramref name="game"/> (the game's cel,
     /// or null) picks the shadow colour. The game's fixed colours (0 and 8–23, <see cref="FixedColours"/>) are left out
     /// unless the game's cel draws in them, as the engine's own nearest-colour search leaves them out: the scripts' fades
     /// leave them lit, so a pixel matched to one would stay lit in a fade, over a hi-res cel too, whose tint follows them.
+    /// <paramref name="shared"/> (one thread's, for one costume) keeps the colours matched for its next cels.
     /// </summary>
-    /// <summary>The colours below this the game keeps for itself (v8: 0–23, ScummVM <c>remapPaletteColor</c>'s search starts after them).</summary>
-    public const int FixedColours = 24;
-
-    internal static IndexedSurface Quantize(AkosData d, uint[] argb, int width, int height, IndexedSurface game)
+    internal static IndexedSurface Quantize(AkosData d, uint[] argb, int width, int height, IndexedSurface game, NearestColours shared = null)
     {
         var akpl = d.Palette.Span;
         bool passthrough = d.IsPassthroughPalette;
@@ -417,7 +499,18 @@ public sealed class CostumeCelMods
 
         var pixels = new byte[width * height];
         if (transparent != 0) Array.Fill(pixels, transparent);
-        var nearest = new Dictionary<uint, byte>();
+        // The choices side by side, searched in their order (the first nearest wins, as it always has).
+        int choiceCount = choices.Count;
+        var cr = new int[choiceCount];
+        var cg = new int[choiceCount];
+        var cb = new int[choiceCount];
+        var cl = new byte[choiceCount];
+        for (int k = 0; k < choiceCount; k++) (cl[k], cr[k], cg[k], cb[k]) = choices[k];
+        // Each colour's nearest choice, kept in an open-addressed table (NearestColours.Table): a Dictionary's lookup was
+        // most of a costume's reading, a big costume's cels tens of millions of pixels.
+        var table = shared?.For(cl) ?? new NearestColours.Table();
+        var (keys, found, kept) = (table.Keys, table.Found, table.Kept);
+        int mask = keys.Length - 1;
         for (int i = 0; i < pixels.Length; i++)
         {
             uint c = argb[i];
@@ -430,20 +523,44 @@ public sealed class CostumeCelMods
                 if (dark && alpha >= 51 && shadow >= 0) { pixels[i] = (byte)shadow; continue; }
                 if (dark || alpha < 128) continue;
             }
-            uint rgb = c & 0xFFFFFF;
-            if (!nearest.TryGetValue(rgb, out byte local))
+            uint key = (c & 0xFFFFFF) | 0x1000000;
+            int slot = (int)((key * 2654435761u) >> 8) & mask;
+            while (keys[slot] != 0 && keys[slot] != key) slot = (slot + 1) & mask;
+            if (keys[slot] == 0)
             {
+                byte local = 0;
                 int best = int.MaxValue;
-                foreach (var (Local, R, G, B) in choices)
+                for (int k = 0; k < choiceCount; k++)
                 {
-                    int dr = R - r, dg = G - g, db = B - b, dist = dr * dr + dg * dg + db * db;
-                    if (dist < best) { best = dist; local = Local; if (dist == 0) break; }
+                    int dr = cr[k] - r, dg = cg[k] - g, db = cb[k] - b, dist = dr * dr + dg * dg + db * db;
+                    if (dist < best) { best = dist; local = cl[k]; if (dist == 0) break; }
                 }
-                nearest[rgb] = local;
+                keys[slot] = key;
+                found[slot] = local;
+                if (++kept * 2 > keys.Length) (keys, found, mask) = Grown(keys, found);
+                pixels[i] = local;
+                continue;
             }
-            pixels[i] = local;
+            pixels[i] = found[slot];
         }
+        (table.Keys, table.Found, table.Kept) = (keys, found, kept);
         return new IndexedSurface { Width = width, Height = height, Pitch = width, Pixels = pixels, TransparentIndex = transparent };
+
+        static (uint[] Keys, byte[] Found, int Mask) Grown(uint[] keys, byte[] found)
+        {
+            var bigger = new uint[keys.Length * 2];
+            var values = new byte[bigger.Length];
+            int mask = bigger.Length - 1;
+            for (int k = 0; k < keys.Length; k++)
+            {
+                if (keys[k] == 0) continue;
+                int slot = (int)((keys[k] * 2654435761u) >> 8) & mask;
+                while (bigger[slot] != 0) slot = (slot + 1) & mask;
+                bigger[slot] = keys[k];
+                values[slot] = found[k];
+            }
+            return (bigger, values, mask);
+        }
     }
 
     /// <summary>

@@ -100,11 +100,17 @@ public sealed class ModPack
     /// <summary><paramref name="entry"/>'s pixels as they were packed (0xAARRGGBB; a sheet's not tidied yet).</summary>
     public static uint[] Pixels(Entry entry)
     {
-        var packed = Read(entry.Pack.Path, entry.PixelsAt, entry.PixelsLength);
         var argb = new uint[entry.Width * entry.Height];
-        if (LZ4Codec.Decode(packed, MemoryMarshal.AsBytes(argb.AsSpan())) != argb.Length * 4)
-            throw new InvalidDataException($"{System.IO.Path.GetFileName(entry.Pack.Path)}: {entry.Name}'s pixels are damaged");
+        PixelsInto(entry, argb);
         return argb;
+    }
+
+    /// <summary><see cref="Pixels"/> into <paramref name="argb"/> (<see cref="Entry.Width"/>×<see cref="Entry.Height"/>).</summary>
+    public static void PixelsInto(Entry entry, Span<uint> argb)
+    {
+        var packed = Read(entry.Pack.Path, entry.PixelsAt, entry.PixelsLength);
+        if (argb.Length != entry.Width * entry.Height || LZ4Codec.Decode(packed, MemoryMarshal.AsBytes(argb)) != argb.Length * 4)
+            throw new InvalidDataException($"{System.IO.Path.GetFileName(entry.Pack.Path)}: {entry.Name}'s pixels are damaged");
     }
 
     /// <summary>

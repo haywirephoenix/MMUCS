@@ -24,7 +24,11 @@ public static class ModPacker
     /// <summary>What packing or unpacking a mod did: folders done, images, bytes before and after, and what was left as it was.</summary>
     public sealed record Result(int Folders, int Images, long BytesBefore, long BytesAfter, IReadOnlyList<string> Problems);
 
-    /// <summary>The folders of <paramref name="modFolder"/> that hold images to pack: its rooms' objects folders and costume folders.</summary>
+    /// <summary>
+    /// The folders of <paramref name="modFolder"/> that hold images to pack: its rooms' own folders that have a background
+    /// (a hi-res one unpacks some four times faster than its PNG decodes: a wide room's, 8384×1920, took 360 ms), and their
+    /// objects folders and costume folders.
+    /// </summary>
     public static List<string> Folders(string modFolder)
     {
         var dirs = new List<string>();
@@ -32,12 +36,16 @@ public static class ModPacker
         if (!Directory.Exists(rooms)) return dirs;
         foreach (string room in Directory.EnumerateDirectories(rooms).Order(StringComparer.Ordinal))
         {
+            if (File.Exists(Path.Combine(room, BackgroundFile)) || File.Exists(Path.Combine(room, ModPack.FileName))) dirs.Add(room);
             string objects = Path.Combine(room, "objects"), costumes = Path.Combine(room, "costumes");
             if (Directory.Exists(objects)) dirs.Add(objects);
             if (Directory.Exists(costumes)) dirs.AddRange(Directory.EnumerateDirectories(costumes).Order(StringComparer.Ordinal));
         }
         return dirs;
     }
+
+    /// <summary>A room's background in a mod, in the room's own folder.</summary>
+    public const string BackgroundFile = "background.png";
 
     /// <summary>Whether <paramref name="modFolder"/> has packed folders, and how many have images not packed (PNGs).</summary>
     public static (int Packed, int Loose) State(string modFolder)
