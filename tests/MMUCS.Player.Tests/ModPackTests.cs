@@ -402,9 +402,8 @@ public class ModPackTests : IDisposable
             var entry = ModSheets.Find(file)!.Packed!;
             Assert.Equal(2, entry.Scale);
             if (dir != costume) continue;
-            // Its game-pixel cel worked out again at ×2, from the halved pixels.
-            var argb = after.ToArgb();
-            Same(CostumeCelMods.DownScale(argb, after.Width, after.Height, 2, over ? ModOverlay.TakeErased(argb) : null), ModPack.Small(entry, 2, over)!);
+            // Its game-pixel cel the original's: game pixels don't change with the scale.
+            Same(ModPack.Small(ModSheets.Find(Path.Combine(dir, name))?.Packed ?? Packed(dir, name), 4, over)!, ModPack.Small(entry, 2, over)!);
         }
         var cel1 = ModSheets.Load(Path.Combine(destCostume, "cel_001.png")).ToArgb();
         Assert.True(ModOverlay.Erases(cel1[2 * 8 + 2]) && ModOverlay.Erases(cel1[3 * 8 + 3]));
@@ -413,6 +412,41 @@ public class ModPackTests : IDisposable
         var sheet = ModPack.Open(Path.Combine(destCostume, ModPack.FileName)).Sheets.Single();
         Assert.Equal(ModPack.Open(Path.Combine(costume, ModPack.FileName)).Sheets.Single().Layout, sheet.Layout);
         Assert.Equal(2, sheet.Scale);
+    }
+
+    /// <summary>A packed image's entry, or for a loose PNG one packed from it in a scratch folder (to get its game-pixel cel as packing works it out).</summary>
+    private ModPack.Entry Packed(string dir, string name)
+    {
+        string scratch = Path.Combine(_dir, "scratch-" + Guid.NewGuid().ToString("N"), "rooms", "001_logo", "costumes", "akos_0");
+        Directory.CreateDirectory(scratch);
+        File.Copy(Path.Combine(dir, name), Path.Combine(scratch, name));
+        if (File.Exists(Path.Combine(dir, "meta.json"))) File.Copy(Path.Combine(dir, "meta.json"), Path.Combine(scratch, "meta.json"));
+        ModPacker.Pack(scratch, 4);
+        return ModPack.Open(Path.Combine(scratch, ModPack.FileName)).Entries.Single();
+    }
+
+    [Fact]
+    public void A_cels_dark_outline_at_its_edge_reads_in_game_pixels_at_2x_as_it_did_at_4x()
+    {
+        // A cel at ×4: a brown body and, beside it, an opaque black line 2 pixels wide a pixel into its game pixels (half of
+        // each opaque at ×4), which halving mixes with the see-through either side of it into dark part see-through pixels:
+        // the export's shadow, to DownScale.
+        const int W = 4, H = 3, S = 4;
+        static uint Cel(int x, int y) => x is 1 or 2 ? 0xFF000000u : x >= 8 ? 0xFF7D4827u : 0u;
+        string mod = Path.Combine(_dir, "Actors"), costume = Path.Combine(mod, "rooms", "001_logo", "costumes", "akos_0");
+        Png(Path.Combine(costume, "cel_000.png"), W * S, H * S, Cel);
+        File.WriteAllText(Path.Combine(mod, "mod.json"), "{ \"scale\": 4 }");
+        ModPacker.PackMod(mod, 4);
+        var original = ModPack.Small(ModSheets.Find(Path.Combine(costume, "cel_000.png"))!.Packed!, 4, false)!;
+        Assert.DoesNotContain(original.Shadow, s => s);
+
+        ModPacker.RescaleMod(mod, Path.Combine(_dir, "Actors_2x"), 2, "Actors ×2");
+
+        string copy = Path.Combine(_dir, "Actors_2x", "rooms", "001_logo", "costumes", "akos_0", "cel_000.png");
+        Same(original, ModPack.Small(ModSheets.Find(copy)!.Packed!, 2, false)!);
+        // Worked out from the halved pixels instead, the outline's blocks would be shadow.
+        var halved = ModSheets.Load(copy);
+        Assert.Contains(CostumeCelMods.DownScale(halved.ToArgb(), halved.Width, halved.Height, 2).Shadow, s => s);
     }
 
     [Fact]
