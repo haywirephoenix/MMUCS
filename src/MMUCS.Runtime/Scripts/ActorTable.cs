@@ -22,25 +22,37 @@ public sealed record ActorPicture(int Actor, Costume Costume, AkosFrame Frame, b
     int[] Remap = null, int ShadowMode = 0, int FromScale = 0, bool BoxScaled = false)
 {
     /// <summary>What decides the picture's pixels in palette indices (not where it is, nor the palette), for caching them.</summary>
-    public string Key { get; } = $"{Costume.Number}:{(Mirrored ? 1 : 0)}:{Scale}:" + string.Join(";", Frame.Cels.Select(c => $"{c.Cel},{c.X},{c.Y}"))
+    public string Key => _key ??= KeyAt(Scale);
+
+    // The key past its scale: its cels, colours and shadow mode.
+    private readonly string _rest = string.Join(";", Frame.Cels.Select(c => $"{c.Cel},{c.X},{c.Y}"))
         + (Remap == null ? "" : ":" + string.Join(",", Remap)) + (ShadowMode == 0 ? "" : $":s{ShadowMode}");
+    private string _key;
+
+    private string KeyAt(int scale) => $"{Costume.Number}:{(Mirrored ? 1 : 0)}:{scale}:{_rest}";
 
     /// <summary>
     /// <see cref="Key"/> with <paramref name="suffix"/> after it (how it's rendered: at full size, in the shadow tables as they
     /// are), kept for the last suffix given, the same string object: the game view asks for it each capture, and made each
     /// time it was most of what a settled room allocated. Like Key, a copy made with <c>with</c> keeps the original's.
     /// </summary>
-    public string KeyWith(string suffix)
+    public string KeyWith(string suffix) => KeyWith(suffix, Scale);
+
+    /// <summary>
+    /// <see cref="KeyWith(string)"/> with <paramref name="scale"/> in place of the picture's: what its pixels hang on when
+    /// they don't on its scale (a frame rendered at full size and scaled as it's drawn).
+    /// </summary>
+    public string KeyWith(string suffix, int scale)
     {
-        if (string.IsNullOrEmpty(suffix)) return Key;
+        if (string.IsNullOrEmpty(suffix) && scale == Scale) return Key;
         var kept = _keyWith;
-        if (kept != null && ReferenceEquals(kept.Value.Suffix, suffix)) return kept.Value.Key;
-        string key = Key + suffix;
-        _keyWith = (suffix, key);
+        if (kept != null && ReferenceEquals(kept.Value.Suffix, suffix) && kept.Value.Scale == scale) return kept.Value.Key;
+        string key = (scale == Scale ? Key : KeyAt(scale)) + suffix;
+        _keyWith = (suffix, scale, key);
         return key;
     }
 
-    private (string Suffix, string Key)? _keyWith;
+    private (string Suffix, int Scale, string Key)? _keyWith;
 
     /// <summary>The actor's colours for a costume of <paramref name="colours"/> colours, or null when it has none of its own.</summary>
     public static int[] RemapOf(int[] palette, int colours)
