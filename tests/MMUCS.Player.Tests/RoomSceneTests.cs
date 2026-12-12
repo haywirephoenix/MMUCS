@@ -365,11 +365,11 @@ public class RoomSceneTests
     {
         // The banjo duel's background: its left screen in palette 0, its right in palette 1, which the scripts switch to to show
         // it. The hi-res picture was made the same way, so in palette 1 its right half is drawn as it is and its left half tinted.
-        var bg = new IndexedSurface { Width = 16, Height = 4, Pitch = 16, Pixels = Enumerable.Repeat((byte)1, 64).ToArray() };
+        var bg = new IndexedSurface { Width = 16, Height = 4, Pitch = 16, Pixels = [.. Enumerable.Repeat((byte)1, 64)] };
         var left = new byte[768]; var right = new byte[768];
         (left[3], left[4], left[5]) = ((byte)200, (byte)100, (byte)50);
         (right[3], right[4], right[5]) = ((byte)50, (byte)100, (byte)200);
-        using var art = SKImage.FromBitmap(new SKBitmap(16, 4) { Pixels = Enumerable.Repeat(new SKColor(128, 128, 128), 64).ToArray() });
+        using var art = SKImage.FromBitmap(new SKBitmap(16, 4) { Pixels = [.. Enumerable.Repeat(new SKColor(128, 128, 128), 64)] });
         var room = new IndexedRoom { Width = 16, Height = 4, Background = bg, HiResBackground = art, Palette = left, SecondPalette = right, SecondPaletteX = 8 };
 
         using (var shown = Draw(room.Colour(right)))
