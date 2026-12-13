@@ -446,6 +446,9 @@ public class RoomSceneTests
         Assert.Equal(1f, RoomSceneBuilder.SlidScale(At(100, 104, 200, 180), 1));
         Assert.Equal(1f, RoomSceneBuilder.SlidScale(At(100, 104, 0, 180), 0.5)); // no last frame: as rendered
         Assert.Equal(1f, RoomSceneBuilder.SlidScale(At(100, 300, 200, 180), 0.5)); // a jump: where it lands, at its size
+        // Room 15's stairs: 255 behind a z-plane, then 30 in front, a few pixels on: drawn where it lands, at its size.
+        Assert.Equal(1f, RoomSceneBuilder.SlidScale(At(340, 329, 255, 30), 0.5));
+        Assert.Equal((329f, 50f), RoomSceneBuilder.Slid(At(340, 329, 255, 30), 0.5));
     }
     [Fact]
     public void Smoothly_scaled_actors_are_drawn_over_the_engine_s_picture_so_a_boat_in_three_costumes_meets_without_a_gap()
