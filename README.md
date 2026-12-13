@@ -35,9 +35,9 @@ MMUCS (Modular Media Unpacker Content Studio) is a native .NET desktop tool (Ava
 
 ### Why I built this
 
-I originally built MMUCS to aid my own pursuit of modding The Curse of Monkey Island (COMI), with the ultimate goal of creating extended background art and higher-resolution sprites. It now does both: MMUCS runs the game in its own engine, draws hi-res backgrounds and actors in place of the originals, and its modding tools upscale the whole game into a mod. Because I focused and tested exclusively within the context of COMI (SCUMM v8), it has stayed specific to that game.
+I originally built MMUCS to aid my own pursuit of modding The Curse of Monkey Island (COMI), with the ultimate goal of creating extended background art and higher-resolution sprites. MMUCS runs the game in its own engine, draws hi-res backgrounds and actors in place of the originals, and its modding tools can upscale the art and support the FLAC soundtrack. With the widescreen mod enabled, you'll be able to see and interact with the wide rooms in 16:9 aspect ratio, all that's left is to paint out those 4:3 rooms. I'll continue to upload fixes as I notice issues, please feel free to share your thoughts, findings and experience.
 
-As a result, it will most likely not work as expected with other SCUMM games out of the box, though adapting it to support other titles is entirely possible.
+It will most likely not work as expected with other SCUMM versions out of the box, though adapting it is entirely possible.
 
 ## Documentation
 
