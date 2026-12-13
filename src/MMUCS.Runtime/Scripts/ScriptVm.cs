@@ -658,6 +658,7 @@ public sealed partial class ScriptVm
             // ── Objects ──
             case 0x89: SetClasses(); return;
             case 0x8a: { int state = Pop(), obj = Pop(); State.Objects.SetState(obj, state); DrawnOver(obj); return; }
+            case 0x98: DrawObject(s, ins); return;
             case 0x8b: { int owner = Pop(), obj = Pop(); SetOwner(obj, owner); return; }
             case 0xb5: SetObjectName(s, ins, Pop()); return;
             case 0xa6: PickUp(Pop()); return;
@@ -1099,6 +1100,29 @@ public sealed partial class ScriptVm
         _unhandledCounts[name] = _unhandledCounts.GetValueOrDefault(name) + 1;
         if (Strict) throw new ScriptException($"{name} isn't carried out yet");
         Unhandled?.Invoke(new UnhandledCall(s.ToString(), ins, [list]));
+    }
+
+    /// <summary>
+    /// <c>draw-object OBJ at X,Y state S</c> (ScummVM <c>o8_drawObject</c> → <c>setObjectState</c>): sets the
+    /// object's state, 0xFF stepping to the next image (back to 1 after the last) and 0xFE a random one. X of -1
+    /// or 0x7FFFFFFF keeps the object where it is, which is all COMI asks (eggbeach's welshman's boat); a real
+    /// position would move the object's image, which isn't carried out, so it's reported.
+    /// </summary>
+    private void DrawObject(ScriptSlot s, ScriptInstruction ins)
+    {
+        int state = Pop(), y = Pop(), x = Pop(), obj = Pop();
+        if (x != -1 && x != int.MaxValue) Report(s, ins, [[obj], [x], [y], [state]]);
+        if (state is 0xFF or 0xFE)
+        {
+            int images = 0;
+            foreach (var o in RoomObjects)
+                if (o.Id == obj) images = o.Hotspots.Count;
+            state = state == 0xFF
+                ? (State.Objects.State(obj) < images ? State.Objects.State(obj) + 1 : 1)
+                : _random.Next(0x8000) % (images + 1); // ScummVM getRandomNumber(max) is 0..max
+        }
+        State.Objects.SetState(obj, state);
+        DrawnOver(obj);
     }
 
     private void NotHandled(ScriptSlot s, ScriptInstruction ins)

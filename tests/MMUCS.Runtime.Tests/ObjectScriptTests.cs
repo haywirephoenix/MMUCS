@@ -148,6 +148,23 @@ public class ObjectScriptTests
     }
 
     [Fact]
+    public void Draw_object_where_it_is_sets_its_state()
+    {
+        // eggbeach's entry: draw-object welshmans-boat at 2147483647,2147483647 state 1 (ScummVM o8_drawObject:
+        // setObjectState, the position kept). It was left undone, so the boat never showed.
+        var code = new Asm()
+            .Push(Item).Push(int.MaxValue).Push(int.MaxValue).Push(1).Op(0x98)
+            .Push(Item).Op(0xd1).Write(100)
+            .End().Global(1);
+        var (vm, _) = Machine(code);
+        var unhandled = new List<string>();
+        vm.Unhandled += u => unhandled.Add(u.ToString());
+        vm.RunScript(1);
+        Assert.Equal(1, vm.State[100]);
+        Assert.Empty(unhandled);
+    }
+
+    [Fact]
     public void Valid_verb_gives_where_the_entry_is_or_0()
     {
         var code = new Asm()
