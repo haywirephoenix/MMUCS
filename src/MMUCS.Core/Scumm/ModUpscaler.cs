@@ -265,7 +265,7 @@ public static class ModUpscaler
                 foreach (var obj in ObjectsOf(room, job.Kind))
                 {
                     token.ThrowIfCancellationRequested();
-                    await ScummExporters.ExportObjectAsync(obj, null, token,
+                    await ScummExporters.ExportObjectAsync(room, obj, null, token,
                         (frame, image) => frames.Add(new SpriteSheet.Frame($"rooms/{roomFolder}/objects/{ScummExporters.ObjectFrameFile(obj, frame)}", image)),
                         files: false);
                 }

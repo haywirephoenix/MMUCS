@@ -30,11 +30,11 @@ public static class ObimDecoders
         public byte[] IndexedPixels { get; } = pixels;
     }
     
-    public readonly struct ObimInfo(int totalFrames, int totalPalettes, int defaultPaletteIndex)
+    /// <summary>An object image's count of images and of its room's palettes; which palette it's shown in is <see cref="RoomPalettes"/>'.</summary>
+    public readonly struct ObimInfo(int totalFrames, int totalPalettes)
     {
         public readonly int TotalFrames = totalFrames;
         public readonly int TotalPalettes = totalPalettes;
-        public readonly int DefaultPaletteIndex = defaultPaletteIndex;
     }
     
     /// <summary>An object image's SMAPs, one per image, in order.</summary>
@@ -68,11 +68,7 @@ public static class ObimDecoders
                     if (child.Tag == ScummTag.BOMP) totalFrames++;
         }
 
-        int width = (int)imhd.DataSpan.U32LE(56);
-        int defaultPaletteIndex = width == 640 ? 1 : 0;
-        defaultPaletteIndex = Math.Clamp(defaultPaletteIndex, 0, Math.Max(0, totalPalettes - 1));
-
-        info = new ObimDecoders.ObimInfo(totalFrames, totalPalettes, defaultPaletteIndex);
+        info = new ObimDecoders.ObimInfo(totalFrames, totalPalettes);
         return true;
     }
     

@@ -131,7 +131,7 @@ public class ScummExporters
                     {
                         token.ThrowIfCancellationRequested();
                         Report($"{roomLabel}: object {obj}");
-                        var (w, f) = await ExportObjectAsync(obj, Path.Combine(job.Folder, "objects"), token,
+                        var (w, f) = await ExportObjectAsync(job.Room, obj, Path.Combine(job.Folder, "objects"), token,
                             frames == null ? null : (frame, image) => frames.Add(new SpriteSheet.Frame(
                                 $"rooms/{RoomFolderName(job.Room)}/objects/{ObjectFrameFile(obj, frame)}", image)), files: !sheets);
                         written += w; failures += f; done++;
@@ -454,10 +454,15 @@ public class ScummExporters
     /// <summary>A sheet's name in the folder it stands for (sheet.png, sheet_p1.png…).</summary>
     public const string SheetName = "sheet";
 
-    /// <summary>Exports an object's images; <paramref name="each"/> is given each one, and without <paramref name="files"/> they aren't written (a sheet holds them).</summary>
-    internal static async Task<(int written, int failed)> ExportObjectAsync(RoomObject obj, string folder, CancellationToken token, Action<int, RgbaImage> each = null, bool files = true)
+    /// <summary>
+    /// Exports an object's images, in the palette the game shows it in (<see cref="RoomPalettes"/>: stancrpt's office, desk and
+    /// paper in palette 1, the credits' pages in theirs), so a mod made from them has the colours the game draws them in;
+    /// <paramref name="each"/> is given each one, and without <paramref name="files"/> they aren't written (a sheet holds them).
+    /// </summary>
+    internal static async Task<(int written, int failed)> ExportObjectAsync(RoomModel room, RoomObject obj, string folder, CancellationToken token, Action<int, RgbaImage> each = null, bool files = true)
     {
         if (obj.ImageCount <= 0 || !ObimDecoders.TryGetObimInfo(obj.Block, out var info)) return (0, 0);
+        int palette = Math.Clamp(RoomPalettes.For(room.Lflf).Object(room, obj), 0, Math.Max(0, info.TotalPalettes - 1));
 
         // BOMP objects have one block per frame; SMAP objects decode a single image.
         int frames = info.TotalFrames > 0 ? info.TotalFrames : 1;
@@ -468,7 +473,7 @@ public class ScummExporters
         {
             try
             {
-                var result = await ObimCache.GetCachedObimAsync(obj.Block, f, info.DefaultPaletteIndex, bakeImage: true, token);
+                var result = await ObimCache.GetCachedObimAsync(obj.Block, f, palette, bakeImage: true, token);
                 if (result.ExecutedImage == null) { failed++; continue; }
                 each?.Invoke(f, result.ExecutedImage);
                 if (!files) continue;

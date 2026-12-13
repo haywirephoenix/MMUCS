@@ -133,6 +133,7 @@ public sealed partial class RoomPalettes
                 _shownIn[costume] = rooms[0];
 
         var done = new HashSet<(ScriptEntry, int, int)>();
+        var shownAt0 = new HashSet<(int Room, string Name)>();
         // A global script runs in the room the game is in; a local one in its own.
         void Run(Script s, int palette, int room)
         {
@@ -172,6 +173,7 @@ public sealed partial class RoomPalettes
                     {
                         turnedOn.Add(ss.Groups[1].Value);
                         turnedOnIndent = line.Indent;
+                        shownAt0.Add((room, ss.Groups[1].Value));
                     }
                 }
                 else if (palette <= 0) continue;
@@ -184,6 +186,38 @@ public sealed partial class RoomPalettes
             }
         }
         foreach (var s in withSwitch) Run(s, 0, s.Room);
+        Companions(root, withSwitch, shownAt0);
+    }
+
+    /// <summary>
+    /// The objects a room's scripts turn on alongside ones shown in palette N (N &gt; 0) are shown in N too, when the script
+    /// doesn't switch palettes itself and turns on nothing shown in another: stancrpt's entry sets palette 1 for Stan's office
+    /// and turns on the paper there, and his office cutscenes (local scripts 2007 and 2008, started from Stan) turn on the
+    /// paper and the desk; nothing in the room sets palette 0 again, so the desk is in palette 1. <paramref name="shownAt0"/>
+    /// holds the objects the scripts that switch turn on while the room is in palette 0 (stancrpt's coffins).
+    /// </summary>
+    private void Companions(ScummBlock root, List<Script> withSwitch, HashSet<(int Room, string Name)> shownAt0)
+    {
+        shownAt0.ExceptWith(_objects.Keys);
+        var rooms = _objects.Where(o => o.Value > 0).Select(o => o.Key.Room).ToHashSet();
+        var switching = withSwitch.Select(s => s.Entry).ToHashSet();
+        foreach (var lflf in root.FindChildrenRecursive(ScummTag.LFLF))
+        {
+            int room = RoomScripts.RoomNo(lflf) ?? -1;
+            if (!rooms.Contains(room)) continue;
+            foreach (var e in RoomScripts.List(lflf))
+            {
+                if (e.Group is not ("Local" or "Object") || switching.Contains(e)) continue;
+                List<ScriptLine> lines;
+                try { lines = RoomScripts.Decompile(e); }
+                catch { continue; }
+                var turnedOn = lines.Select(l => SetState().Match(l.Text.Trim())).Where(m => m.Success && m.Groups[2].Value != "0")
+                    .Select(m => m.Groups[1].Value).Distinct().ToList();
+                var known = turnedOn.Where(n => _objects.ContainsKey((room, n))).Select(n => _objects[(room, n)]).Distinct().ToList();
+                if (known is not [int palette and > 0] || turnedOn.Any(n => shownAt0.Contains((room, n)))) continue;
+                foreach (var name in turnedOn) _objects.TryAdd((room, name), palette);
+            }
+        }
     }
 
     /// <summary>Whether the code holds a roomOps newPalette (0xAB 0x5C): only those scripts are decompiled.</summary>
