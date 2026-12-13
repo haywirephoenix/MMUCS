@@ -33,7 +33,7 @@ public static partial class ModPacker
     /// An overlay's erasing pixels stay erasing where they were at least half of the pixels halved together.
     /// </summary>
     public static Result RescaleMod(string source, string dest, int scale, string name,
-        IProgress<(int Done, int Total)> progress = null, CancellationToken token = default)
+        IProgress<(int Done, int Total)> progress = null, CancellationToken token = default, SeeThroughBlack check = null)
     {
         var json = GameMods.ReadForEdit(Path.Combine(source, "mod.json"));
         int from = json["scale"] is { } s && s.GetValueKind() == System.Text.Json.JsonValueKind.Number ? (int)s : 1;
@@ -65,7 +65,7 @@ public static partial class ModPacker
         GameMods.WriteEdited(Path.Combine(dest, "mod.json"), json);
 
         return Each(dest, [.. pictureFolders.Select(rel => Path.Combine(dest, rel))],
-            dir => RescaleFolder(Path.Combine(source, Path.GetRelativePath(dest, dir)), dir, levels, from), progress, token);
+            dir => RescaleFolder(Path.Combine(source, Path.GetRelativePath(dest, dir)), dir, levels, from, check), progress, token);
     }
 
     /// <summary>
@@ -90,7 +90,7 @@ public static partial class ModPacker
     /// and put in its place only once it's whole: cancelled or failed, the copy is as it was.
     /// </summary>
     public static Result RebuildCopy(string source, string dest, int scale, string name,
-        IProgress<(int Done, int Total)> progress = null, CancellationToken token = default)
+        IProgress<(int Done, int Total)> progress = null, CancellationToken token = default, SeeThroughBlack check = null)
     {
         if (!IsCopyAt(source, dest, scale)) throw new IOException($"{dest} isn't a copy at ×{scale} to make again");
         bool enabled = GameMods.ReadForEdit(Path.Combine(dest, "mod.json"))["enabled"] is not { } e ||
@@ -102,7 +102,7 @@ public static partial class ModPacker
         Result result;
         try
         {
-            result = RescaleMod(source, fresh, scale, name, progress, token);
+            result = RescaleMod(source, fresh, scale, name, progress, token, check);
             if (!enabled)
             {
                 var json = GameMods.ReadForEdit(Path.Combine(fresh, "mod.json"));
@@ -148,10 +148,15 @@ public static partial class ModPacker
     /// game-pixel cel its full-size pixels work out to (game pixels don't change with the scale): worked out again from
     /// halved pixels, an opaque outline softened at a silhouette's edge read as the export's shadow (dark and part
     /// see-through), so outline blocks turned into shadow or see-through and dark pixels left the colours' average
-    /// (costume 154's hands came out another colour). A folder whose sheets have problems is left out of the copy.
+    /// (costume 154's hands came out another colour). A folder whose sheets have problems is left out of the copy. A costume
+    /// pack older than version 3 is checked with <paramref name="check"/> as packing checks it (<see cref="Pack"/>): made
+    /// from the export that made black see-through, it's left out of the copy (to be upscaled again); without a check the
+    /// copy's pack is version 2, unchecked as its source is.
     /// </summary>
-    private static Result RescaleFolder(string src, string dst, int levels, int modScale)
+    private static Result RescaleFolder(string src, string dst, int levels, int modScale, SeeThroughBlack check)
     {
+        int version = ModPack.Version;
+        var removed = new List<string>();
         int f = 1 << levels;
         var sheetProblems = ModSheets.In(src).Problems;
         if (sheetProblems.Count > 0) return new Result(0, 0, 0, 0, [.. sheetProblems.Select(p => $"{p} (its pictures weren't copied)")]);
@@ -219,9 +224,20 @@ public static partial class ModPacker
         }
 
         string packFile = Path.Combine(src, ModPack.FileName);
-        if (File.Exists(packFile))
+        var source = File.Exists(packFile) ? ModPack.Open(packFile) : null;
+        if (source != null && costume && !source.BlackChecked)
         {
-            var old = ModPack.Open(packFile);
+            if (check == null) version = 2;
+            else if (check.Check(src, source) is { MadeSeeThrough: true } found)
+            {
+                removed.Add($"made from the export that made black see-through ({found.Gaps:N0} of its {found.Black:N0} black game pixels see-through): not copied, upscale it again");
+                before += new FileInfo(packFile).Length;
+                source = null;
+            }
+        }
+        if (source != null)
+        {
+            var old = source;
             before += new FileInfo(packFile).Length;
             var sheetMap = new Dictionary<int, int>();
             for (int i = 0; i < old.Sheets.Count; i++)
@@ -253,10 +269,10 @@ public static partial class ModPacker
             items.AddRange(keptItems);
         }
 
-        if (items.Count == 0) return new Result(1, 0, before, 0, []);
+        if (items.Count == 0) return new Result(1, 0, before, 0, [], removed);
         string dstPack = Path.Combine(dst, ModPack.FileName);
-        WritePack(dstPack, sheets, items);
-        return new Result(1, names.Count, before, new FileInfo(dstPack).Length, []);
+        WritePack(dstPack, sheets, items, version);
+        return new Result(1, names.Count, before, new FileInfo(dstPack).Length, [], removed);
     }
 
     /// <summary>

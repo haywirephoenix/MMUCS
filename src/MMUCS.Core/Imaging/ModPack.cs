@@ -26,10 +26,12 @@ public sealed class ModPack
     private const string Magic = "MMUCS-PACK";
     /// <summary>
     /// The version written: 2 is 1 with its pixels cleaned as they're packed (<see cref="ModPacker.Clean"/>) and an opaque
-    /// image's kept without its alpha (<see cref="Entry.Opaque"/>); a version 1 pack still reads, and packing its folder
-    /// again cleans it.
+    /// image's kept without its alpha (<see cref="Entry.Opaque"/>); 3 is 2 made since the export stopped making the
+    /// palette's black see-through (<see cref="SeeThroughBlack"/>), or an older costume pack checked and kept as it's
+    /// packed again (the same layout as 2). Versions 1 and 2 still read; packing a folder again cleans a version 1 pack, and
+    /// checks a costume folder's older pack.
     /// </summary>
-    private const int Version = 2;
+    public const int Version = 3;
 
     /// <summary>A sheet packed: its picture's file name, its layout file's text, and its scale.</summary>
     public sealed record Sheet(string Picture, string Layout, int Scale);
@@ -78,8 +80,17 @@ public sealed class ModPack
     /// <summary>The pack's file.</summary>
     public string Path { get; private init; }
 
-    /// <summary>Whether its pixels were cleaned as they were packed (<see cref="ModPacker.Clean"/>): a version 2 pack.</summary>
-    public bool Cleaned { get; private init; }
+    /// <summary>The version it was written as (1 to <see cref="Version"/>).</summary>
+    public int FileVersion { get; private init; }
+
+    /// <summary>Whether its pixels were cleaned as they were packed (<see cref="ModPacker.Clean"/>): version 2 or later.</summary>
+    public bool Cleaned => FileVersion >= 2;
+
+    /// <summary>
+    /// Whether it was made since the export stopped making the palette's black see-through, or was checked for that as it
+    /// was packed again (<see cref="SeeThroughBlack"/>): version 3 or later. An older costume pack may have gaps for outlines.
+    /// </summary>
+    public bool BlackChecked => FileVersion >= 3;
 
     public IReadOnlyList<Sheet> Sheets { get; private init; }
 
@@ -98,7 +109,7 @@ public sealed class ModPack
             var sheets = new Sheet[r.ReadInt32()];
             for (int i = 0; i < sheets.Length; i++) sheets[i] = new Sheet(r.ReadString(), r.ReadString(), r.ReadInt32());
             var entries = new Entry[r.ReadInt32()];
-            var pack = new ModPack { Path = path, Sheets = sheets, Entries = entries, Cleaned = version >= 2 };
+            var pack = new ModPack { Path = path, Sheets = sheets, Entries = entries, FileVersion = version };
             for (int i = 0; i < entries.Length; i++)
             {
                 entries[i] = new Entry

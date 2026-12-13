@@ -66,9 +66,11 @@ public static class ModUpscaler
 
     /// <summary>
     /// One job done: its place in the list, the list's length, the job, the pictures written (a background, or a sheet's
-    /// pages), their sizes, how long its batch took, and why it failed or was skipped.
+    /// pages), their sizes, how long its batch took, and why it failed or was skipped; <paramref name="Redone"/> when it was
+    /// in the mod already but made from the export that made black see-through (<see cref="MadeSeeThrough"/>).
     /// </summary>
-    public sealed record Progress(int Index, int Count, Job Job, int Pictures, string Size, TimeSpan Time, string Error = null, bool Skipped = false);
+    public sealed record Progress(int Index, int Count, Job Job, int Pictures, string Size, TimeSpan Time, string Error = null, bool Skipped = false,
+        bool Redone = false);
 
     /// <summary>The most pictures sent to the upscaler at once.</summary>
     public const int BatchPictures = 24;
@@ -117,7 +119,8 @@ public static class ModUpscaler
 
     /// <summary>
     /// Whether <paramref name="job"/> is already in the mod at <paramref name="modFolder"/>: its picture is there, or its
-    /// folder is packed (<see cref="ModPack"/>) and the pack has it, a sheet by its picture's name or an image of its own.
+    /// folder is packed (<see cref="ModPack"/>) and the pack has it, a sheet by its picture's name or an image of its own;
+    /// but not a costume's pack made from the export that made black see-through (<see cref="MadeSeeThrough"/>).
     /// </summary>
     public static bool IsDone(string modFolder, Job job)
     {
@@ -129,12 +132,30 @@ public static class ModUpscaler
         try
         {
             var packed = ModPack.Open(pack);
-            return packed.Sheets.Any(s => string.Equals(s.Picture, name, StringComparison.OrdinalIgnoreCase)) ||
-                   packed.Entries.Any(e => !e.FromSheet && string.Equals(e.Name, name, StringComparison.OrdinalIgnoreCase));
+            return (packed.Sheets.Any(s => string.Equals(s.Picture, name, StringComparison.OrdinalIgnoreCase)) ||
+                    packed.Entries.Any(e => !e.FromSheet && string.Equals(e.Name, name, StringComparison.OrdinalIgnoreCase))) &&
+                   !MadeSeeThrough(packed, job);
         }
         // A pack that won't read doesn't count: the job is done again, beside it.
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException) { return false; }
     }
+
+    /// <summary>
+    /// Whether a costume job's pack in the mod at <paramref name="modFolder"/> is older than version 3 and was made from the
+    /// export that made black see-through (<see cref="SeeThroughBlack"/>): its costume is upscaled again, beside the pack
+    /// (whose images packing the folder then takes out).
+    /// </summary>
+    public static bool MadeSeeThrough(string modFolder, Job job)
+    {
+        string pack = Path.Combine(modFolder, Path.GetDirectoryName(job.Output) ?? "", ModPack.FileName);
+        if (job.Kind != Kind.Costume || !File.Exists(pack)) return false;
+        try { return MadeSeeThrough(ModPack.Open(pack), job); }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException) { return false; }
+    }
+
+    private static bool MadeSeeThrough(ModPack pack, Job job) =>
+        job.Kind == Kind.Costume && !pack.BlackChecked && job.Akos != null &&
+        SeeThroughBlack.Check(AkosParser.Parse(job.Akos), Path.GetDirectoryName(pack.Path), pack) is { MadeSeeThrough: true };
 
     /// <summary>A picture to upscale and write: its file in the mod, its pixels, and its layout (a sheet's; null for a background).</summary>
     private sealed record Picture(string File, RgbaImage Image, SpriteSheet.Layout Layout);
@@ -148,6 +169,7 @@ public static class ModUpscaler
         GameMods.SetScale(modFolder, options.Scale);
         int end = options.Limit is int limit ? Math.Min(jobs.Count, options.Start + limit) : jobs.Count;
         var batch = new List<(int Index, Job Job, List<Picture> Pictures)>();
+        var redone = new HashSet<int>(); // jobs in the mod already, made from the export that made black see-through
         bool batchOpaque = false;
 
         async Task FlushAsync()
@@ -188,7 +210,7 @@ public static class ModUpscaler
                 var first = pictures[0].Image;
                 string size = $"{first.Width}×{first.Height} → {first.Width * options.Scale}×{first.Height * options.Scale}" +
                               (pictures.Count > 1 ? $" (+{pictures.Count - 1} page{(pictures.Count == 2 ? "" : "s")})" : "");
-                report(new Progress(index, jobs.Count, job, error == null ? pictures.Count : 0, size, each, error));
+                report(new Progress(index, jobs.Count, job, error == null ? pictures.Count : 0, size, each, error, Redone: redone.Contains(index)));
             }
         }
 
@@ -201,6 +223,7 @@ public static class ModUpscaler
                 report(new Progress(i, jobs.Count, job, 0, "", TimeSpan.Zero, Skipped: true));
                 continue;
             }
+            if (!options.Force && MadeSeeThrough(modFolder, job)) redone.Add(i);
             List<Picture> pictures;
             try { pictures = await DrawAsync(job, token); }
             catch (OperationCanceledException) { throw; }
