@@ -96,9 +96,9 @@ public sealed class IndexedRoom
     /// made once (<see cref="PaletteImages"/>): for colours that change often, a new palette costs a 256×1 strip.
     /// <paramref name="intensity"/> is as for <see cref="Colour"/>.
     /// </summary>
-    public RoomScene Paletted(byte[] palette, byte[] intensity = null) => Scene(palette, intensity, indexed: true);
+    public RoomScene Paletted(byte[] palette, byte[] intensity = null, short[] light = null) => Scene(palette, intensity, indexed: true, light);
 
-    private RoomScene Scene(byte[] palette, byte[] intensity, bool indexed)
+    private RoomScene Scene(byte[] palette, byte[] intensity, bool indexed, short[] light = null)
     {
         ArgumentNullException.ThrowIfNull(palette);
         var fade = HiResTint.FadeStrip(Palette, palette, intensity);
@@ -135,7 +135,7 @@ public sealed class IndexedRoom
             if (rgba != null) objects.Add(new SceneObject(o.Object, SkiaImages.Of(rgba), o.X, o.Y));
         }
         return new RoomScene { Width = Width, Height = Height, Background = background, HiResBackground = hiRes, Objects = objects, ZMasks = ZMasks,
-            Palette = indexed ? PaletteImages.Strip(palette) : null, Fade = fade };
+            Palette = indexed ? PaletteImages.Strip(palette) : null, Fade = fade, Light = light };
     }
 
     /// <summary>

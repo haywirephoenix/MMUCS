@@ -112,6 +112,9 @@ public sealed class ScriptedView
 
     /// <summary>How bright the scripts made each of <see cref="_screen"/>'s colours (<see cref="MMUCS.Runtime.Scripts.ScreenPalette.Intensity"/>), taken with it.</summary>
     private byte[] _screenIntensity;
+
+    /// <summary>The room's light on each of <see cref="_screen"/>'s colours (<see cref="MMUCS.Runtime.Scripts.ScreenPalette.Light"/>), taken with it.</summary>
+    private short[] _screenLight;
     private int _screenVersion = -1;
     private CutsceneFrame _cutscene;
     private SmushPlayer _cutsceneOf;
@@ -234,7 +237,7 @@ public sealed class ScriptedView
             bool showing = _held != null && _heldRoom == current; // the room's on screen: an actor with no frame yet is rendered here
             room = _scene.WithActors(SceneActors(_scene, game.Vm.Actors.Pictures, loading, showing));
             upper = game.Vm.Actors.UpperPictures.Count > 0
-                ? new RoomScene { Width = _scene.Width, Height = _scene.Height, ZMasks = _scene.ZMasks, Palette = _scene.Palette, Fade = _scene.Fade, Actors = SceneActors(_scene, game.Vm.Actors.UpperPictures, loading, showing) }
+                ? new RoomScene { Width = _scene.Width, Height = _scene.Height, ZMasks = _scene.ZMasks, Palette = _scene.Palette, Fade = _scene.Fade, Light = _scene.Light, Actors = SceneActors(_scene, game.Vm.Actors.UpperPictures, loading, showing) }
                 : null;
         }
         // The page's layers (the scene, blasted objects) hold any frame; the actors' cels and the room's preload hold only a room
@@ -796,13 +799,14 @@ public sealed class ScriptedView
         {
             _screen = palette.Snapshot();
             _screenIntensity = (byte[])palette.Intensity.Clone();
+            _screenLight = (short[])palette.Light.Clone();
             _screenVersion = palette.Version;
             _texts.Clear();
             _sceneOf = null;
         }
         if (_built is { } built && !ReferenceEquals(built.Scene, _sceneOf))
         {
-            _scene = built.Scene.Paletted(_screen, _screenIntensity);
+            _scene = built.Scene.Paletted(_screen, _screenIntensity, _screenLight);
             _sceneOf = built.Scene;
             _sceneRoom = built.Room;
         }

@@ -169,10 +169,10 @@ half4 main(float2 p) {
     /// </summary>
     private sealed class Drawn
     {
-        public SKImage Palette, Fade, Strip; // Strip: the palette with the frame's clashing colours put right (Settled), or Palette
+        public SKImage Palette, Fade, Strip; // Strip: the palette with the frame's colours put right or lit evenly (Colours), or Palette; null drawn flat
         public bool Even; // the strip was made for EvenTint
-        public SKColorFilter Flat; // tinted evenly, flat: the one tint every pixel takes (Change), in place of the tint shader
-        public (float R, float G, float B)? Change;
+        public SKColorFilter Flat; // tinted evenly, flat: the one tint every pixel takes, in place of the tint shader
+        public short[] Light; // the room's light the strip was made for
         public SKShader[] Shaders;
         public bool[] Mipmapped;
         public readonly SKPaint Fill = new();
@@ -191,15 +191,6 @@ half4 main(float2 p) {
     /// <summary>The frame has colours the actor's remap put in place of the costume's (<see cref="AkosFrames.HiResFrame.Remapped"/>): tinted colour by colour.</summary>
     public bool Remaps { get; init; }
 
-    /// <summary>The frame's even tint against <paramref name="palette"/> (a strip, <see cref="EvenChange"/>), or null without one to go by.</summary>
-    private (float R, float G, float B)? Change(SKImage palette)
-    {
-        if (Painted == null || PaintedPixels == null) return null;
-        using var pixels = palette.PeekPixels();
-        if (pixels == null || pixels.ColorType != SKColorType.Rgba8888 || pixels.Width < 256) return null;
-        return EvenChange(pixels.GetPixelSpan(), Painted, PaintedPixels);
-    }
-
     /// <summary>Whether a step has a shadow of its own (<see cref="DrawShadow"/>).</summary>
     public bool HasShadow => _hasShadow ??= Steps.Any(s => s.Shadow != null); // asked each draw
 
@@ -212,37 +203,38 @@ half4 main(float2 p) {
     /// Draws the steps over <paramref name="bounds"/> (where the frame's picture goes), tinted to <paramref name="palette"/>
     /// (the screen's colours as a strip, <see cref="PaletteImages.Strip"/>) when given, with <paramref name="paint"/> on the whole.
     /// Where its colour was black the art follows <paramref name="fade"/> (<see cref="HiResTint.FadeStrip"/>, null: none).
-    /// <paramref name="evenTint"/>: tinted evenly or colour by colour, in place of <see cref="EvenTint"/>.
+    /// <paramref name="evenTint"/>: tinted evenly or colour by colour, in place of <see cref="EvenTint"/>. <paramref name="light"/>:
+    /// the room's light on each colour (<c>ScreenPalette.Light</c>), what even tint spreads over the frame (null: none known).
     /// </summary>
-    public void Draw(SKCanvas canvas, SKRect bounds, SKImage palette, SKPaint paint = null, SKImage fade = null, bool? evenTint = null)
+    public void Draw(SKCanvas canvas, SKRect bounds, SKImage palette, SKPaint paint = null, SKImage fade = null, bool? evenTint = null, short[] light = null)
     {
         var drawn = _drawn;
         lock (drawn)
         {
             bool even = evenTint ?? EvenTint;
-            if (drawn.Shaders == null || !ReferenceEquals(drawn.Palette, palette) || drawn.Even != even || (drawn.Flat == null && !ReferenceEquals(drawn.Fade, fade)))
+            bool colours = drawn.Shaders == null || !ReferenceEquals(drawn.Palette, palette) || drawn.Even != even || !ReferenceEquals(drawn.Light, light);
+            if (colours || (drawn.Flat == null && !ReferenceEquals(drawn.Fade, fade)))
             {
-                bool colours = !ReferenceEquals(drawn.Palette, palette) || drawn.Even != even;
-                // Evenly tinted, every pixel takes one tint: the art drawn through a colour filter, not the tint shader's
-                // look-ups at each pixel, and a new palette (a fade's every step) only a new filter. Not with a remap,
-                // whose colours follow the screen one by one, nor a frame with no colour to go by.
-                var change = colours && even && palette != null && !Remaps ? Change(palette) : colours ? null : drawn.Change;
-                bool rebuild = drawn.Shaders == null || (change == null) != (drawn.Flat == null) || change == null;
-                if (rebuild)
+                bool wasFlat = drawn.Flat != null, flat = false;
+                if (colours)
+                {
+                    // Evenly lit, every colour changed alike: the art drawn through a colour filter, not the tint shader's
+                    // look-ups at each pixel, and a new palette (a fade's every step) only a new filter.
+                    var (strip, ratio) = palette == null ? (null, null) : Colours(palette, even, light);
+                    if (!ReferenceEquals(drawn.Strip, drawn.Palette)) drawn.Strip?.Dispose();
+                    drawn.Strip = strip;
+                    drawn.Flat?.Dispose();
+                    drawn.Flat = ratio is var (r, g, b) ? SKColorFilter.CreateColorMatrix([r, 0, 0, 0, 0, 0, g, 0, 0, 0, 0, 0, b, 0, 0, 0, 0, 0, 1, 0]) : null;
+                    flat = drawn.Flat != null;
+                }
+                // The steps' shaders made again but for a flat frame staying flat (the art's own shaders, whatever the colours).
+                if (drawn.Shaders == null || !flat || !wasFlat)
                 {
                     if (drawn.Shaders != null) foreach (var old in drawn.Shaders) old?.Dispose();
                     drawn.Shaders = new SKShader[Steps.Count];
                     drawn.Mipmapped = new bool[Steps.Count];
                 }
-                if (colours)
-                {
-                    if (!ReferenceEquals(drawn.Strip, drawn.Palette)) drawn.Strip?.Dispose();
-                    drawn.Strip = palette == null || change != null ? null : Settled(palette, even);
-                    drawn.Flat?.Dispose();
-                    drawn.Flat = change is var (r, g, b) ? SKColorFilter.CreateColorMatrix([r, 0, 0, 0, 0, 0, g, 0, 0, 0, 0, 0, b, 0, 0, 0, 0, 0, 1, 0]) : null;
-                    drawn.Change = change;
-                }
-                (drawn.Palette, drawn.Fade, drawn.Even) = (palette, fade, even);
+                (drawn.Palette, drawn.Fade, drawn.Even, drawn.Light) = (palette, fade, even, light);
             }
             canvas.Save();
             ToPicture(canvas, bounds);
@@ -387,48 +379,74 @@ half4 main(float2 p) {
     /// <paramref name="palette"/> (a strip) for this frame's tint: itself, or a copy with the colours that clash put right
     /// (<see cref="Unclashed"/>).
     /// </summary>
-    private SKImage Settled(SKImage palette, bool even = false)
+    private (SKImage Strip, (float R, float G, float B)? Flat) Colours(SKImage palette, bool even, short[] light)
     {
-        if (Painted == null) return palette;
+        if (Painted == null) return (palette, null);
         using var pixels = palette.PeekPixels();
-        if (pixels == null || pixels.ColorType != SKColorType.Rgba8888 || pixels.Width < 256) return palette;
+        if (pixels == null || pixels.ColorType != SKColorType.Rgba8888 || pixels.Width < 256) return (palette, null);
         var strip = pixels.GetPixelSpan().ToArray();
-        bool changed = even && PaintedPixels != null ? Evenly(strip, Painted, PaintedPixels) : Unclashed(strip, Painted);
-        return changed ? SKImage.FromPixelCopy(pixels.Info, strip, pixels.RowBytes) : palette;
+        bool changed;
+        if (even && PaintedPixels != null)
+        {
+            changed = Evenly(strip, Painted, PaintedPixels, light);
+            if (!Remaps && FlatRatio(strip, Painted, PaintedPixels) is { } ratio) return (null, ratio);
+        }
+        else changed = Unclashed(strip, Painted);
+        return (changed ? SKImage.FromPixelCopy(pixels.Info, strip, pixels.RowBytes) : palette, null);
     }
 
     /// <summary>
-    /// Puts in <paramref name="strip"/> (RGBA, its first 256 pixels the screen's colours) each colour a frame painted in
-    /// <paramref name="painted"/> (<see cref="Painted"/>) changed as the screen changes the frame as a whole: each channel's
-    /// change (screen over painted) averaged over its colours, by how many of its pixels are in each (<paramref name="pixels"/>),
-    /// so the art is tinted evenly, by the share of it the screen lights. Dark colours, whose change says little, aren't
-    /// counted, but are changed with the rest. The actor's remapped colours (not in <paramref name="painted"/>) stay as they
-    /// are. False when it changes nothing (no colours to go by, or every one already changed alike).
+    /// Lights a frame's colours evenly, in <paramref name="strip"/> (RGBA, its first 256 pixels the screen's colours): the room's
+    /// light on each colour it painted in (<paramref name="painted"/>, <see cref="Painted"/>), <paramref name="light"/>
+    /// (<c>ScreenPalette.Light</c>, 255 a channel: none), is taken out of the screen's colour and the light on the frame as a
+    /// whole put in, each channel's averaged by how many of its pixels are in each colour (<paramref name="pixels"/>): Lafoot,
+    /// lit at night only in his skin's shading (room 78's 230–255), takes a twentieth of the light all over, not olive shading
+    /// on warm skin. What isn't light stays as the screen has it, colour by colour: an effect on a colour or a few (Bill's glow
+    /// on 224 as he chokes, in room 21) and a colour set by the scripts. The actor's remapped colours (not in
+    /// <paramref name="painted"/>) stay as they are. False when it changes nothing (no light, or the same on every colour).
     /// </summary>
-    public static bool Evenly(byte[] strip, byte[] painted, int[] pixels)
+    public static bool Evenly(byte[] strip, byte[] painted, int[] pixels, short[] light)
     {
-        if (EvenChange(strip, painted, pixels) is not var (r, g, b)) return false;
+        if (light == null) return false;
+        double r = 0, g = 0, b = 0, weight = 0;
+        for (int i = 0; i < 256; i++)
+        {
+            if (painted[i * 4 + 3] == 0 || pixels[i] == 0) continue;
+            r += pixels[i] * light[i * 3];
+            g += pixels[i] * light[i * 3 + 1];
+            b += pixels[i] * light[i * 3 + 2];
+            weight += pixels[i];
+        }
+        if (weight == 0) return false;
+        (r, g, b) = (r / weight, g / weight, b / weight);
         bool any = false;
         for (int i = 0; i < 256; i++)
         {
-            int o = i * 4;
+            int o = i * 4, l = i * 3;
             if (painted[o + 3] == 0) continue;
-            byte er = Clamp(painted[o] * r), eg = Clamp(painted[o + 1] * g), eb = Clamp(painted[o + 2] * b);
+            byte er = Relit(strip[o], painted[o], light[l], r), eg = Relit(strip[o + 1], painted[o + 1], light[l + 1], g), eb = Relit(strip[o + 2], painted[o + 2], light[l + 2], b);
             if (strip[o] == er && strip[o + 1] == eg && strip[o + 2] == eb) continue;
             (strip[o], strip[o + 1], strip[o + 2]) = (er, eg, eb);
             any = true;
         }
         return any;
 
-        static byte Clamp(double v) => (byte)Math.Clamp((int)(v + 0.5), 0, 255);
+        // Its own light out and the frame's in; one lit to black has nothing left of its colour: its painted one, lit.
+        static byte Relit(byte screen, byte paint, short own, double frame) =>
+            own == frame ? screen : (byte)Math.Clamp((int)((own > 0 ? screen / (double)own : paint / 255.0) * frame + 0.5), 0, 255);
     }
 
+    /// <summary>The most a channel of a colour may differ from its painted colour changed by <see cref="FlatRatio"/>'s ratio for one ratio to stand for all.</summary>
+    public const int FlatTolerance = 8;
+
     /// <summary>
-    /// How the screen (<paramref name="strip"/>, RGBA, its first 256 pixels the screen's colours) changes a frame's colours as a
-    /// whole, each channel's screen over painted (<paramref name="painted"/>) averaged by how many of its pixels are in each
-    /// (<paramref name="pixels"/>), dark colours not counted: what <see cref="Evenly"/> tints by. Null with none to go by.
+    /// The one change (screen over painted, each channel) that every colour of a frame takes in <paramref name="strip"/>, so
+    /// it can be drawn through a colour filter rather than the tint shader: averaged by pixels over its colours (not dark ones,
+    /// whose change says little), and each of its colours within <see cref="FlatTolerance"/> of its painted colour changed
+    /// so. Null when a colour isn't (an effect on it, Bill's glow; a colour the art was painted in that the room shows as
+    /// another, costume 123's yellow for Bill's skin at 224) or there's none to go by.
     /// </summary>
-    public static (float R, float G, float B)? EvenChange(ReadOnlySpan<byte> strip, byte[] painted, int[] pixels)
+    public static (float R, float G, float B)? FlatRatio(ReadOnlySpan<byte> strip, byte[] painted, int[] pixels)
     {
         double r = 0, g = 0, b = 0, weight = 0;
         for (int i = 0; i < 256; i++)
@@ -440,7 +458,16 @@ half4 main(float2 p) {
             b += pixels[i] * (strip[o + 2] + 2.0) / (painted[o + 2] + 2.0);
             weight += pixels[i];
         }
-        return weight == 0 ? null : ((float)(r / weight), (float)(g / weight), (float)(b / weight));
+        if (weight == 0) return null;
+        (r, g, b) = (r / weight, g / weight, b / weight);
+        for (int i = 0; i < 256; i++)
+        {
+            int o = i * 4;
+            if (painted[o + 3] == 0 || pixels[i] == 0) continue;
+            if (Math.Abs(strip[o] - painted[o] * r) > FlatTolerance || Math.Abs(strip[o + 1] - painted[o + 1] * g) > FlatTolerance
+                || Math.Abs(strip[o + 2] - painted[o + 2] * b) > FlatTolerance) return null;
+        }
+        return ((float)r, (float)g, (float)b);
     }
 
     /// <summary>
