@@ -23,8 +23,9 @@ using MMUCS.Core.Scumm;
 /// under the mod folder DIR back as PNGs (<see cref="ModPacker.UnpackMod"/>, as the Pack tool's Unpack does), and
 /// --pack-images DIR packs them (<see cref="ModPacker.PackMod(string, int, IProgress{ValueTuple{int, int}}, System.Threading.CancellationToken)"/>,
 /// as its Pack does, at the scale DIR's mod.json gives), older packs cleaned. --rescale DIR --scale N [--out DEST]
-/// [--name NAME] copies the hi-res mod DIR at the lower scale N, its pictures halved (<see cref="ModPacker.RescaleMod"/>),
-/// into DEST (else DIR_Nx beside it), leaving DIR as it is.
+/// [--name NAME] [--rebuild] copies the hi-res mod DIR at the lower scale N, its pictures halved (<see cref="ModPacker.RescaleMod"/>),
+/// into DEST (else DIR_Nx beside it), leaving DIR as it is; with --rebuild, DEST a copy made already, made again in its
+/// place (<see cref="ModPacker.RebuildCopy"/>), its name and whether it's on kept.
 /// </summary>
 internal static class ModsCommand
 {
@@ -54,18 +55,21 @@ internal static class ModsCommand
             int scaleAt = a.IndexOf("--scale");
             if (rescaleAt + 1 >= a.Count || a[rescaleAt + 1].StartsWith("--") || scaleAt < 0 || scaleAt + 1 >= a.Count || !int.TryParse(a[scaleAt + 1], out int scale))
             {
-                Console.Error.WriteLine("mods --rescale DIR --scale N [--out DEST] [--name NAME]: DIR is the hi-res mod to copy at scale N");
+                Console.Error.WriteLine("mods --rescale DIR --scale N [--out DEST] [--name NAME] [--rebuild]: DIR is the hi-res mod to copy at scale N");
                 return 2;
             }
             string source = Path.GetFullPath(a[rescaleAt + 1]).TrimEnd(Path.DirectorySeparatorChar);
             int outAt = a.IndexOf("--out"), nameAt = a.IndexOf("--name");
             string dest = outAt >= 0 && outAt + 1 < a.Count ? a[outAt + 1] : $"{source}_{scale}x";
+            bool rebuild = a.Contains("--rebuild");
+            static string NameIn(string mod) => System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(mod, "mod.json")))?["name"]?.GetValue<string>();
             string modName = nameAt >= 0 && nameAt + 1 < a.Count ? a[nameAt + 1]
-                : $"{System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(source, "mod.json")))?["name"]?.GetValue<string>() ?? Path.GetFileName(source)} ×{scale}";
+                : rebuild && ModPacker.IsCopyAt(source, dest, scale) && NameIn(dest) is { } kept ? kept
+                : $"{NameIn(source) ?? Path.GetFileName(source)} ×{scale}";
             var started = DateTime.UtcNow;
             try
             {
-                var r = ModPacker.RescaleMod(source, dest, scale, modName);
+                var r = rebuild ? ModPacker.RebuildCopy(source, dest, scale, modName) : ModPacker.RescaleMod(source, dest, scale, modName);
                 foreach (string problem in r.Problems) Console.WriteLine(problem);
                 Console.WriteLine($"{dest} ({modName}): {r.Folders} folders, {r.Images} images at ×{scale} in {(DateTime.UtcNow - started).TotalSeconds:0.0} s: {r.BytesBefore / 1e6:0.0} MB became {r.BytesAfter / 1e6:0.0} MB");
                 return r.Problems.Count == 0 ? 0 : 1;
