@@ -379,6 +379,11 @@ public class ModdingToolsTests
             await vm.Pack.RescaleAsync();
 
             Assert.StartsWith("Rebuilt the copy of Actors at ×2", vm.Pack.Summary);
+            Assert.True(vm.Pack.HasResult);
+            vm.Pack.Lines.Add(new LevelLine(ModCheck.Level.Warning, "a line"));
+            vm.Pack.ClearResult(); // the summary and its lines go
+            Assert.False(vm.Pack.HasResult);
+            Assert.Empty(vm.Pack.Lines);
             Assert.True(File.Exists(Path.Combine(mods, "Actors_2x", "rooms", "001_logo", "costumes", "akos_0", ModPack.FileName)));
             Assert.True((bool)System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(mods, "Actors_2x", "mod.json")))!["enabled"]!);
             Assert.Equal(2, vm.Pack.Mods.Count);
