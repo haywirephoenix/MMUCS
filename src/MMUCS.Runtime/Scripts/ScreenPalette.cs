@@ -37,6 +37,20 @@ public sealed class ScreenPalette
     /// </summary>
     public byte[] Intensity { get; } = Filled(Colours * 3, 255);
 
+    /// <summary>
+    /// The room's light on each colour, an RGB triple for each (255: none, above it brighter): the last <c>palette-intensity</c>
+    /// (or <c>palette-saturation</c>'s lightness) over it when that took in <see cref="LightRange"/> colours or more, not clamped.
+    /// One over fewer (Bill's glow, slot 224 alone, in room 21) is a colour's own effect, not light: 255 here, as is a colour
+    /// set since. A host can light a picture made in the room's colours evenly by this (a hi-res actor partly in a lit range,
+    /// Lafoot at night in room 78) and keep the effects colour by colour.
+    /// </summary>
+    public short[] Light => _light ??= FilledShort(Colours * 3, 255); // made again for a save from before it
+
+    private short[] _light;
+
+    /// <summary>The fewest colours a <c>palette-intensity</c> lights for it to count as light (<see cref="Light"/>), not one colour's effect.</summary>
+    public const int LightRange = 8;
+
     /// <summary>The shadow tables, 256 colours each (ScummVM <c>_shadowPalette</c>).</summary>
     public byte[] Shadows { get; } = new byte[ShadowSlots * Colours];
 
@@ -73,8 +87,9 @@ public sealed class ScreenPalette
         bool changed = !rgb[..n].SequenceEqual(Current.AsSpan(0, n));
         rgb[..n].CopyTo(Current);
         Current.AsSpan().CopyTo(Base);
-        if (Intensity.AsSpan().ContainsAnyExcept((byte)255)) changed = true;
+        if (Intensity.AsSpan().ContainsAnyExcept((byte)255) || Light.AsSpan().ContainsAnyExcept((short)255)) changed = true;
         Intensity.AsSpan().Fill(255);
+        Light.AsSpan().Fill(255);
         _transformLeft = 0;
         if (changed) Version++;
     }
@@ -99,10 +114,11 @@ public sealed class ScreenPalette
     {
         if (start > end) return;
         Check(start, end, "palette-intensity");
+        bool light = end - start + 1 >= LightRange;
         for (int i = start; i <= end; i++)
         {
             int o = i * 3;
-            SetIntensity(o, redScale, greenScale, blueScale);
+            SetIntensity(o, redScale, greenScale, blueScale, light);
             Write(o, Scale(Base[o], redScale), Scale(Base[o + 1], greenScale), Scale(Base[o + 2], blueScale));
         }
 
@@ -117,6 +133,7 @@ public sealed class ScreenPalette
     {
         if (start > end) return;
         Check(start, end, "palette-saturation");
+        bool light = end - start + 1 >= LightRange;
         for (int j = start; j <= end; j++)
         {
             int o = j * 3;
@@ -138,7 +155,7 @@ public sealed class ScreenPalette
                 b = Hls(m1, m2, h - 120);
             }
             else r = g = b = r * lightScale / 255;
-            SetIntensity(o, lightScale, lightScale, lightScale);
+            SetIntensity(o, lightScale, lightScale, lightScale, light);
             Write(o, (byte)r, (byte)g, (byte)b); // the engine stores a byte: larger values wrap
         }
 
@@ -263,15 +280,28 @@ public sealed class ScreenPalette
 
     private void Changed() => Version++;
 
-    /// <summary>Sets colour <paramref name="o"/> ÷ 3's <see cref="Intensity"/> (each clamped to 0–255), a change when it's another.</summary>
-    private void SetIntensity(int o, int r, int g, int b)
+    /// <summary>
+    /// Sets colour <paramref name="o"/> ÷ 3's <see cref="Intensity"/> (each clamped to 0–255) and its <see cref="Light"/> (the
+    /// same, not clamped, when <paramref name="light"/>, else none), a change when either's another.
+    /// </summary>
+    private void SetIntensity(int o, int r, int g, int b, bool light = false)
     {
         byte br = (byte)Math.Clamp(r, 0, 255), bg = (byte)Math.Clamp(g, 0, 255), bb = (byte)Math.Clamp(b, 0, 255);
-        if (Intensity[o] == br && Intensity[o + 1] == bg && Intensity[o + 2] == bb) return;
+        var lit = Light;
+        short lr = light ? (short)Math.Clamp(r, 0, 4095) : (short)255, lg = light ? (short)Math.Clamp(g, 0, 4095) : (short)255, lb = light ? (short)Math.Clamp(b, 0, 4095) : (short)255;
+        if (Intensity[o] == br && Intensity[o + 1] == bg && Intensity[o + 2] == bb && lit[o] == lr && lit[o + 1] == lg && lit[o + 2] == lb) return;
         Intensity[o] = br;
         Intensity[o + 1] = bg;
         Intensity[o + 2] = bb;
+        (lit[o], lit[o + 1], lit[o + 2]) = (lr, lg, lb);
         Changed();
+    }
+
+    private static short[] FilledShort(int length, short value)
+    {
+        var values = new short[length];
+        Array.Fill(values, value);
+        return values;
     }
 
     private static byte[] Filled(int length, byte value)
