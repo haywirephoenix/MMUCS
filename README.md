@@ -8,7 +8,7 @@
 <h1 align="center">MMUCS</h1>
 <h3 align="center">Modular Media Unpacker Content Studio</h3>
 
-<p align="center"> A modular environment for the analysis, extraction, and visualization of SCUMM V8 titles. </p>
+<p align="center"> A modular environment for exploring, playing and modding SCUMM v8 titles. </p>
 
 <p align="center">  
   <a href="https://github.com/haywirephoenix/MMUCS/releases"> 
@@ -22,7 +22,7 @@
 
 ## Overview
 
-MMUCS (Modular Media Unpacker Content Studio) is a native .NET desktop tool (Avalonia UI + SkiaSharp) for exploring, viewing and exporting the data of SCUMM v8 games.
+MMUCS (Modular Media Unpacker Content Studio) is a native .NET desktop tool (Avalonia UI + SkiaSharp) for exploring and exporting the data of SCUMM v8 games, playing them in its own engine, and modding them.
 
 - **Blocks, metadata and hex:** every block in the game's files, with its fields and bytes
 - **Rooms:** backgrounds, objects, hotspots, walkboxes, and the costumes the room's scripts place
@@ -35,7 +35,7 @@ MMUCS (Modular Media Unpacker Content Studio) is a native .NET desktop tool (Ava
 
 ### Why I built this
 
-I originally built MMUCS to aid my own pursuit of modding The Curse of Monkey Island (COMI), with the ultimate goal of creating extended background art and higher-resolution sprites. Because I focused and tested exclusively within the context of COMI (SCUMM v8), the scope and codebase have remained slim.
+I originally built MMUCS to aid my own pursuit of modding The Curse of Monkey Island (COMI), with the ultimate goal of creating extended background art and higher-resolution sprites. It now does both: MMUCS runs the game in its own engine, draws hi-res backgrounds and actors in place of the originals, and its modding tools upscale the whole game into a mod. Because I focused and tested exclusively within the context of COMI (SCUMM v8), it has stayed specific to that game.
 
 As a result, it will most likely not work as expected with other SCUMM games out of the box, though adapting it to support other titles is entirely possible.
 
