@@ -183,12 +183,16 @@ public sealed partial class AkosViewModel : ObservableObject
             if (_useMods == value) return;
             _useMods = value;
             OnPropertyChanged();
-            if (Block is { } block)
-            {
-                Block = null;
-                _ = LoadAsync(block);
-            }
+            Reload();
         }
+    }
+
+    /// <summary>Loads the costume shown again (the mods changed), so it has the mods' cels as they are now.</summary>
+    public void Reload()
+    {
+        if (Block is not { } block) return;
+        Block = null;
+        _ = LoadAsync(block);
     }
 
     public async Task LoadAsync(ScummBlock akosBlock)

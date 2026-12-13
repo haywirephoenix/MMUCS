@@ -189,6 +189,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Costume.LiveFrameChanged += Room.ShowLiveFrame;
         // One Mod images toggle for both viewers: frames played in place are composed from the Costume viewer's costume.
         Costume.UseMods = Room.ShowModImages;
+        // A mod switched on or off in the game window (or copied by the Pack tool) shows here too.
+        Services.ModsChanged.Raised += gameFile => Dispatcher.UIThread.Post(() => ReloadMods(gameFile));
         Room.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(RoomViewModel.ShowModImages)) Costume.UseMods = Room.ShowModImages;
@@ -416,9 +418,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
             _rootBlock = root;
             GameFile = files.Count > 0 ? Path.GetFullPath(files[0]) : null;
-            Room.ObjectMods = ObjectImageMods.Load(GameFile);
-            Room.HiResMods = HiResMods.Load(GameFile);
-            Room.CostumeMods = Costume.CostumeMods = CostumeCelMods.Load(GameFile);
+            LoadMods();
             _selectionKey = files.Count > 0 ? Path.GetFullPath(files[0]).ToLowerInvariant() : null;
             OnPropertyChanged(nameof(HasProject));
             SelectedNode = null;
@@ -966,6 +966,26 @@ public sealed partial class MainWindowViewModel : ObservableObject
         nameof(RoomViewModel.ZPlaneMasking), nameof(RoomViewModel.ShowZPlanes), nameof(RoomViewModel.ShowMode), nameof(RoomViewModel.ShowUnused), nameof(RoomViewModel.ShowModImages),
     ];
     private bool _applyingRoomView;
+
+    /// <summary>Reads the mods beside the open game: the Room viewer's object images, hi-res pictures and costume cels, the Costume viewer's cels.</summary>
+    private void LoadMods()
+    {
+        Room.ObjectMods = ObjectImageMods.Load(GameFile);
+        Room.HiResMods = HiResMods.Load(GameFile);
+        Room.CostumeMods = Costume.CostumeMods = CostumeCelMods.Load(GameFile);
+    }
+
+    /// <summary>
+    /// The mods beside <paramref name="gameFile"/> changed (<see cref="Services.ModsChanged"/>): when it's the open game, they're
+    /// read again and the room and costume shown again with them.
+    /// </summary>
+    internal void ReloadMods(string gameFile)
+    {
+        if (GameFile == null || gameFile == null || !string.Equals(Path.GetFullPath(gameFile), GameFile, StringComparison.OrdinalIgnoreCase)) return;
+        LoadMods();
+        Room.ReloadModImages();
+        Costume.Reload();
+    }
 
     private void ApplyRoomViewOptions()
     {

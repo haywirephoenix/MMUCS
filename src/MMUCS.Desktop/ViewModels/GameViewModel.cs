@@ -188,6 +188,7 @@ public sealed partial class GameViewModel : ObservableObject, IDisposable
         Scripted.ReloadMods();
         ScriptedView.ReloadMods();
         Refresh();
+        Services.ModsChanged.Raise(_gameFile); // the main window's viewers read them again too
     }
 
     /// <summary>Walking actors glide between frames instead of stepping as SCUMM's do, with the smooth camera (kept in the settings).</summary>

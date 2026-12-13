@@ -180,6 +180,7 @@ public sealed partial class PackToolViewModel : ObservableObject
         {
             var result = await Task.Run(() => ModPacker.RescaleMod(mod.Folder, dest, scale, name, progress, cts.Token), cts.Token);
             if (turnOff) ModRepository.SetEnabled(mod.Folder, false);
+            Services.ModsChanged.Raise(_gameFile);
             double seconds = (DateTime.UtcNow - started).TotalSeconds;
             Summary = $"Copied {mod.Name} at ×{scale} as {name} ({Path.GetFileName(dest)}) in {seconds:N0} s: its {result.Images:N0} images in {result.Folders} folder{S(result.Folders)}, " +
                       $"{Megabytes(result.BytesBefore)} became {Megabytes(result.BytesAfter)}." + (turnOff ? $" {mod.Name} is off." : "") +
