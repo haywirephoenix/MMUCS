@@ -24,6 +24,11 @@ static class BootCommand
         var replayInputs = replay.Where(x => x.Kind is not ("answer" or "end")).ToList();
         string vars = takeOption(a, "--vars");
         string png = takeOption(a, "--png");
+        bool noMods = a.Remove("--no-mods");
+        // --leave-out C,C: the actors in those costumes left out of the picture, to tell their pixels from the rest.
+        var leaveOut = (takeOption(a, "--leave-out") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries).Select(int.Parse).ToHashSet();
+        // --hi-res-actors N: the actors as the game window draws them, a mod's hi-res cels from scale N (of 255) up.
+        int? hiResActors = int.TryParse(takeOption(a, "--hi-res-actors"), out int minScale) ? minScale : null;
         var watchLimbs = (takeOption(a, "--limbs") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries).Select(int.Parse).ToArray();
         var lastLimbs = new Dictionary<int, string>();
         bool calls = a.Contains("--calls"), everyFrame = a.Contains("--every-frame");
@@ -317,7 +322,7 @@ static class BootCommand
                 string drawn = act.Drawn is var (l, t, r, b) ? $"drawn {l},{t}–{r},{b}" : "not drawn";
                 Console.WriteLine($"  actor {act.Number,-2} {(act.Name is { Length: > 0 } n ? n : ""),-12} costume {act.Costume,-4} at {act.X},{act.Y}" +
                                   $"{(act.Elevation != 0 ? $" up {act.Elevation}" : "")} facing {act.Facing,-3} anim {act.Frame,-3} box {act.Walkbox,-3} scale {act.ScaleX,-3}" +
-                                  $" layer {act.Layer}{(act.Visible ? "" : " hidden")}{(act.Moving != 0 ? $" moving {act.Moving}" : "")}  {drawn}  limbs {limbs}" +
+                                  $" layer {act.Layer} {(act.ForceClip == Actor.BoxClip ? "clip by box" : $"clip {act.ForceClip}")}{(act.Visible ? "" : " hidden")}{(act.Moving != 0 ? $" moving {act.Moving}" : "")}  {drawn}  limbs {limbs}" +
                                   $"{(act.ShadowMode != 0 ? $"  special-draw {act.ShadowMode}" : "")}{CostumeColours(vm, act)}");
             }
         }
@@ -373,7 +378,7 @@ static class BootCommand
 
         Console.WriteLine();
         Console.WriteLine($"{faults} faults, {warnings} warnings");
-        if (png != null) SaveRoom(vm, png, gameFile);
+        if (png != null) SaveRoom(vm, png, noMods ? null : gameFile, hiResActors, leaveOut);
         return faults > 0 ? 1 : 0;
     }
 
@@ -466,7 +471,8 @@ static class BootCommand
     /// The current room as the game window draws it: the objects the engine draws in their states, and the
     /// actors as the last frame drew them, at the room's full size.
     /// </summary>
-    private static void SaveRoom(ScriptVm vm, string file, string gameFile)
+    /// <summary>The room as the game window draws it, into <paramref name="file"/>; with the mods beside <paramref name="gameFile"/>, none when it's null (<c>--no-mods</c>: in game pixels, to hold against the background).</summary>
+    private static void SaveRoom(ScriptVm vm, string file, string gameFile, int? hiResActors = null, HashSet<int> leaveOut = null)
     {
         if (vm.CurrentRoom == 0 || vm.Scripts.RoomBlock(vm.CurrentRoom) is not { } lflf || !RoomModel.TryCreate(lflf, out var model))
         {
@@ -479,15 +485,21 @@ static class BootCommand
         int StateOf(RoomObject o) => drawn.GetValueOrDefault(vm.Scripts.ObjectId(o.Name));
         var screen = vm.Palette.Snapshot();
         // The mods beside the game, as the game window draws them.
-        var hiRes = HiResMods.Load(gameFile);
-        var indexed = MMUCS.Player.Rooms.RoomSceneBuilder.BuildIndexedAsync(model, StateOf, mods: ObjectImageMods.Load(gameFile),
+        var hiRes = gameFile == null ? null : HiResMods.Load(gameFile);
+        var indexed = MMUCS.Player.Rooms.RoomSceneBuilder.BuildIndexedAsync(model, StateOf, mods: gameFile == null ? null : ObjectImageMods.Load(gameFile),
             shadowTables: [.. vm.Palette.ShadowFactors], hiRes: hiRes).GetAwaiter().GetResult();
-        var scene = indexed.Colour(screen);
+        var scene = hiResActors != null ? indexed.Paletted(screen) : indexed.Colour(screen);
         if (scene.HiResBackground is { } hb)
             Console.WriteLine($"hi-res background from {hiRes.Background(model).Mod} ({hb.Image.Width}×{hb.Image.Height}), {(hb.Tinted == null ? "in the colours it was made in" : "tinted: the screen's colours differ from the room's")}");
         foreach (var o in scene.Objects.Where(o => o.HiRes != null))
             Console.WriteLine($"hi-res object {ScummExporters.ObjectFrameFile(o.Object, 0)[..^7]} ({o.HiRes.Image.Width}×{o.HiRes.Image.Height}){(o.HiRes.Tinted == null ? "" : ", tinted")}");
-        scene = scene.WithActors(MMUCS.Player.Rooms.RoomSceneBuilder.SceneActors(vm.Actors.Pictures, scene.ZMasks.Count, screen: screen, shadowFactors: vm.Palette.ShadowFactors, shadowGains: vm.Palette.ShadowGains));
+        var pictures = leaveOut is { Count: > 0 } ? vm.Actors.Pictures.Where(p => !leaveOut.Contains(p.Costume.Number)).ToList() : vm.Actors.Pictures;
+        scene = scene.WithActors(hiResActors is int min
+            ? MMUCS.Player.Rooms.RoomSceneBuilder.SceneActors(pictures, scene.ZMasks.Count, screen: screen, shadowFactors: vm.Palette.ShadowFactors, indexed: true,
+                shadowGains: vm.Palette.ShadowGains, hiResMinScale: min, fullSize: true)
+            : MMUCS.Player.Rooms.RoomSceneBuilder.SceneActors(pictures, scene.ZMasks.Count, screen: screen, shadowFactors: vm.Palette.ShadowFactors, shadowGains: vm.Palette.ShadowGains));
+        foreach (var sa in scene.Actors.Where(sa => sa?.HiRes != null))
+            Console.WriteLine($"hi-res actor {sa.Actor} at {sa.X:0},{sa.Y:0} {sa.Width * sa.Scale:0}×{sa.Height * sa.Down:0}, z-plane {sa.ZPlane}");
         using var surface = SkiaSharp.SKSurface.Create(new SkiaSharp.SKImageInfo(Math.Max(1, scene.Width), Math.Max(1, scene.Height)));
         surface.Canvas.Clear(SkiaSharp.SKColors.Black);
         scene.Draw(surface.Canvas, new SkiaSharp.SKSamplingOptions(SkiaSharp.SKFilterMode.Nearest));

@@ -455,7 +455,10 @@ int ShowBox(List<string> a)
         throw new UsageException("X and Y are numbers");
     bool player = a.Contains("--player");
     var boxes = room.Walkboxes;
-    Console.WriteLine($"room {room.RoomNo}: {boxes.Count} boxes, {ZPlanes.Count(room)} z-planes; point {x},{y}");
+    var planes = ZPlanes.Room(room);
+    var setHere = Enumerable.Range(0, planes.Length).Where(i => x >= 0 && y >= 0 && x < planes[i].Width && y < planes[i].Height && planes[i].IsSet(x, y)).Select(i => i + 1).ToList();
+    Console.WriteLine($"room {room.RoomNo}: {boxes.Count} boxes, {ZPlanes.Count(room)} z-planes; point {x},{y}, " +
+                      (setHere.Count == 0 ? "no plane set there" : $"plane{(setHere.Count == 1 ? "" : "s")} {string.Join(", ", setHere)} set there (an actor clipped by one of them is hidden there)"));
     foreach (var b in boxes)
     {
         if (b.IsPlaceholder) continue;

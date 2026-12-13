@@ -106,6 +106,12 @@ internal static class ModsCommand
                 return 1;
             }
         }
+        int palettesAt = a.IndexOf("--palettes");
+        if (palettesAt >= 0)
+        {
+            if (palettesAt + 1 >= a.Count || a[palettesAt + 1].StartsWith("--")) { Console.Error.WriteLine("mods --palettes ROOM: ROOM is a number or part of a name"); return 2; }
+            return ModsPalettes.Run(root, gameFile, a[palettesAt + 1]);
+        }
         int blackAt = a.IndexOf("--black");
         if (blackAt >= 0)
         {
@@ -172,7 +178,7 @@ internal static class ModsCommand
         foreach (var m in mods.Missing) Console.WriteLine($"  missing: {m} isn't under music/: the game's plays");
 
         var table = MusicTable.Load(gameFile);
-        var names = table == null ? new Dictionary<int, string>() :
+        var names = table == null ? [] :
             table.States.Concat(table.Sequences).Where(c => c.FileNumber != 0).GroupBy(c => c.FileNumber).ToDictionary(g => g.Key, g => g.First().File);
         foreach (var (number, t) in mods.Tracks.OrderBy(kv => kv.Key))
         {
