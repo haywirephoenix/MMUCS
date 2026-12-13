@@ -66,4 +66,32 @@ public class CostumePaletteRoomTests
         Assert.True(d.IsPassthroughPalette);
         for (int i = 0; i < 255; i++) Assert.Equal(colours[i], d.ResolvedColors[i]);
     }
+
+    [Fact]
+    public void A_local_colour_that_is_the_palette_s_black_is_exported_opaque()
+    {
+        // Costume 318 (Goodsoup hungover, room 61) draws its outlines in local 1, which its AKPL makes global 0: black. Global
+        // 0 was made see-through as the colours were resolved (meant for local 0, the see-through one), so every export of
+        // its cels, and the hi-res mod upscaled from them, had gaps for outlines.
+        if (Game == null) return;
+        var root = ScummProject.Load(ScummProject.FindRelatedFiles(Game), null);
+        var d = AkosParser.Parse(RoomActors.CostumeBlock(root, 318));
+        Assert.False(d.IsPassthroughPalette);
+        Assert.Equal(0, d.Palette.Span[1]);
+        Assert.Equal(1f, d.ResolvedColors[0].A);
+        var cel = AkosCelCache.GetCachedCelAsync(d, 0, bakeImages: true, cacheDisabled: true, default).GetAwaiter().GetResult();
+        var image = IndexedRenderer.RenderWithConfig(cel.ShaderDataImage, d.ResolvedColors, new CelExportConfig());
+        var surface = AkosDecoders.DecodeCel(d, 0, default);
+        var rgba = image.GetData();
+        int black = 0;
+        for (int i = 0; i < surface.Pixels.Length; i++)
+        {
+            byte local = surface.Pixels[i];
+            int global = AkosFrames.Global(local, d.Palette.Span, false);
+            // See-through, the export's 40% shadow (globals 1–7), or opaque.
+            Assert.Equal(local == d.TransparentIndex ? 0 : global is > 0 and < 8 ? 102 : 255, rgba[i * 4 + 3]);
+            if (surface.Pixels[i] == 1) { black++; Assert.Equal((0, 0, 0), (rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2])); }
+        }
+        Assert.True(black > 100, $"{black} black pixels");
+    }
 }
