@@ -345,7 +345,7 @@ public static class BackgroundMatcher
             for (int i = 0; i < count; i++)
             {
                 ObimDecoders.ObimResult result;
-                try { result = ObimCache.GetCachedObimAsync(obj.Block, i, info.DefaultPaletteIndex, bakeImage: true, CancellationToken.None).GetAwaiter().GetResult(); }
+                try { result = ObimCache.GetCachedObimAsync(obj.Block, i, MMUCS.Player.Rooms.RoomSceneBuilder.PaletteOf(room.Model, obj), bakeImage: true, CancellationToken.None).GetAwaiter().GetResult(); }
                 catch (Exception) { continue; }
                 if (result.ExecutedImage is not { } image || image.Width < Cell || image.Height < Cell) continue;
                 var grey = new float[image.Width * image.Height];

@@ -921,7 +921,7 @@ public sealed class ScriptedView
         if (!_heldFrames.TryGetValue(id, out var frame)) _heldFrames[id] = frame = p.Frame;
         return ReferenceEquals(frame, p.Frame) ? p
             : new ActorPicture(p.Actor, p.Costume, frame, p.Mirrored, p.Scale, p.X, p.Y, p.ZPlane, p.FromBox, p.FromX, p.FromY, p.Remap, p.ShadowMode, p.FromScale,
-                p.BoxScaled);
+                p.BoxScaled, p.JustShown);
     }
 
     private readonly Dictionary<(int Slot, int Brightness), (object Source, SKImage Image)> _thumbnails = [];

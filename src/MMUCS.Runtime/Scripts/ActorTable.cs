@@ -12,14 +12,15 @@ namespace MMUCS.Runtime.Scripts;
 /// engine keeps within the room's planes). <see cref="FromX"/>, <see cref="FromY"/>: where the frame before
 /// drew it (its own place when it wasn't drawn or wore another costume), and <see cref="FromScale"/> how big (0: as now),
 /// for a view that slides actors between frames. <see cref="BoxScaled"/>: its scale is the walk boxes' (it doesn't ignore them),
-/// so it changes as the actor walks.
+/// so it changes as the actor walks. <see cref="JustShown"/>: it wasn't drawn in the frame before (just put in the room, or
+/// back after being taken out), so a view has no frame of its own to show it in meanwhile.
 /// <see cref="Remap"/> is the actor's own colours for the costume's (<c>actor N palette</c>, <c>remap-costume</c>):
 /// a screen colour for each costume colour, 0xFF for the costume's own (AKPL); null when there are none.
 /// The colours are the screen's (<see cref="ScreenPalette"/>) when it's drawn.
 /// <see cref="ShadowMode"/> is how its shadow colours draw (<see cref="AkosShadow"/>).
 /// </summary>
 public sealed record ActorPicture(int Actor, Costume Costume, AkosFrame Frame, bool Mirrored, int Scale, int X, int Y, int ZPlane, bool FromBox, int FromX, int FromY,
-    int[] Remap = null, int ShadowMode = 0, int FromScale = 0, bool BoxScaled = false)
+    int[] Remap = null, int ShadowMode = 0, int FromScale = 0, bool BoxScaled = false, bool JustShown = false)
 {
     /// <summary>What decides the picture's pixels in palette indices (not where it is, nor the palette), for caching them.</summary>
     public string Key => _key ??= KeyAt(Scale);
@@ -611,12 +612,14 @@ public sealed partial class ActorTable
         // A view slides the actor from the last frame's place, but not into another costume: that's a new
         // picture, placed where the scripts put it (room 30's alligator, costume 171, is put 7 px below
         // Guybrush's feet, its own Guybrush drawn to line up with his).
+        // Not drawn last frame (just put in the room, or back after it was taken out): nothing of its own to stand in.
+        bool justShown = a.LastPicturePlace == null;
         bool same = a.LastPicturePlace is var (_, _, lc) && lc == a.Costume;
         var (X, Y) = same ? (a.LastPicturePlace.Value.X, a.LastPicturePlace.Value.Y) : (a.X, y);
         int fromScale = same && a.LastPictureScale > 0 ? a.LastPictureScale : scale;
         (a.LastPicturePlace, a.LastPictureScale) = ((a.X, y, a.Costume), scale);
         return new ActorPicture(a.Number, costume, frame, mirrored, scale, a.X, y, fromBox ? BoxMask(a.Walkbox) : a.ForceClip, fromBox, X, Y,
-            ActorPicture.RemapOf(a.Palette, costume.Data.Palette.Length), a.ShadowMode, fromScale, !a.IgnoreBoxes);
+            ActorPicture.RemapOf(a.Palette, costume.Data.Palette.Length), a.ShadowMode, fromScale, !a.IgnoreBoxes, justShown);
     }
 
     /// <summary>

@@ -507,8 +507,14 @@ public static class RoomSceneBuilder
     /// as the last frame at its old size would show for a frame where the actor is now: room 15's stairs on a first visit, Guybrush
     /// full size over the lower level (box 7 at 255, hidden by z-plane 4, then box 6 at 30 in front). That one's rendered at once.
     /// </summary>
+    /// <summary>
+    /// The frame the actor was last shown in, to stand in while this one renders: none for an actor just shown (not drawn
+    /// last frame), whose last frame is from before it was taken away, maybe in another room (the lava bubbles, actors
+    /// 24–30 in costume 292, splash big in room 57 and small in room 56: walking from one to the other, room 57's splashes
+    /// stood in for room 56's), nor for one whose scale jumped.
+    /// </summary>
     private static ActorImage StandIn(ActorFrames frames, ActorPicture p) =>
-        p.FromScale > 0 && Math.Abs(p.Scale - p.FromScale) > MaxScaleSlide ? null : frames?.StandIn(p.Actor, p.Costume.Number);
+        p.JustShown || p.FromScale > 0 && Math.Abs(p.Scale - p.FromScale) > MaxScaleSlide ? null : frames?.StandIn(p.Actor, p.Costume.Number);
 
     /// <summary>The most an actor moves in a frame and still slides there; further is a jump, drawn where it lands.</summary>
     public const int MaxSlide = 32;
@@ -537,12 +543,16 @@ public static class RoomSceneBuilder
         return ((float)(p.FromX + dx * t), (float)(p.FromY + dy * t));
     }
 
-    /// <summary>
     /// How a costume's full-size picture (at <paramref name="renderScale"/>) maps onto the engine's at <paramref name="scale"/>, across and
-    /// down: an engine pixel from the actor's origin is A·u + B for a full-size one u. Fitted to the first frame of the costume met at that
-    /// scale (its picture's edges where the engine draws them) and kept for the costume's other frames, so the parts that stay put in an
+    /// down: an engine pixel from the actor's origin is A·u + B for a full-size one u. Fitted to a frame of the costume met at that scale
+    /// (its picture's edges where the engine draws them) and kept for the costume's other frames, so the parts that stay put in an
     /// animation stay put on the screen: a fit to each frame's own edges moves the whole picture whenever a part sticks out further
-    /// (the boat in room 10 rocking). Null for a frame the engine draws nothing of.
+    /// (the boat in room 10 rocking). A fit is only as good as its frame is big (the engine's edges are whole pixels), so one is
+    /// fitted again to a frame at least twice the area of the one it came from: a lava bubble's splash (costume 292) starts as a
+    /// speck of a pixel or two, and fitted to that its frames after were drawn at full size and hundreds of pixels from the actor
+    /// (room 56's splashes on the floor). Null for a frame the engine draws nothing of, and while there's no fit for one too small
+    /// to fit to (under <see cref="MinFitPixels"/> across or down, or giving a scale far from the engine's): drawn scaled about
+    /// its origin.
     /// </summary>
     private static (float Ax, float Bx, float Ay, float By)? EngineFit(AkosData data, AkosFrame frame, int scale, int renderScale, bool mirror,
         (int L, int T, int R, int B) full)
@@ -550,14 +560,27 @@ public static class RoomSceneBuilder
         var fits = Fits.GetOrCreateValue(data);
         lock (fits)
         {
-            if (fits.TryGetValue((scale, renderScale, mirror), out var fit)) return fit;
-            if (AkosFrames.DrawnBounds(data, frame, scale, mirror) is not var (l, t, r, b)) return null;
+            int area = (full.R - full.L) * (full.B - full.T);
+            bool kept = fits.TryGetValue((scale, renderScale, mirror), out var fit);
+            if (kept && area < 2 * fit.Area) return (fit.Ax, fit.Bx, fit.Ay, fit.By);
+            if (full.R - full.L < MinFitPixels || full.B - full.T < MinFitPixels ||
+                AkosFrames.DrawnBounds(data, frame, scale, mirror) is not var (l, t, r, b))
+                return kept ? (fit.Ax, fit.Bx, fit.Ay, fit.By) : null;
             float ax = (float)(r - l) / (full.R - full.L), ay = (float)(b - t) / (full.B - full.T);
-            return fits[(scale, renderScale, mirror)] = (ax, l - ax * full.L, ay, t - ay * full.T);
+            // The engine's picture is its scale table's rows and columns of the full one: near scale / renderScale, give or
+            // take a pixel at each edge.
+            float expected = (float)AkosFrames.DrawnScale(data, scale) / AkosFrames.DrawnScale(data, renderScale);
+            if (Math.Abs(ax - expected) > expected / 4 || Math.Abs(ay - expected) > expected / 4)
+                return kept ? (fit.Ax, fit.Bx, fit.Ay, fit.By) : null;
+            fits[(scale, renderScale, mirror)] = (ax, l - ax * full.L, ay, t - ay * full.T, area);
+            return (ax, l - ax * full.L, ay, t - ay * full.T);
         }
     }
 
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<AkosData, Dictionary<(int, int, bool), (float, float, float, float)>> Fits = [];
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<AkosData, Dictionary<(int, int, bool), (float Ax, float Bx, float Ay, float By, int Area)>> Fits = [];
+
+    /// <summary>The fewest full-size pixels across and down a frame <see cref="EngineFit"/> fits to.</summary>
+    private const int MinFitPixels = 16;
 
     /// <summary>
     /// How much bigger than its picture (rendered at this frame's scale) to draw an actor <paramref name="slide"/> of the
