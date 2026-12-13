@@ -94,4 +94,20 @@ public class CostumePaletteRoomTests
         }
         Assert.True(black > 100, $"{black} black pixels");
     }
+
+    [Fact]
+    public void Stans_desk_and_paper_are_in_the_office_s_palette_and_the_crypt_s_coffins_in_the_room_s()
+    {
+        if (Game == null) return;
+        var root = ScummProject.Load(ScummProject.FindRelatedFiles(Game), null);
+        var palettes = RoomPalettes.For(root);
+        // stancrpt's entry (local 2012) sets palette 1 for the office and turns the paper on; his office cutscenes
+        // (locals 2007 and 2008) turn on the desk with the paper, and nothing sets palette 0 again.
+        Assert.Equal(1, palettes.Object(69, "stans-office"));
+        Assert.Equal(1, palettes.Object(69, "generic-paper-object"));
+        Assert.Equal(1, palettes.Object(69, "stans-crypt-desk-anim-object"));
+        // Turned on by the entry in palette 0, before the office is there.
+        Assert.Equal(0, palettes.Object(69, "guybrushs-animation-coffin"));
+        Assert.Equal(0, palettes.Object(69, "stans-crypt-cemetery-door"));
+    }
 }
