@@ -85,6 +85,68 @@ public class HiResCelTests
         Assert.Equal((15, 15, 15), (strip[232 * 4], strip[232 * 4 + 1], strip[232 * 4 + 2]));
     }
 
+    // Lafoot (costume 382) at night in room 78: his skin (226) and white (225) outside the range the room lights, his skin
+    // shading (242, 243) in it, at 150,200,180 of 255. Pixels as his cels have them, about.
+    private static readonly (int Index, (byte, byte, byte) Colour, int Pixels, bool Lit)[] Lafoot =
+    [
+        (226, (140, 117, 101), 21015, false),
+        (225, (137, 148, 150), 13176, false),
+        (242, (135, 107, 83), 596, true),
+        (243, (123, 107, 83), 1532, true),
+        (227, (32, 32, 32), 3684, false), // dark: not counted, changed with the rest
+    ];
+
+    private static (byte[] Strip, byte[] Painted, int[] Pixels) Night()
+    {
+        var (strip, painted, pixels) = (new byte[256 * 4], new byte[256 * 4], new int[256]);
+        foreach (var (i, (r, g, b), n, lit) in Lafoot)
+        {
+            (painted[i * 4], painted[i * 4 + 1], painted[i * 4 + 2], painted[i * 4 + 3]) = (r, g, b, 255);
+            (strip[i * 4], strip[i * 4 + 1], strip[i * 4 + 2], strip[i * 4 + 3]) = lit ? ((byte)(r * 150 / 255), (byte)(g * 200 / 255), (byte)(b * 180 / 255), (byte)255) : (r, g, b, (byte)255);
+            pixels[i] = n;
+        }
+        return (strip, painted, pixels);
+    }
+
+    [Fact]
+    public void An_actor_the_room_lights_only_in_some_colours_is_tinted_evenly()
+    {
+        var (strip, painted, pixels) = Night();
+        Assert.True(HiResActor.Evenly(strip, painted, pixels));
+        // His shading no longer olive against his skin: every colour changed alike, by the share of him that's lit (a twentieth).
+        double Ratio(int i, int c) => strip[i * 4 + c] / (double)painted[i * 4 + c];
+        foreach (int i in new[] { 226, 225, 242, 243 })
+        {
+            Assert.InRange(Ratio(i, 0), 0.95, 0.99);
+            Assert.InRange(Ratio(i, 1), 0.98, 1.0);
+            Assert.Equal(Ratio(226, 0), Ratio(i, 0), 1);
+        }
+        Assert.InRange(strip[227 * 4], 30, 32);
+    }
+
+    [Fact]
+    public void An_actor_the_room_lights_whole_keeps_the_room_s_light()
+    {
+        // Guybrush is all in the lit range: tinted evenly is tinted as the game tints him.
+        var (strip, painted, pixels) = Night();
+        foreach (var (i, (r, g, b), _, _) in Lafoot)
+            (strip[i * 4], strip[i * 4 + 1], strip[i * 4 + 2]) = ((byte)(r * 150 / 255), (byte)(g * 200 / 255), (byte)(b * 180 / 255));
+        var game = strip.ToArray();
+        HiResActor.Evenly(strip, painted, pixels);
+        for (int k = 0; k < strip.Length; k++) Assert.InRange(strip[k] - game[k], -2, 2);
+    }
+
+    [Fact]
+    public void Even_tint_leaves_a_remapped_colour_as_the_screen_has_it()
+    {
+        var (strip, painted, pixels) = Night();
+        painted[243 * 4 + 3] = 0; // the actor's remap put another colour at 243: not Painted's
+        pixels[243] = 0;
+        var screen = (strip[243 * 4], strip[243 * 4 + 1], strip[243 * 4 + 2]);
+        HiResActor.Evenly(strip, painted, pixels);
+        Assert.Equal(screen, (strip[243 * 4], strip[243 * 4 + 1], strip[243 * 4 + 2]));
+    }
+
     [Fact]
     public void A_halved_cel_takes_no_colour_from_its_see_through_pixels()
     {
