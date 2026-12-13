@@ -230,7 +230,7 @@ public static partial class ModPacker
             if (check == null) version = 2;
             else if (check.Check(src, source) is { MadeSeeThrough: true } found)
             {
-                removed.Add($"made from the export that made black see-through ({found.Gaps:N0} of its {found.Black:N0} black game pixels see-through): not copied, upscale it again");
+                removed.Add($"{found.Gaps:N0} of {found.Black:N0} black game pixels see-through");
                 before += new FileInfo(packFile).Length;
                 source = null;
             }

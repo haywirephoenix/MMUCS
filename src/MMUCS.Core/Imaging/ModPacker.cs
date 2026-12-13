@@ -23,7 +23,8 @@ public static partial class ModPacker
 
     /// <summary>
     /// What packing or unpacking a mod did: folders done, images, bytes before and after, and what was left as it was; and
-    /// the costume folders whose older pack was taken out (<see cref="SeeThroughBlack"/>), each with what was found.
+    /// the costume folders whose older pack was taken out or left out of a copy (<see cref="SeeThroughBlack"/>), each with
+    /// what was found ("29,837 of 31,242 black game pixels see-through").
     /// </summary>
     public sealed record Result(int Folders, int Images, long BytesBefore, long BytesAfter, IReadOnlyList<string> Problems, IReadOnlyList<string> Removed = null)
     {
@@ -195,7 +196,7 @@ public static partial class ModPacker
         bool takeOut = found?.MadeSeeThrough == true;
         int version = unchecked_ && check == null ? 2 : ModPack.Version;
         var removed = takeOut
-            ? new List<string> { $"made from the export that made black see-through ({found.Gaps:N0} of its {found.Black:N0} black game pixels see-through): its pack taken out, upscale it again" }
+            ? new List<string> { $"{found.Gaps:N0} of {found.Black:N0} black game pixels see-through" }
             : [];
 
         // The sheets, as the game reads them: a folder with a broken one is left for its author to see to.
