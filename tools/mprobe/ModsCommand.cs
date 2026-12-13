@@ -29,6 +29,30 @@ using MMUCS.Core.Scumm;
 /// </summary>
 internal static class ModsCommand
 {
+    /// <summary>
+    /// <c>mods --black DIR</c>: each costume pack of the mod DIR whose costume draws black, its version and what the check
+    /// for the export's see-through black finds (<see cref="SeeThroughBlack"/>), changing nothing. A version 3 pack is
+    /// checked too, as a look at its art.
+    /// </summary>
+    private static int Black(ScummBlock root, string modFolder)
+    {
+        var check = new SeeThroughBlack(root);
+        int found = 0, packs = 0;
+        foreach (string dir in ModPacker.Folders(modFolder))
+        {
+            string pack = Path.Combine(dir, ModPack.FileName);
+            if (!File.Exists(pack) || !check.DrawsBlack(dir)) continue;
+            var opened = ModPack.Open(pack);
+            if (check.Check(dir, opened) is not { } f) continue;
+            packs++;
+            if (f.MadeSeeThrough) found++;
+            Console.WriteLine($"{Path.GetRelativePath(modFolder, dir).Replace('\\', '/')}: version {opened.FileVersion}, {f.Gaps:N0} of {f.Black:N0} black game pixels see-through" +
+                              (f.MadeSeeThrough ? ": made from the export that made black see-through" + (opened.BlackChecked ? "" : " (packing takes it out)") : ""));
+        }
+        Console.WriteLine($"{found} of {packs} costume packs that draw black were made with see-through black");
+        return 0;
+    }
+
     public static int Run(ScummBlock root, List<string> a, string gameFile)
     {
         int packAt = a.IndexOf("--pack");
@@ -69,8 +93,10 @@ internal static class ModsCommand
             var started = DateTime.UtcNow;
             try
             {
-                var r = rebuild ? ModPacker.RebuildCopy(source, dest, scale, modName) : ModPacker.RescaleMod(source, dest, scale, modName);
+                var check = new SeeThroughBlack(root);
+                var r = rebuild ? ModPacker.RebuildCopy(source, dest, scale, modName, check: check) : ModPacker.RescaleMod(source, dest, scale, modName, check: check);
                 foreach (string problem in r.Problems) Console.WriteLine(problem);
+                foreach (string removed in r.Removed) Console.WriteLine($"left out: {removed}");
                 Console.WriteLine($"{dest} ({modName}): {r.Folders} folders, {r.Images} images at ×{scale} in {(DateTime.UtcNow - started).TotalSeconds:0.0} s: {r.BytesBefore / 1e6:0.0} MB became {r.BytesAfter / 1e6:0.0} MB");
                 return r.Problems.Count == 0 ? 0 : 1;
             }
@@ -80,6 +106,12 @@ internal static class ModsCommand
                 return 1;
             }
         }
+        int blackAt = a.IndexOf("--black");
+        if (blackAt >= 0)
+        {
+            if (blackAt + 1 >= a.Count || a[blackAt + 1].StartsWith("--")) { Console.Error.WriteLine("mods --black DIR: DIR is the mod folder to check"); return 2; }
+            return Black(root, a[blackAt + 1]);
+        }
         int packImagesAt = a.IndexOf("--pack-images");
         if (packImagesAt >= 0)
         {
@@ -87,8 +119,9 @@ internal static class ModsCommand
             string modFolder = a[packImagesAt + 1], json = Path.Combine(modFolder, "mod.json");
             int scale = File.Exists(json) && System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(json))?["scale"] is { } s ? (int)s : 1;
             var started = DateTime.UtcNow;
-            var r = ModPacker.PackMod(modFolder, scale);
+            var r = ModPacker.PackMod(modFolder, scale, check: new SeeThroughBlack(root));
             foreach (string problem in r.Problems) Console.WriteLine(problem);
+            foreach (string removed in r.Removed) Console.WriteLine($"taken out: {removed}");
             Console.WriteLine($"{r.Folders} folders, {r.Images} images at ×{scale} in {(DateTime.UtcNow - started).TotalSeconds:0.0} s: {r.BytesBefore / 1e6:0.0} MB became {r.BytesAfter / 1e6:0.0} MB");
             return r.Problems.Count == 0 ? 0 : 1;
         }
