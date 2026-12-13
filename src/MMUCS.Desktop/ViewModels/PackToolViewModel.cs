@@ -164,17 +164,17 @@ public sealed partial class PackToolViewModel : ObservableObject
     {
         if (_gameFile == null) { Summary = "No game is open: the mods are the ones in the _mods folder beside it."; return; }
         string keep = Selected?.Mod.Folder;
-        var check = _parent.BlackCheck;
-        var rows = await Task.Run(() => GameMods.Load(_gameFile).Where(m => ModPacker.Folders(m.Folder).Count > 0).Select(m => Row(m, check)).ToList());
+        var fixes = _parent.Fixes;
+        var rows = await Task.Run(() => GameMods.Load(_gameFile).Where(m => ModPacker.Folders(m.Folder).Count > 0).Select(m => Row(m, fixes)).ToList());
         Mods.Clear();
         foreach (var row in rows) Mods.Add(row);
         Selected = Mods.FirstOrDefault(r => r.Mod.Folder == keep) ?? Mods.FirstOrDefault();
         if (Mods.Count == 0) Summary = "No mod in the _mods folder has images to pack (costume or objects folders under rooms/).";
     }
 
-    private static PackModRow Row(GameMods.Mod mod, MMUCS.Core.Scumm.SeeThroughBlack check)
+    private static PackModRow Row(GameMods.Mod mod, MMUCS.Core.Scumm.ExportFixes fixes)
     {
-        var (packed, loose, uncleaned, unchecked_) = ModPacker.State(mod.Folder, check);
+        var (packed, loose, uncleaned, unchecked_) = ModPacker.State(mod.Folder, fixes);
         string state = (packed, loose) switch
         {
             (0, _) => $"not packed: {loose} folder{S(loose)} of images",
@@ -183,9 +183,9 @@ public sealed partial class PackToolViewModel : ObservableObject
         };
         // Packs made before packing cleaned the pixels: packing again makes them about a third of the size.
         if (uncleaned > 0) state += $" ({uncleaned} pack{S(uncleaned)} from before cleaning: Pack shrinks {(uncleaned == 1 ? "it" : "them")})";
-        // Costume packs from before the export stopped making black see-through: Pack checks them, taking out those with gaps.
-        if (unchecked_ > 0) state += $" ({unchecked_} costume pack{S(unchecked_)} from before the export's black was fixed: Pack checks {(unchecked_ == 1 ? "it" : "them")}, " +
-                                     $"taking out any made with see-through black to be upscaled again)";
+        // Costume and objects packs from before an export fix they may need: Pack checks them, taking out what was made wrong.
+        if (unchecked_ > 0) state += $" ({unchecked_} pack{S(unchecked_)} from before the export's fixes (black, object palettes): Pack checks {(unchecked_ == 1 ? "it" : "them")}, " +
+                                     $"taking out what was made from the old export to be upscaled again)";
         long bytes = 0;
         foreach (string dir in ModPacker.Folders(mod.Folder))
             foreach (var f in new DirectoryInfo(dir).EnumerateFiles()) bytes += f.Length;
@@ -217,9 +217,9 @@ public sealed partial class PackToolViewModel : ObservableObject
         var started = DateTime.UtcNow;
         try
         {
-            var check = _parent.BlackCheck;
-            var result = await Task.Run(() => rebuild ? ModPacker.RebuildCopy(mod.Folder, dest, scale, name, progress, cts.Token, check)
-                : ModPacker.RescaleMod(mod.Folder, dest, scale, name, progress, cts.Token, check), cts.Token);
+            var fixes = _parent.Fixes;
+            var result = await Task.Run(() => rebuild ? ModPacker.RebuildCopy(mod.Folder, dest, scale, name, progress, cts.Token, fixes)
+                : ModPacker.RescaleMod(mod.Folder, dest, scale, name, progress, cts.Token, fixes), cts.Token);
             if (turnOff) ModRepository.SetEnabled(mod.Folder, false);
             Services.ModsChanged.Raise(_gameFile);
             double seconds = (DateTime.UtcNow - started).TotalSeconds;
@@ -247,14 +247,15 @@ public sealed partial class PackToolViewModel : ObservableObject
     }
 
     /// <summary>
-    /// The costume folders whose older pack was taken out (or left out of a copy), made from the export that made black
-    /// see-through: a line apiece, and a sentence on what to do.
+    /// What of older packs was taken out (or left out of a copy), made from an export before one of its fixes: costume
+    /// folders with see-through black, object images in the wrong palette; a line apiece, and a sentence on what to do.
     /// </summary>
     private void Removed(ModPacker.Result result)
     {
         if (result.Removed.Count == 0) return;
-        Summary += $" {result.Removed.Count} costume folder{S(result.Removed.Count)} had been upscaled from the export that made the palette's black see-through " +
-                   "(gaps for outlines), listed below: taken out, so the game draws them in game pixels until they're upscaled again (Upscale with a model redoes them).";
+        Summary += $" {result.Removed.Count} costume folder{S(result.Removed.Count)} or object image{S(result.Removed.Count)} had been upscaled from an export before its fixes " +
+                   "(costumes with the palette's black see-through, objects in the wrong palette), listed below: taken out, so the game draws them in game pixels " +
+                   "until they're upscaled again (Upscale with a model redoes them).";
         foreach (string r in result.Removed) Lines.Add(new LevelLine(ModCheck.Level.Warning, r));
     }
 
@@ -274,8 +275,8 @@ public sealed partial class PackToolViewModel : ObservableObject
         var started = DateTime.UtcNow;
         try
         {
-            var check = _parent.BlackCheck;
-            var result = await Task.Run(() => pack ? ModPacker.PackMod(mod, progress, cts.Token, check) : ModPacker.UnpackMod(mod.Folder, progress, cts.Token), cts.Token);
+            var fixes = _parent.Fixes;
+            var result = await Task.Run(() => pack ? ModPacker.PackMod(mod, progress, cts.Token, fixes) : ModPacker.UnpackMod(mod.Folder, progress, cts.Token), cts.Token);
             double seconds = (DateTime.UtcNow - started).TotalSeconds;
             Summary = $"{(pack ? "Packed" : "Unpacked")} {result.Images:N0} images in {result.Folders} folder{S(result.Folders)} of {mod.Name} in {seconds:N0} s: " +
                       $"{Megabytes(result.BytesBefore)} became {Megabytes(result.BytesAfter)}." +

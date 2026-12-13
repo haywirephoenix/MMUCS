@@ -235,7 +235,7 @@ public sealed partial class ModelUpscaleViewModel : ObservableObject
             if (p.Redone && p.Error == null) redone++;
             var level = p.Error != null && !p.Skipped ? ModCheck.Level.Problem : p.Skipped ? ModCheck.Level.Note : ModCheck.Level.Ok;
             string detail = p.Error ?? (p.Skipped ? "Already in the mod: skipped (Redo upscales it again)."
-                : p.Redone ? $"{p.Job.Output}: upscaled again, its pack in the mod made from the export that made black see-through" : p.Job.Output);
+                : p.Redone ? $"{p.Job.Output}: upscaled again, its pack in the mod made from an export before its fixes" : p.Job.Output);
             Rows.Add(new UpscaleRow($"#{p.Index} {p.Job.Name}", p.Size, p.Skipped ? "" : $"{p.Time.TotalSeconds:0.0} s", detail, level));
             HasRows = true;
             _parent.ProgressIndeterminate = false;
@@ -259,7 +259,7 @@ public sealed partial class ModelUpscaleViewModel : ObservableObject
             Summary = $"Upscaled {written} of {total} with {options.Upscaler.Title} {options.Model} at ×{options.Scale} in {sw.Elapsed.TotalSeconds:0} s" +
                       (start > 0 || next < total ? $" (#{start}–#{next - 1})" : "") +
                       (skipped > 0 ? $"; {skipped} already in the mod" : "") + (failed > 0 ? $"; {failed} failed" : "") +
-                      (redone > 0 ? $"; {redone} upscaled again, made before from the export that made black see-through (packing takes their old images out)" : "") + "." +
+                      (redone > 0 ? $"; {redone} upscaled again, made before from an export before its fixes (packing takes their old images out)" : "") + "." +
                       (OnlySome && next < total ? $" The next start is {next}." : "") +
                       (_parent.IsUnderModsFolder(dest) ? " The game window shows them the next time it draws them." : " Move the mod into the _mods folder beside the game to use it.");
             if (OnlySome && next < total) Start = next;

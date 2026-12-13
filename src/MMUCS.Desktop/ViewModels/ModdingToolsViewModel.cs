@@ -335,13 +335,14 @@ public sealed partial class ModdingToolsViewModel : ObservableObject
     /// while the tool is still busy: what it did, as a sentence to add to the tool's summary ("" when there was nothing to pack).
     /// </summary>
     /// <summary>
-    /// The loaded game's check for hi-res costume cels made from the export that made black see-through
-    /// (<see cref="MMUCS.Core.Scumm.SeeThroughBlack"/>), made the first time it's wanted; null with no game loaded.
+    /// The loaded game's checks for hi-res images made from an export before one of its fixes (costume cels with the
+    /// palette's black see-through, object images in the wrong palette: <see cref="MMUCS.Core.Scumm.ExportFixes"/>), made
+    /// the first time they're wanted; null with no game loaded.
     /// </summary>
-    internal MMUCS.Core.Scumm.SeeThroughBlack BlackCheck =>
-        _root == null ? null : LazyInitializer.EnsureInitialized(ref _blackCheck, () => new MMUCS.Core.Scumm.SeeThroughBlack(_root));
+    internal MMUCS.Core.Scumm.ExportFixes Fixes =>
+        _root == null ? null : LazyInitializer.EnsureInitialized(ref _fixes, () => new MMUCS.Core.Scumm.ExportFixes(_root));
 
-    private MMUCS.Core.Scumm.SeeThroughBlack _blackCheck;
+    private MMUCS.Core.Scumm.ExportFixes _fixes;
 
     public async Task<string> PackWrittenAsync(string dest, CancellationToken token)
     {
@@ -352,10 +353,10 @@ public sealed partial class ModdingToolsViewModel : ObservableObject
         Pack?.Stale();
         try
         {
-            var r = await Task.Run(() => MMUCS.Core.Imaging.ModPacker.PackMod(dest, scale, progress, token, BlackCheck), token);
+            var r = await Task.Run(() => MMUCS.Core.Imaging.ModPacker.PackMod(dest, scale, progress, token, Fixes), token);
             if (r.Folders == 0 && r.Problems.Count == 0) return "";
-            // A costume upscaled again beside its pack made with see-through black: packing took the old pack's images out.
-            string removed = r.Removed.Count == 0 ? "" : $" The old images of {r.Removed.Count} costume folder{(r.Removed.Count == 1 ? "" : "s")}, made from the export that made black see-through, were taken out.";
+            // Something upscaled again beside its pack made from an older export: packing took the old images out.
+            string removed = r.Removed.Count == 0 ? "" : $" {r.Removed.Count} old image{(r.Removed.Count == 1 ? "" : "s")} or costume folder{(r.Removed.Count == 1 ? "" : "s")} made from an export before its fixes were taken out (Pack lists them).";
             return $" Packed {r.Images:N0} image{(r.Images == 1 ? "" : "s")} in {r.Folders} folder{(r.Folders == 1 ? "" : "s")}." +
                    (r.Problems.Count == 0 ? "" : $" {r.Problems.Count} folder{(r.Problems.Count == 1 ? " wasn't" : "s weren't")} packed ({r.Problems[0]}{(r.Problems.Count > 1 ? "; Pack shows the rest" : "")}).") + removed;
         }
