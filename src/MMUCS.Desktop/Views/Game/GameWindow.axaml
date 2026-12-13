@@ -77,6 +77,13 @@
                                 MinWidth="160"
                                 ToolTip.Tip="On: actors further away are drawn from their full-size frame, scaled smoothly as they walk. Off: they're shrunk as SCUMM shrinks them, dropping rows and columns, which change at every step (Ctrl+U)." />
 
+                  <ToggleButton Content="Even actor tint"
+                                IsChecked="{Binding EvenActorTint}"
+                                HorizontalAlignment="Center"
+                                HorizontalContentAlignment="Center"
+                                MinWidth="160"
+                                ToolTip.Tip="On: a hi-res actor takes a room's light as a whole, so one lit only in some of its colours (Lafoot's skin shading at night) is tinted evenly. Off: each colour as the game draws it, which shows as patches over smooth art." />
+
                 
                   <c:FontPicker Chooser="{Binding Fonts}"
                                 ToolTip.Tip="{Binding FontInfo}" />

@@ -31,6 +31,8 @@ public sealed class AppSettings
     public bool SmoothWalk { get; set; } = true;
     /// <summary>Scaled actors are drawn from their full-size frame, not shrunk by the engine's scale table (on by default; the window's Smooth scaling button).</summary>
     public bool SmoothScaling { get; set; } = true;
+    /// <summary>Hi-res actors tinted as a whole by the room's light, not colour by colour (on by default; the window's Even actor tint button).</summary>
+    public bool EvenActorTint { get; set; } = true;
     /// <summary>The scale (of 255) below which actors are drawn from their cels in game pixels, not a mod's hi-res cels (0: always hi-res; Ctrl+R in the game window).</summary>
     public int HiResMinScale { get; set; } = MMUCS.Player.ScriptedView.DefaultHiResMinScale;
     public bool ShowRoomNames { get; set; } = true;

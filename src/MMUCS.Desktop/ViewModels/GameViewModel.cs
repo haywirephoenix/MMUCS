@@ -50,6 +50,7 @@ public sealed partial class GameViewModel : ObservableObject, IDisposable
         Scripted.SmoothCamera = SmoothCamera = settings?.SmoothCamera ?? true;
         Scripted.SmoothWalk = SmoothWalk = settings?.SmoothWalk ?? true;
         ScriptedView.FullSizeActors = SmoothScaling = settings?.SmoothScaling ?? true;
+        MMUCS.Player.Rooms.HiResActor.EvenTint = EvenActorTint = settings?.EvenActorTint ?? true;
         ScriptedView.HiResMinScale = settings?.HiResMinScale ?? ScriptedView.DefaultHiResMinScale;
         Mods = new ModsViewModel(gameFile, settings, this);
         Console = new GameConsoleViewModel(new DebugConsole(Scripted), Scripted);
@@ -201,6 +202,25 @@ public sealed partial class GameViewModel : ObservableObject, IDisposable
     /// </summary>
     [ObservableProperty]
     public partial bool SmoothScaling { get; set; }
+
+    /// <summary>
+    /// Hi-res actors tinted as a whole by the room's light (<see cref="MMUCS.Player.Rooms.HiResActor.EvenTint"/>), not colour by
+    /// colour as the game draws them: a room lighting only some of an actor's colours (Lafoot at night) left patches across
+    /// the smooth art (kept in the settings).
+    /// </summary>
+    [ObservableProperty]
+    public partial bool EvenActorTint { get; set; }
+
+    partial void OnEvenActorTintChanged(bool value)
+    {
+        MMUCS.Player.Rooms.HiResActor.EvenTint = value;
+        if (_settings != null && _settings.EvenActorTint != value)
+        {
+            _settings.EvenActorTint = value;
+            _settings.Save();
+        }
+        Refresh();
+    }
 
     partial void OnSmoothScalingChanged(bool value)
     {
