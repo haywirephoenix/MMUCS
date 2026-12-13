@@ -85,6 +85,71 @@ public class HiResModTests
         finally { Directory.Delete(dir, true); }
     }
 
+    [Fact]
+    public async Task The_room_viewer_draws_a_hi_res_mod_s_costume_cels_at_their_resolution_while_mod_images_are_shown()
+    {
+        if (Game == null) return;
+        var root = ScummProject.Load(ScummProject.FindRelatedFiles(Game), null);
+        RoomActors.AnalyzeAll(root);
+        RoomModel room = null;
+        foreach (var lflf in root.FindChildrenRecursive(ScummTag.LFLF))
+            if (room == null && RoomModel.TryCreate(lflf, out var r) && r.RoomNo == 22) room = r;
+        Assert.NotNull(room);
+
+        // Every cel of costume 140 (placed in room 22) at 2x, its opaque pixels in one colour: the frame's picture keeps holes.
+        var akos = RoomActors.CostumeBlock(root, 140);
+        var game = AkosParser.Parse(akos);
+        string dir = Path.Combine(Path.GetTempPath(), "mmucs-hires-actors-" + Guid.NewGuid().ToString("N"));
+        string folder = Path.Combine(dir, "_mods", "Upscaled", CostumeCelMods.FolderOf(akos));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "_mods", "Upscaled", "mod.json"), """{ "enabled": true, "scale": 2 }""");
+            for (int n = 0; n < game.Header.CelsCount; n++)
+                if (AkosDecoders.DecodeCel(game, n, default) is { Width: > 0, Height: > 0 } cel)
+                    CelPng(Path.Combine(folder, $"cel_{n:D3}.png"), cel, game.TransparentIndex, 2);
+            var mods = CostumeCelMods.Load(Path.Combine(dir, "COMI.LA0"));
+
+            var shown = new RoomViewModel { CostumeMods = mods, ShowModImages = true };
+            await shown.LoadAsync(room);
+            var layer = Assert.Single(shown.ObjectLayers, l => l.CostumeHiRes != null);
+            // The layer over the frame's picture, the picture's size; the whole picture (the cels brought down) kept for picking.
+            Assert.NotEmpty(layer.CostumeHiRes.Layer.Steps);
+            Assert.Equal((layer.CostumeImage.Width, layer.CostumeImage.Height), (layer.CostumeHiRes.Layer.Indices.Width, layer.CostumeHiRes.Layer.Indices.Height));
+
+            var plain = new RoomViewModel { CostumeMods = mods, ShowModImages = false };
+            await plain.LoadAsync(room);
+            Assert.DoesNotContain(plain.ObjectLayers, l => l.CostumeHiRes != null);
+
+            // The Costume view: a frame's cels over its picture as composed (its top-left at the frame's), and a cel's on its own.
+            var modded = AkosParser.Parse(akos);
+            mods.Apply(modded, akos);
+            var frame = AkosFrames.Compose(modded, AkosFrames.ChoreIndex(modded, AkosFrames.StandFrame, 0));
+            var (l, t, r, b) = frame.Bounds;
+            var shownFrame = AkosViewModel.HiResOf(modded, frame, l, t);
+            Assert.NotNull(shownFrame);
+            Assert.Equal(SkiaSharp.SKRect.Create(0, 0, r - l, b - t), shownFrame.Place);
+            Assert.Null(AkosViewModel.HiResOf(game, frame, l, t)); // the game's own cels: none
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    /// <summary>A cel's opaque pixels in one colour, at <paramref name="scale"/>.</summary>
+    private static void CelPng(string file, IndexedSurface cel, int transparent, int scale)
+    {
+        int w = cel.Width * scale, h = cel.Height * scale;
+        var rgba = new byte[w * h * 4];
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                if (cel.Pixels[y / scale * cel.Pitch + x / scale] == transparent) continue;
+                int o = (y * w + x) * 4;
+                (rgba[o], rgba[o + 1], rgba[o + 2], rgba[o + 3]) = (0, 200, 0, 255);
+            }
+        using var f = File.Create(file);
+        PngWriter.Write(f, w, h, rgba);
+    }
+
     private static void Png(string file, int w, int h)
     {
         var rgba = new byte[w * h * 4];
