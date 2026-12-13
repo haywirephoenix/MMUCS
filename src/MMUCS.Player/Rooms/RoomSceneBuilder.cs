@@ -249,7 +249,7 @@ public static class RoomSceneBuilder
                 // The costume's mod cels are being read: the actor's last frame for a moment (a costume just put on), else
                 // the game's cels, kept apart, as the modded costume's frames can have the same key.
                 if (loading != null) loading.Value++;
-                if (frames?.StandIn(p.Actor, p.Costume.Number) is { } last) (image, standIn) = (last, true);
+                if (StandIn(frames, p) is { } last) (image, standIn) = (last, true);
                 else key += ":game";
                 trace?.Invoke(p.Actor, $"costume {p.Costume.Number}: its mods being read, {(standIn ? "last frame" : "game cels")}");
             }
@@ -261,14 +261,14 @@ public static class RoomSceneBuilder
                     // While its hi-res cels load the actor stays in its last frame (rendering on workers), else the frame is drawn
                     // from the mod's cels in game pixels, whole (not with holes where the hi-res cels go); again once they're in.
                     loading.Value++;
-                    if (frames?.StandIn(p.Actor, p.Costume.Number) is { } last) (image, standIn) = (last, true);
+                    if (StandIn(frames, p) is { } last) (image, standIn) = (last, true);
                     hiRes = false;
                     key += ":low";
                     trace?.Invoke(p.Actor, $"costume {p.Costume.Number}: cels loading, {(standIn ? "last frame" : "low-res")}");
                 }
                 if (image == null && !Kept(key, out image))
                 {
-                    if (frames?.StandIn(p.Actor, p.Costume.Number) is { } last)
+                    if (StandIn(frames, p) is { } last)
                     {
                         // On a worker; meanwhile the actor's last frame where it is now.
                         frames.Render(key, Renderer(p, data, renderScale, screen, shadowFactors, shadowGains, hiRes));
@@ -303,7 +303,7 @@ public static class RoomSceneBuilder
             // drawing it, behind the GPU work queued before them: room 13's map (a 632×377 frame, a new one every 5 jiffies)
             // drew in 30–40 ms on a first visit, the mouse sticking, where sent ahead they go up in 2–4 ms.
             if (!standIn && frames != null && frames.ShownAt(p.Actor) is { } before && before.Costume == p.Costume.Number &&
-                frames.StandIn(p.Actor, p.Costume.Number) is { } shown && !ReferenceEquals(shown, image) && !image.Up())
+                StandIn(frames, p) is { } shown && !ReferenceEquals(shown, image) && !image.Up())
             {
                 (image, standIn) = (shown, true);
                 trace?.Invoke(p.Actor, $"costume {p.Costume.Number}: its pictures going up, last frame");
@@ -499,17 +499,37 @@ public static class RoomSceneBuilder
         }
     }
 
+    /// <summary>
+    /// The actor's last frame, to stand in while this one renders or goes up; none when its scale jumped (<see cref="MaxScaleSlide"/>),
+    /// as the last frame at its old size would show for a frame where the actor is now: room 15's stairs on a first visit, Guybrush
+    /// full size over the lower level (box 7 at 255, hidden by z-plane 4, then box 6 at 30 in front). That one's rendered at once.
+    /// </summary>
+    private static ActorImage StandIn(ActorFrames frames, ActorPicture p) =>
+        p.FromScale > 0 && Math.Abs(p.Scale - p.FromScale) > MaxScaleSlide ? null : frames?.StandIn(p.Actor, p.Costume.Number);
+
     /// <summary>The most an actor moves in a frame and still slides there; further is a jump, drawn where it lands.</summary>
     public const int MaxSlide = 32;
 
     /// <summary>
+    /// The most an actor's scale (of 255) changes in a frame and still slides; more is a jump, drawn where it lands at its
+    /// size. Walking changes it a few a frame; a box with a scale of its own can change it at once (room 15's stairs: box 7,
+    /// at 255 and behind z-plane 4, then box 6 at 30 and in front, which slid drew full size over the lower level).
+    /// </summary>
+    public const int MaxScaleSlide = 32;
+
+    /// <summary>Whether the actor jumped since the last frame (moved or changed size too much to slide), so is drawn where it lands.</summary>
+    public static bool Jumped(ActorPicture p) =>
+        Math.Abs(p.X - p.FromX) > MaxSlide || Math.Abs(p.Y - p.FromY) > MaxSlide
+        || (p.FromScale > 0 && Math.Abs(p.Scale - p.FromScale) > MaxScaleSlide);
+
+    /// <summary>
     /// Where to draw an actor <paramref name="slide"/> of the way (0–1) from the last frame's place to this
-    /// one's; a jump of more than <see cref="MaxSlide"/> pixels isn't slid.
+    /// one's; a jump (<see cref="Jumped"/>) isn't slid.
     /// </summary>
     public static (float X, float Y) Slid(ActorPicture p, double slide)
     {
         int dx = p.X - p.FromX, dy = p.Y - p.FromY;
-        if (slide >= 1 || Math.Abs(dx) > MaxSlide || Math.Abs(dy) > MaxSlide) return (p.X, p.Y);
+        if (slide >= 1 || Jumped(p)) return (p.X, p.Y);
         double t = Math.Max(0, slide);
         return ((float)(p.FromX + dx * t), (float)(p.FromY + dy * t));
     }
@@ -543,7 +563,7 @@ public static class RoomSceneBuilder
     public static float SlidScale(ActorPicture p, double slide)
     {
         if (slide >= 1 || p.FromScale <= 0 || p.FromScale == p.Scale || p.Scale <= 0) return 1;
-        if (Math.Abs(p.X - p.FromX) > MaxSlide || Math.Abs(p.Y - p.FromY) > MaxSlide) return 1;
+        if (Jumped(p)) return 1;
         double t = Math.Max(0, slide);
         return (float)((p.FromScale + (p.Scale - p.FromScale) * t) / p.Scale);
     }
