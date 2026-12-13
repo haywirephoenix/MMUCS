@@ -42,7 +42,7 @@ public static partial class ModPacker
                                         (LowerScales(from) is { Count: > 0 } ok ? $"only at ×{string.Join(", ×", ok)}" : "it has no lower scale to halve to"));
         if (Directory.Exists(dest) && Directory.EnumerateFileSystemEntries(dest).Any())
             throw new IOException($"{dest} isn't empty: the copy goes into a new folder");
-        if (Path.GetFullPath(dest).TrimEnd(Path.DirectorySeparatorChar).Equals(Path.GetFullPath(source).TrimEnd(Path.DirectorySeparatorChar), StringComparison.Ordinal))
+        if (SameFolder(dest, source))
             throw new IOException("the copy can't go into the mod it's copied from");
         int levels = BitOperations.Log2((uint)(from / scale));
 
@@ -67,6 +67,70 @@ public static partial class ModPacker
         return Each(dest, [.. pictureFolders.Select(rel => Path.Combine(dest, rel))],
             dir => RescaleFolder(Path.Combine(source, Path.GetRelativePath(dest, dir)), dir, levels, from), progress, token);
     }
+
+    /// <summary>
+    /// Whether <paramref name="dest"/> holds a copy at <paramref name="scale"/> that <see cref="RebuildCopy"/> can make again:
+    /// a mod (its mod.json read) at that scale, not <paramref name="source"/> itself.
+    /// </summary>
+    public static bool IsCopyAt(string source, string dest, int scale)
+    {
+        if (!File.Exists(Path.Combine(dest, "mod.json")) || SameFolder(source, dest)) return false;
+        try
+        {
+            var json = GameMods.ReadForEdit(Path.Combine(dest, "mod.json"));
+            return json["scale"] is { } s && s.GetValueKind() == System.Text.Json.JsonValueKind.Number && (int)s == scale;
+        }
+        catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException or InvalidOperationException or FormatException) { return false; }
+    }
+
+    /// <summary>
+    /// Makes the copy at <paramref name="dest"/> (<see cref="IsCopyAt"/>) again from <paramref name="source"/>, as
+    /// <see cref="RescaleMod"/> makes one (a copy made by an older MMUCS, or before the source changed), called
+    /// <paramref name="name"/> and on or off as the copy was. Made beside it in a hidden folder (left out of the mods list)
+    /// and put in its place only once it's whole: cancelled or failed, the copy is as it was.
+    /// </summary>
+    public static Result RebuildCopy(string source, string dest, int scale, string name,
+        IProgress<(int Done, int Total)> progress = null, CancellationToken token = default)
+    {
+        if (!IsCopyAt(source, dest, scale)) throw new IOException($"{dest} isn't a copy at ×{scale} to make again");
+        bool enabled = GameMods.ReadForEdit(Path.Combine(dest, "mod.json"))["enabled"] is not { } e ||
+                       e.GetValueKind() != System.Text.Json.JsonValueKind.False;
+        string full = Path.GetFullPath(dest).TrimEnd(Path.DirectorySeparatorChar), parent = Path.GetDirectoryName(full)!, folder = Path.GetFileName(full);
+        string fresh = Path.Combine(parent, $".{folder}.rebuild"), old = Path.Combine(parent, $".{folder}.old");
+        foreach (string left in new[] { fresh, old }) // a rebuild that was stopped part way (the app closed)
+            if (Directory.Exists(left)) Directory.Delete(left, recursive: true);
+        Result result;
+        try
+        {
+            result = RescaleMod(source, fresh, scale, name, progress, token);
+            if (!enabled)
+            {
+                var json = GameMods.ReadForEdit(Path.Combine(fresh, "mod.json"));
+                json["enabled"] = false;
+                GameMods.WriteEdited(Path.Combine(fresh, "mod.json"), json);
+            }
+            token.ThrowIfCancellationRequested();
+            Directory.Move(full, old);
+        }
+        catch
+        {
+            try { if (Directory.Exists(fresh)) Directory.Delete(fresh, recursive: true); }
+            catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException) { }
+            throw;
+        }
+        try { Directory.Move(fresh, full); }
+        catch
+        {
+            Directory.Move(old, full); // the copy as it was
+            throw;
+        }
+        try { Directory.Delete(old, recursive: true); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } // a file still open: hidden, gone next rebuild
+        return result;
+    }
+
+    private static bool SameFolder(string a, string b) =>
+        Path.GetFullPath(a).TrimEnd(Path.DirectorySeparatorChar).Equals(Path.GetFullPath(b).TrimEnd(Path.DirectorySeparatorChar), StringComparison.Ordinal);
 
     /// <summary>A folder's picture: its pack, a PNG, or a sheet's layout (what <see cref="Pack"/> takes in).</summary>
     private static bool IsPicture(string file)

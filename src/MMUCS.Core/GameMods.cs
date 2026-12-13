@@ -64,7 +64,8 @@ public static class GameMods
 
     /// <summary>
     /// The mods beside <paramref name="gameFile"/> that have a mod.json, in name order, enabled or not; a mod.json
-    /// that can't be read is listed in <paramref name="problems"/> and its mod left out.
+    /// that can't be read is listed in <paramref name="problems"/> and its mod left out. A hidden folder (its name starting
+    /// with ".") isn't a mod: one being made (<see cref="Imaging.ModPacker.RebuildCopy"/>, a download).
     /// </summary>
     public static List<Mod> Load(string gameFile, List<string> problems = null)
     {
@@ -72,6 +73,7 @@ public static class GameMods
         if (Folder(gameFile) is not { } folder || !Directory.Exists(folder)) return mods;
         foreach (var dir in Directory.GetDirectories(folder).OrderBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase))
         {
+            if (Path.GetFileName(dir).StartsWith('.')) continue;
             string map = Path.Combine(dir, "mod.json");
             if (!File.Exists(map)) continue;
             string name = Path.GetFileName(dir);
