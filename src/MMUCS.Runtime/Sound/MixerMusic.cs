@@ -354,9 +354,10 @@ public sealed class MixerMusic(Func<MusicCue, ImusSound> load) : IMusicOutput
                 if (cache.TryGetValue(number, out var cached)) return cached;
             try
             {
+                bool loops = track.Loop != null || GameLoops(cue, fallback);
                 long started = System.Diagnostics.Stopwatch.GetTimestamp();
-                var sound = MusicMods.Build(track, track.Loop != null || GameLoops(cue, fallback));
-                Log.Info($"Game music: {cue.File}: {Path.GetFileName(track.File)} read in {System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds:0} ms ({sound.DataLength / 1048576.0:0} MB)");
+                var sound = MusicMods.Build(track, loops);
+                Log.Info($"Game music: {cue.File}: {Path.GetFileName(track.File)} ready in {System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds:0} ms ({sound.DataLength / 1048576.0:0} MB, decoded as it plays)");
                 lock (cache) cache[number] = sound;
                 return sound;
             }
