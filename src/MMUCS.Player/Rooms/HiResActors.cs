@@ -170,12 +170,21 @@ half4 main(float2 p) {
     private sealed class Drawn
     {
         public SKImage Palette, Fade, Strip; // Strip: the palette with the frame's clashing colours put right (Settled), or Palette
+        public bool Even; // the strip was made for EvenTint
         public SKShader[] Shaders;
         public bool[] Mipmapped;
         public readonly SKPaint Fill = new();
     }
 
     private readonly Drawn _drawn = new();
+
+    /// <summary>
+    /// Every hi-res actor tinted as a whole (<see cref="Evenly"/>), not each colour as the screen has it: a room's scripts light
+    /// a range of colours (room 78's night, <c>palette-intensity</c> on 230–255, meant for Guybrush's), and a costume with only
+    /// some colours there (Lafoot's and Wally's skin shading) had those go olive across smooth art, where the game's few pixels
+    /// of each showed it less. The game view's setting (on by default); off, each colour as the game draws it.
+    /// </summary>
+    public static bool EvenTint { get; set; } = true;
 
     /// <summary>Whether a step has a shadow of its own (<see cref="DrawShadow"/>).</summary>
     public bool HasShadow => _hasShadow ??= Steps.Any(s => s.Shadow != null); // asked each draw
@@ -195,17 +204,18 @@ half4 main(float2 p) {
         var drawn = _drawn;
         lock (drawn)
         {
-            if (drawn.Shaders == null || !ReferenceEquals(drawn.Palette, palette) || !ReferenceEquals(drawn.Fade, fade))
+            bool even = EvenTint;
+            if (drawn.Shaders == null || !ReferenceEquals(drawn.Palette, palette) || !ReferenceEquals(drawn.Fade, fade) || drawn.Even != even)
             {
                 if (drawn.Shaders != null) foreach (var old in drawn.Shaders) old?.Dispose();
                 drawn.Shaders = new SKShader[Steps.Count];
                 drawn.Mipmapped = new bool[Steps.Count];
-                if (!ReferenceEquals(drawn.Palette, palette))
+                if (!ReferenceEquals(drawn.Palette, palette) || drawn.Even != even)
                 {
                     if (!ReferenceEquals(drawn.Strip, drawn.Palette)) drawn.Strip?.Dispose();
-                    drawn.Strip = palette == null ? null : Settled(palette);
+                    drawn.Strip = palette == null ? null : Settled(palette, even);
                 }
-                (drawn.Palette, drawn.Fade) = (palette, fade);
+                (drawn.Palette, drawn.Fade, drawn.Even) = (palette, fade, even);
             }
             canvas.Save();
             ToPicture(canvas, bounds);
@@ -323,32 +333,77 @@ half4 main(float2 p) {
     /// </summary>
     public byte[] Painted { get; init; }
 
-    private static byte[] PaintedOf(byte[] indices, byte[] rgba, bool[] remapped)
+    /// <summary>How many of the frame's pixels the art covers are in each screen colour of <see cref="Painted"/> (0 for the others).</summary>
+    public int[] PaintedPixels { get; init; }
+
+    private static (byte[] Painted, int[] Pixels) PaintedOf(byte[] indices, byte[] rgba, bool[] remapped)
     {
         var painted = new byte[256 * 4];
+        var pixels = new int[256];
         for (int i = 0, n = Math.Min(indices.Length, rgba.Length / 4); i < n; i++)
         {
             int c = indices[i] * 4;
-            if (rgba[i * 4 + 3] < 128 || painted[c + 3] != 0 || remapped?[indices[i]] == true) continue;
+            if (rgba[i * 4 + 3] < 128 || remapped?[indices[i]] == true) continue;
+            pixels[indices[i]]++;
+            if (painted[c + 3] != 0) continue;
             painted[c] = rgba[i * 4];
             painted[c + 1] = rgba[i * 4 + 1];
             painted[c + 2] = rgba[i * 4 + 2];
             painted[c + 3] = 255;
         }
-        return painted;
+        return (painted, pixels);
     }
 
     /// <summary>
     /// <paramref name="palette"/> (a strip) for this frame's tint: itself, or a copy with the colours that clash put right
     /// (<see cref="Unclashed"/>).
     /// </summary>
-    private SKImage Settled(SKImage palette)
+    private SKImage Settled(SKImage palette, bool even = false)
     {
         if (Painted == null) return palette;
         using var pixels = palette.PeekPixels();
         if (pixels == null || pixels.ColorType != SKColorType.Rgba8888 || pixels.Width < 256) return palette;
         var strip = pixels.GetPixelSpan().ToArray();
-        return Unclashed(strip, Painted) ? SKImage.FromPixelCopy(pixels.Info, strip, pixels.RowBytes) : palette;
+        bool changed = even && PaintedPixels != null ? Evenly(strip, Painted, PaintedPixels) : Unclashed(strip, Painted);
+        return changed ? SKImage.FromPixelCopy(pixels.Info, strip, pixels.RowBytes) : palette;
+    }
+
+    /// <summary>
+    /// Puts in <paramref name="strip"/> (RGBA, its first 256 pixels the screen's colours) each colour a frame painted in
+    /// <paramref name="painted"/> (<see cref="Painted"/>) changed as the screen changes the frame as a whole: each channel's
+    /// change (screen over painted) averaged over its colours, by how many of its pixels are in each (<paramref name="pixels"/>),
+    /// so the art is tinted evenly, by the share of it the screen lights. Dark colours, whose change says little, aren't
+    /// counted, but are changed with the rest. The actor's remapped colours (not in <paramref name="painted"/>) stay as they
+    /// are. False when it changes nothing (no colours to go by, or every one already changed alike).
+    /// </summary>
+    public static bool Evenly(byte[] strip, byte[] painted, int[] pixels)
+    {
+        double r = 0, g = 0, b = 0, weight = 0;
+        for (int i = 0; i < 256; i++)
+        {
+            int o = i * 4;
+            if (painted[o + 3] == 0 || pixels[i] == 0 || Luma(painted, o) < 48) continue;
+            r += pixels[i] * (strip[o] + 2.0) / (painted[o] + 2.0);
+            g += pixels[i] * (strip[o + 1] + 2.0) / (painted[o + 1] + 2.0);
+            b += pixels[i] * (strip[o + 2] + 2.0) / (painted[o + 2] + 2.0);
+            weight += pixels[i];
+        }
+        if (weight == 0) return false;
+        (r, g, b) = (r / weight, g / weight, b / weight);
+        bool any = false;
+        for (int i = 0; i < 256; i++)
+        {
+            int o = i * 4;
+            if (painted[o + 3] == 0) continue;
+            byte er = Clamp(painted[o] * r), eg = Clamp(painted[o + 1] * g), eb = Clamp(painted[o + 2] * b);
+            if (strip[o] == er && strip[o + 1] == eg && strip[o + 2] == eb) continue;
+            (strip[o], strip[o + 1], strip[o + 2]) = (er, eg, eb);
+            any = true;
+        }
+        return any;
+
+        static double Luma(byte[] c, int o) => 0.299 * c[o] + 0.587 * c[o + 1] + 0.114 * c[o + 2];
+        static byte Clamp(double v) => (byte)Math.Clamp((int)(v + 0.5), 0, 255);
     }
 
     /// <summary>
@@ -464,6 +519,7 @@ half4 main(float2 p) {
         }
         var indices = SKImage.FromPixelCopy(new SKImageInfo(width, height, SKColorType.Alpha8, SKAlphaType.Premul), plan.Indices, width);
         var baseImage = SKImage.FromPixelCopy(new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul), plan.Base, width * 4);
-        return new HiResActor(steps, indices, baseImage) { Used = UsedOf(plan.Indices, plan.Base), Painted = PaintedOf(plan.Indices, plan.Base, plan.Remapped) };
+        var (painted, paintedPixels) = PaintedOf(plan.Indices, plan.Base, plan.Remapped);
+        return new HiResActor(steps, indices, baseImage) { Used = UsedOf(plan.Indices, plan.Base), Painted = painted, PaintedPixels = paintedPixels };
     }
 }
