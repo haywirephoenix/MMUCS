@@ -12,6 +12,7 @@ internal static class CostumeCommand
     public static int Run(ScummBlock root, List<string> a, Func<List<string>, string, string> takeOption)
     {
         string dirOption = takeOption(a, "--dir");
+        bool palette = a.Remove("--palette");
         if (a.Count >= 2 && a[1] == "all") return All(root);
         if (a.Count < 2 || !int.TryParse(a[1], out int number)) throw new UsageException("costume N [ANIM…] [--dir D] | costume all");
         var anims = new List<int>();
@@ -42,6 +43,7 @@ internal static class CostumeCommand
         Console.WriteLine($"costume {number}: {chores} chores, {d.DirectionCount} directions ({string.Join(" ", dirNames)}), " +
                           $"{d.CelInfos.Length} cels, AKSQ {d.Sequence.Length} bytes");
         Console.WriteLine($"exported as {MMUCS.Core.Scumm.CostumeCelMods.FolderOf(akos)?.Replace('\\', '/') ?? "(in no room)"}");
+        if (palette) PrintPalette(d);
 
         var ch = d.ChoreData.Span;
         int animCount = (chores + d.DirectionCount - 1) / d.DirectionCount;
@@ -75,6 +77,30 @@ internal static class CostumeCommand
                 foreach (byte v in surface.Pixels)
                     if (v != d.TransparentIndex && black[v]) n++;
         return n;
+    }
+
+    /// <summary>
+    /// <c>--palette</c>: each local colour's global (AKPL), that global's colour in the costume's room palette, the costume's own
+    /// colour for it (RGBS, what <c>remap-costume</c> matches) and how many cel pixels draw it.
+    /// </summary>
+    private static void PrintPalette(AkosData d)
+    {
+        var akpl = d.Palette.Span;
+        var rgbs = d.Rgbs.Span;
+        var used = new int[akpl.Length];
+        for (int cel = 0; cel < d.CelOffsets.Length; cel++)
+            if (AkosFrames.GetCel(d, cel) is { } surface)
+                foreach (byte v in surface.Pixels)
+                    if (v != d.TransparentIndex && v < used.Length) used[v]++;
+        Console.WriteLine("local  global  room colour     RGBS            pixels");
+        for (int i = 0; i < akpl.Length; i++)
+        {
+            int g = akpl[i];
+            string room = g < d.ResolvedColors.Length ? Rgb(d.ResolvedColors[g]) : "-";
+            string own = rgbs.Length >= (i + 1) * 3 ? $"{rgbs[i * 3],3},{rgbs[i * 3 + 1],3},{rgbs[i * 3 + 2],3}" : "-";
+            Console.WriteLine($"{i,5}  {g,6}  {room,-14}  {own,-14}  {used[i],6}");
+        }
+        static string Rgb(MMUCS.Core.Imaging.ScummColor c) => $"{(int)Math.Round(c.R * 255),3},{(int)Math.Round(c.G * 255),3},{(int)Math.Round(c.B * 255),3}";
     }
 
     /// <summary><c>costume all</c>: every costume that draws the palette's black through a local colour (<see cref="BlackPixels"/>), with its folder.</summary>

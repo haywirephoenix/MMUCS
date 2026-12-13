@@ -35,7 +35,7 @@ usage: mprobe [--game FILE] COMMAND ...
                        The game's fonts (charset N is fontN.nut): glyphs, line height, the ink and dark-edge
                        values and whether the edge is an outline all round or a drop shadow, every pixel
                        value with its count; --char draws a glyph (# ink, o edge, . transparent).
-  costume N [ANIM …] [--dir D]
+  costume N [ANIM …] [--dir D] [--palette]
                        A costume's chores (AKCH) per animation and direction with their limbs; with ANIM each
                        limb's AKSQ steps: the cels a step draws (place and size from the actor) or the op.
   mods [--check] [--place [CEL|FOLDER,…]] [--layout DIR] [--strip [MOD,…] [--out DIR]] [--pack DIR [--to REPO]]
