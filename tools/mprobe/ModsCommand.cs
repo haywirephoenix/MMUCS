@@ -93,10 +93,10 @@ internal static class ModsCommand
             var started = DateTime.UtcNow;
             try
             {
-                var check = new SeeThroughBlack(root);
-                var r = rebuild ? ModPacker.RebuildCopy(source, dest, scale, modName, check: check) : ModPacker.RescaleMod(source, dest, scale, modName, check: check);
+                var fixes = new ExportFixes(root);
+                var r = rebuild ? ModPacker.RebuildCopy(source, dest, scale, modName, fixes: fixes) : ModPacker.RescaleMod(source, dest, scale, modName, fixes: fixes);
                 foreach (string problem in r.Problems) Console.WriteLine(problem);
-                foreach (string removed in r.Removed) Console.WriteLine($"left out, made with see-through black: {removed}");
+                foreach (string removed in r.Removed) Console.WriteLine($"left out, made from an export before its fixes: {removed}");
                 Console.WriteLine($"{dest} ({modName}): {r.Folders} folders, {r.Images} images at ×{scale} in {(DateTime.UtcNow - started).TotalSeconds:0.0} s: {r.BytesBefore / 1e6:0.0} MB became {r.BytesAfter / 1e6:0.0} MB");
                 return r.Problems.Count == 0 ? 0 : 1;
             }
@@ -125,9 +125,9 @@ internal static class ModsCommand
             string modFolder = a[packImagesAt + 1], json = Path.Combine(modFolder, "mod.json");
             int scale = File.Exists(json) && System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(json))?["scale"] is { } s ? (int)s : 1;
             var started = DateTime.UtcNow;
-            var r = ModPacker.PackMod(modFolder, scale, check: new SeeThroughBlack(root));
+            var r = ModPacker.PackMod(modFolder, scale, fixes: new ExportFixes(root));
             foreach (string problem in r.Problems) Console.WriteLine(problem);
-            foreach (string removed in r.Removed) Console.WriteLine($"taken out, made with see-through black: {removed}");
+            foreach (string removed in r.Removed) Console.WriteLine($"taken out, made from an export before its fixes: {removed}");
             Console.WriteLine($"{r.Folders} folders, {r.Images} images at ×{scale} in {(DateTime.UtcNow - started).TotalSeconds:0.0} s: {r.BytesBefore / 1e6:0.0} MB became {r.BytesAfter / 1e6:0.0} MB");
             return r.Problems.Count == 0 ? 0 : 1;
         }
