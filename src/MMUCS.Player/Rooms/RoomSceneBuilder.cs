@@ -298,6 +298,16 @@ public static class RoomSceneBuilder
                 frames?.Shown(p.Actor, p.Costume.Number, null);
                 continue;
             }
+            // A frame just in whose own pictures (its picture, shade, hi-res indices and base, as well as its cels) aren't on the
+            // GPU yet: the last frame meanwhile, while they go up between frames. Drawn at once, they went up in the frame
+            // drawing it, behind the GPU work queued before them: room 13's map (a 632×377 frame, a new one every 5 jiffies)
+            // drew in 30–40 ms on a first visit, the mouse sticking, where sent ahead they go up in 2–4 ms.
+            if (!standIn && frames != null && frames.ShownAt(p.Actor) is { } before && before.Costume == p.Costume.Number &&
+                frames.StandIn(p.Actor, p.Costume.Number) is { } shown && !ReferenceEquals(shown, image) && !image.Up())
+            {
+                (image, standIn) = (shown, true);
+                trace?.Invoke(p.Actor, $"costume {p.Costume.Number}: its pictures going up, last frame");
+            }
             int plane = p.FromBox ? Math.Min(p.ZPlane, planes) : p.ZPlane;
             var (x, y) = Slid(p, slide);
             // The picture is rendered at this frame's scale; sliding, it's drawn larger or smaller about the actor's
@@ -475,6 +485,18 @@ public static class RoomSceneBuilder
 
         /// <summary>Where <see cref="Light"/> goes in the frame, as <see cref="ShadowArea"/>.</summary>
         public SKRectI LightArea { get; init; }
+
+        /// <summary>
+        /// Whether every picture it draws is on the GPU (<see cref="GpuUploads.IsUp"/>, asking for those that aren't; always
+        /// true while no host uploads).
+        /// </summary>
+        public bool Up()
+        {
+            bool up = GpuUploads.IsUp(Image) & GpuUploads.IsUp(Shadow) & GpuUploads.IsUp(Light);
+            if (HiRes != null)
+                foreach (var picture in HiRes.Pictures()) up &= GpuUploads.IsUp(picture);
+            return up;
+        }
     }
 
     /// <summary>The most an actor moves in a frame and still slides there; further is a jump, drawn where it lands.</summary>

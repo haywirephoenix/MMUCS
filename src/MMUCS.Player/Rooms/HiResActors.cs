@@ -152,8 +152,12 @@ half4 main(float2 p) {
     private static readonly SKSamplingOptions Nearest = new(SKFilterMode.Nearest, SKMipmapMode.None);
     private static readonly SKPaint PunchOut = new() { BlendMode = SKBlendMode.DstOut };
 
-    /// <summary>The cels' pictures (to send to the GPU before they're drawn, <see cref="GpuUploads"/>): made once, as the game view looks at them each capture.</summary>
-    public SKImage[] Pictures() => _pictures ??= [.. Steps.Select(s => (s.Art as ImageCelArt)?.Image).Where(i => i != null)];
+    /// <summary>
+    /// The pictures it draws, to send to the GPU before they're drawn (<see cref="GpuUploads"/>): its cels', and its own (the
+    /// indices and base the tint reads, the punches), new with each frame. Made once, as the game view looks at them each capture.
+    /// </summary>
+    public SKImage[] Pictures() => _pictures ??=
+        [.. Steps.Select(s => (s.Art as ImageCelArt)?.Image).Concat([Indices, Base]).Concat(Steps.Select(s => s.Punch)).Where(i => i != null).Distinct()];
 
     private SKImage[] _pictures;
 

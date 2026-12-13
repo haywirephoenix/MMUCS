@@ -365,7 +365,7 @@ public sealed class ScriptedView
         return waiting;
     }
 
-    /// <summary>Whether a hi-res cel of the actors on show isn't on the GPU yet (asking for it), so a room's first frame doesn't stall drawing them.</summary>
+    /// <summary>Whether a picture of the actors on show (their own, and their hi-res cels') isn't on the GPU yet (asking for it), so a room's first frame doesn't stall drawing them.</summary>
     private static bool ActorsNotUploaded(RoomScene scene, RoomScene upper)
     {
         if (!GpuUploads.Active) return false;
@@ -376,8 +376,12 @@ public sealed class ScriptedView
     {
         bool waiting = false;
         for (int i = 0; actors != null && i < actors.Count; i++)
-            if (actors[i].HiRes is { } hiRes)
+        {
+            var a = actors[i];
+            waiting |= !GpuUploads.IsUp(a.Image) | !GpuUploads.IsUp(a.Shadow) | !GpuUploads.IsUp(a.Light);
+            if (a.HiRes is { } hiRes)
                 foreach (var picture in hiRes.Pictures()) waiting |= !GpuUploads.IsUp(picture);
+        }
         return waiting;
     }
 
