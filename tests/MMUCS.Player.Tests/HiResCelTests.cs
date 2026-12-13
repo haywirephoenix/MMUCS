@@ -96,23 +96,25 @@ public class HiResCelTests
         (227, (32, 32, 32), 3684, false), // dark: not counted, changed with the rest
     ];
 
-    private static (byte[] Strip, byte[] Painted, int[] Pixels) Night()
+    private static (byte[] Strip, byte[] Painted, int[] Pixels, short[] Light) Night()
     {
-        var (strip, painted, pixels) = (new byte[256 * 4], new byte[256 * 4], new int[256]);
+        var (strip, painted, pixels, light) = (new byte[256 * 4], new byte[256 * 4], new int[256], new short[256 * 3]);
+        Array.Fill(light, (short)255);
         foreach (var (i, (r, g, b), n, lit) in Lafoot)
         {
             (painted[i * 4], painted[i * 4 + 1], painted[i * 4 + 2], painted[i * 4 + 3]) = (r, g, b, 255);
             (strip[i * 4], strip[i * 4 + 1], strip[i * 4 + 2], strip[i * 4 + 3]) = lit ? ((byte)(r * 150 / 255), (byte)(g * 200 / 255), (byte)(b * 180 / 255), (byte)255) : (r, g, b, (byte)255);
+            if (lit) (light[i * 3], light[i * 3 + 1], light[i * 3 + 2]) = (150, 200, 180);
             pixels[i] = n;
         }
-        return (strip, painted, pixels);
+        return (strip, painted, pixels, light);
     }
 
     [Fact]
     public void An_actor_the_room_lights_only_in_some_colours_is_tinted_evenly()
     {
-        var (strip, painted, pixels) = Night();
-        Assert.True(HiResActor.Evenly(strip, painted, pixels));
+        var (strip, painted, pixels, light) = Night();
+        Assert.True(HiResActor.Evenly(strip, painted, pixels, light));
         // His shading no longer olive against his skin: every colour changed alike, by the share of him that's lit (a twentieth).
         double Ratio(int i, int c) => strip[i * 4 + c] / (double)painted[i * 4 + c];
         foreach (int i in new[] { 226, 225, 242, 243 })
@@ -128,23 +130,56 @@ public class HiResCelTests
     public void An_actor_the_room_lights_whole_keeps_the_room_s_light()
     {
         // Guybrush is all in the lit range: tinted evenly is tinted as the game tints him.
-        var (strip, painted, pixels) = Night();
+        var (strip, painted, pixels, light) = Night();
         foreach (var (i, (r, g, b), _, _) in Lafoot)
+        {
             (strip[i * 4], strip[i * 4 + 1], strip[i * 4 + 2]) = ((byte)(r * 150 / 255), (byte)(g * 200 / 255), (byte)(b * 180 / 255));
+            (light[i * 3], light[i * 3 + 1], light[i * 3 + 2]) = (150, 200, 180);
+        }
         var game = strip.ToArray();
-        HiResActor.Evenly(strip, painted, pixels);
+        HiResActor.Evenly(strip, painted, pixels, light);
         for (int k = 0; k < strip.Length; k++) Assert.InRange(strip[k] - game[k], -2, 2);
     }
 
     [Fact]
     public void Even_tint_leaves_a_remapped_colour_as_the_screen_has_it()
     {
-        var (strip, painted, pixels) = Night();
+        var (strip, painted, pixels, light) = Night();
         painted[243 * 4 + 3] = 0; // the actor's remap put another colour at 243: not Painted's
         pixels[243] = 0;
         var screen = (strip[243 * 4], strip[243 * 4 + 1], strip[243 * 4 + 2]);
-        HiResActor.Evenly(strip, painted, pixels);
+        HiResActor.Evenly(strip, painted, pixels, light);
         Assert.Equal(screen, (strip[243 * 4], strip[243 * 4 + 1], strip[243 * 4 + 2]));
+    }
+
+    [Fact]
+    public void Even_tint_keeps_an_effect_on_one_colour_as_the_screen_has_it()
+    {
+        // Bill choking in room 21: palette-intensity 255,255,400 on 224 alone, his skin, goes purple; not light, so his
+        // skin stays as the screen has it, not averaged away over the rest of him.
+        var (strip, painted, pixels, light) = Night();
+        (painted[224 * 4], painted[224 * 4 + 1], painted[224 * 4 + 2], painted[224 * 4 + 3]) = (211, 131, 83, 255);
+        (strip[224 * 4], strip[224 * 4 + 1], strip[224 * 4 + 2], strip[224 * 4 + 3]) = (211, 131, 130, 255);
+        pixels[224] = 15899;
+        HiResActor.Evenly(strip, painted, pixels, light);
+        double lit = strip[226 * 4] / (double)painted[226 * 4];
+        Assert.Equal((byte)(211 * lit + 0.5), strip[224 * 4]);
+        Assert.InRange(strip[224 * 4 + 2], 125, 131);
+        Assert.Null(HiResActor.FlatRatio(strip, painted, pixels));
+    }
+
+    [Fact]
+    public void Palette_intensity_over_a_few_colours_is_an_effect_not_light()
+    {
+        var palette = new MMUCS.Runtime.Scripts.ScreenPalette();
+        palette.Set(Enumerable.Repeat((byte)100, 256 * 3).ToArray());
+        palette.Darken(255, 255, 400, 224, 224);
+        palette.Darken(150, 200, 300, 230, 255);
+        Assert.Equal((short)255, palette.Light[224 * 3 + 2]);
+        Assert.Equal((byte)156, palette.Current[224 * 3 + 2]);
+        Assert.Equal(new short[] { 150, 200, 300 }, palette.Light.AsSpan(230 * 3, 3).ToArray());
+        palette.SetColour(230, 1, 2, 3);
+        Assert.Equal((short)255, palette.Light[230 * 3]);
     }
 
     [Fact]
