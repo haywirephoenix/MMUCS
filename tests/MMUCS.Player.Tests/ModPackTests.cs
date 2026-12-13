@@ -247,7 +247,7 @@ public class ModPackTests : IDisposable
         var entry = new ModPack.Entry { Name = "cel_000.png", Scale = 2, W = W / 2, H = H / 2, Width = W, Height = H };
         ModPack.Write(Path.Combine(dir, ModPack.FileName), [], [new ModPack.Item(entry, ModPack.PackPixels(dirty), null)], version: 1);
         Assert.False(ModPack.Open(Path.Combine(dir, ModPack.FileName)).Cleaned);
-        Assert.Equal((1, 0, 1), ModPacker.State(_dir));
+        Assert.Equal((1, 0, 1, 0), ModPacker.State(_dir));
 
         var result = ModPacker.PackMod(_dir, 2);
 
@@ -257,7 +257,7 @@ public class ModPackTests : IDisposable
         var pack = ModPack.Open(Path.Combine(dir, ModPack.FileName));
         Assert.True(pack.Cleaned);
         Assert.Equal(Shown(dirty), ModPack.Pixels(pack.Entries.Single()));
-        Assert.Equal((1, 0, 0), ModPacker.State(_dir));
+        Assert.Equal((1, 0, 0, 0), ModPacker.State(_dir));
         Assert.Equal(0, ModPacker.PackMod(_dir, 2).Folders);
     }
 
