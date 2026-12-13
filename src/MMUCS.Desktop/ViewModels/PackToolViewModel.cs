@@ -121,7 +121,20 @@ public sealed partial class PackToolViewModel : ObservableObject
 
     public bool CanRescale => _parent.IsIdle && Selected != null && RescaleScale != null && !string.IsNullOrWhiteSpace(RescaleName) && RescaleDestination != null;
 
-    [ObservableProperty] public partial string Summary { get; set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasResult))]
+    public partial string Summary { get; set; }
+
+    /// <summary>Whether the last run's summary is shown (Clear takes it and its lines away).</summary>
+    public bool HasResult => !string.IsNullOrEmpty(Summary);
+
+    /// <summary>Takes the last run's summary and lines away.</summary>
+    [RelayCommand]
+    public void ClearResult()
+    {
+        Summary = null;
+        Lines.Clear();
+    }
 
     public bool CanPack => _parent.IsIdle && Selected is { } row && row.Level != ModCheck.Level.Ok;
     public bool CanUnpack => _parent.IsIdle && Selected is { } row && row.Level != ModCheck.Level.Note;
@@ -241,7 +254,7 @@ public sealed partial class PackToolViewModel : ObservableObject
     {
         if (result.Removed.Count == 0) return;
         Summary += $" {result.Removed.Count} costume folder{S(result.Removed.Count)} had been upscaled from the export that made the palette's black see-through " +
-                   "(gaps for outlines): taken out, so the game draws them in game pixels until they're upscaled again (Upscale with a model redoes them).";
+                   "(gaps for outlines), listed below: taken out, so the game draws them in game pixels until they're upscaled again (Upscale with a model redoes them).";
         foreach (string r in result.Removed) Lines.Add(new LevelLine(ModCheck.Level.Warning, r));
     }
 

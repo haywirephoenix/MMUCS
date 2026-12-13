@@ -299,19 +299,24 @@
         </StackPanel>
       </StackPanel>
       <StackPanel Grid.Row="3" Spacing="4" Margin="0,0,0,8">
-        <TextBlock Text="{Binding Pack.Summary}" TextWrapping="Wrap" FontSize="12" FontWeight="SemiBold"
-                   IsVisible="{Binding Pack.Summary, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-        <ItemsControl ItemsSource="{Binding Pack.Lines}">
-          <ItemsControl.ItemTemplate>
-            <DataTemplate DataType="vm:LevelLine">
-              <Grid ColumnDefinitions="20,*" Margin="0,1">
-                <TextBlock Classes="glyph" Classes.ok="{Binding IsOk}" Classes.note="{Binding IsNote}"
-                           Classes.warning="{Binding IsWarning}" Classes.problem="{Binding IsProblem}" Text="{Binding Glyph}" />
-                <SelectableTextBlock Grid.Column="1" Text="{Binding Text}" FontSize="12" TextWrapping="Wrap" />
-              </Grid>
-            </DataTemplate>
-          </ItemsControl.ItemTemplate>
-        </ItemsControl>
+        <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding Pack.HasResult}">
+          <TextBlock Text="{Binding Pack.Summary}" TextWrapping="Wrap" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
+          <Button Grid.Column="1" Content="Clear" Command="{Binding Pack.ClearResultCommand}" Margin="8,0,0,0" VerticalAlignment="Top" />
+        </Grid>
+        <!-- A run can list a line per folder (74 costumes taken out): kept to a few lines' height, scrolled, so the mods list stays in view. -->
+        <ScrollViewer MaxHeight="160" HorizontalScrollBarVisibility="Disabled">
+          <ItemsControl ItemsSource="{Binding Pack.Lines}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate DataType="vm:LevelLine">
+                <Grid ColumnDefinitions="20,*" Margin="0,1">
+                  <TextBlock Classes="glyph" Classes.ok="{Binding IsOk}" Classes.note="{Binding IsNote}"
+                             Classes.warning="{Binding IsWarning}" Classes.problem="{Binding IsProblem}" Text="{Binding Glyph}" />
+                  <SelectableTextBlock Grid.Column="1" Text="{Binding Text}" FontSize="12" TextWrapping="Wrap" />
+                </Grid>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
       </StackPanel>
       <Border Grid.Row="4" BorderBrush="{DynamicResource PanelHeaderBrush}" BorderThickness="1">
         <Grid RowDefinitions="Auto,*">
