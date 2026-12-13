@@ -145,12 +145,12 @@ public class SeeThroughBlackTests : IDisposable
         Directory.CreateDirectory(mod);
         File.WriteAllText(Path.Combine(mod, "mod.json"), "{ \"scale\": 4 }");
         string folder = Path.Combine(mod, CostumeCelMods.FolderOf(Akos318)!);
-        var cel = Cel(seeThroughBlack: true);
+        var (Argb, Width, Height) = Cel(seeThroughBlack: true);
         // At ×4: the ×2 cel doubled.
-        var big = new uint[cel.Width * 2 * cel.Height * 2];
-        for (int y = 0; y < cel.Height * 2; y++)
-            for (int x = 0; x < cel.Width * 2; x++) big[y * cel.Width * 2 + x] = cel.Argb[y / 2 * cel.Width + x / 2];
-        WritePng(Path.Combine(folder, "cel_000.png"), (big, cel.Width * 2, cel.Height * 2));
+        var big = new uint[Width * 2 * Height * 2];
+        for (int y = 0; y < Height * 2; y++)
+            for (int x = 0; x < Width * 2; x++) big[y * Width * 2 + x] = Argb[y / 2 * Width + x / 2];
+        WritePng(Path.Combine(folder, "cel_000.png"), (big, Width * 2, Height * 2));
         ModPacker.Pack(folder, 4);
         string packFile = Path.Combine(folder, ModPack.FileName);
         var made = ModPack.Open(packFile);
