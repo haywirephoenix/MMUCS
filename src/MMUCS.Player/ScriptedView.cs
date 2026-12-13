@@ -34,12 +34,12 @@ public sealed class ScriptedView
         Game = game;
         // A hi-res cel the frame held back for came in on a worker: capture again, on the thread that captures.
         var view = new WeakReference<ScriptedView>(this);
-        Action loaded = null;
-        loaded = () =>
+        void loaded()
         {
             if (!view.TryGetTarget(out var v)) HiResImages.Loaded -= loaded;
             else v.CelLoaded();
-        };
+        }
+
         HiResImages.Loaded += loaded;
         _actorFrames.Rendered += CelLoaded;
         ModSheets.Decoder ??= HiResImages.DecodeSheet;
@@ -470,6 +470,9 @@ public sealed class ScriptedView
             }
             _preloaded.Add(n);
             if (costume?.Data?.ModCels is not { } cels) continue;
+            // Drawn below HiResMinScale it's drawn from its cels in game pixels: none of its hi-res cels wanted (room 13's map
+            // Guybrush, a thousand). One that grows past it later loads them as it's drawn, its last frame standing in meanwhile.
+            if (scale < HiResMinScale) continue;
             long bytes = 0;
             foreach (var cel in cels.Values)
                 if (cel.HiRes is { } h) bytes += ((long)h.Width * h.Height * h.Scale * h.Scale * 4) >> (2 * HiResImages.LevelFor(h, scale));
@@ -559,6 +562,7 @@ public sealed class ScriptedView
         {
             var p = pictures[i];
             if (p.Costume is not { ModsPending: false, Data.ModCels: { } cels } costume) continue;
+            if (p.Scale < HiResMinScale) continue; // drawn from its cels in game pixels: no hi-res cels to warm
             // Every cel at the size this actor shows them (HiResImages.LevelFor): asked for again at another size.
             if (_warmed.Add((costume.Number, -1 - CostumeLevel(cels, p.Scale))))
             {
@@ -593,7 +597,7 @@ public sealed class ScriptedView
             return new System.Runtime.CompilerServices.StrongBox<int>(1);
         }).Value, scale);
 
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<IReadOnlyDictionary<int, AkosModCel>, System.Runtime.CompilerServices.StrongBox<int>> CelScales = new();
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<IReadOnlyDictionary<int, AkosModCel>, System.Runtime.CompilerServices.StrongBox<int>> CelScales = [];
 
     private readonly HashSet<int> _protectedCostumes = [];
     private readonly HashSet<int> _protectNow = []; // ProtectCostumes's costumes, made again each capture in the same set
@@ -876,6 +880,15 @@ public sealed class ScriptedView
     /// </summary>
     public bool FullSizeActors { get; set; } = true;
 
+    /// <summary>
+    /// The scale (of 255) below which an actor is drawn from its costume's cels in game pixels, not a mod's hi-res cels (0: hi-res at
+    /// every scale). Any actor, whatever its costume: a small one shows little of its hi-res detail for the cels it costs.
+    /// </summary>
+    public int HiResMinScale { get; set; } = DefaultHiResMinScale;
+
+    /// <summary><see cref="HiResMinScale"/> until it's set: hi-res cels from about three eighths of full size up.</summary>
+    public const int DefaultHiResMinScale = 96;
+
     private bool _holdActorFrames;
     private readonly Dictionary<(int Actor, int Costume), AkosFrame> _heldFrames = [];
 
@@ -886,7 +899,7 @@ public sealed class ScriptedView
         if (_holdActorFrames) pictures = [.. pictures.Select(Held)];
         return RoomSceneBuilder.SceneActors(pictures, scene.ZMasks.Count, _actorImages, Game.ActorSlide, _screen, Game.Vm.Palette.ShadowFactors, indexed: true,
             shadowGains: Game.Vm.Palette.ShadowGains, fullSize: FullSizeActors, loading: loading, frames: RenderActorsOnWorkers ? _actorFrames : null,
-            trace: Trace == null ? null : (actor, what) => _traced.Add($"actor {actor} {what}"), renderMissing: showing, view: CameraView());
+            trace: Trace == null ? null : (actor, what) => _traced.Add($"actor {actor} {what}"), renderMissing: showing, view: CameraView(), hiResMinScale: HiResMinScale);
     }
 
     /// <summary>How far past the screen's edges an actor still counts as on it: its frames made before it walks in.</summary>

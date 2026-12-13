@@ -219,12 +219,13 @@ public static class RoomSceneBuilder
     /// palette as it's drawn); without, the cels as they are in game pixels. With <paramref name="loading"/> an actor whose
     /// hi-res cels aren't loaded yet isn't waited for: it's drawn from its cels in game pixels (whole, not cached) and counted
     /// there, its cels loading on a worker (<see cref="HiResImages.TryCel"/>); so is one whose costume's mod cels are still
-    /// being read (<see cref="Costume.ModsPending"/>).
+    /// being read (<see cref="Costume.ModsPending"/>). An actor scaled below <paramref name="hiResMinScale"/> (of 255) is drawn
+    /// from its cels in game pixels too, its hi-res cels left out: small, they show little of their detail for what they cost.
     /// </summary>
     public static List<SceneActor> SceneActors(IReadOnlyList<ActorPicture> pictures, int planes,
         Dictionary<string, ActorImage> cache = null, double slide = 1, byte[] screen = null, byte[] shadowFactors = null, bool indexed = false, byte[] shadowGains = null,
         bool fullSize = false, System.Runtime.CompilerServices.StrongBox<int> loading = null, ActorFrames frames = null, Action<int, string> trace = null,
-        bool renderMissing = true, SKRect? view = null)
+        bool renderMissing = true, SKRect? view = null, int hiResMinScale = 0)
     {
         if (indexed) screen = PaletteImages.IndexScreen;
         var list = new List<SceneActor>(pictures.Count);
@@ -239,9 +240,11 @@ public static class RoomSceneBuilder
             // The key's suffix made once for the tables as they are, the key once for the picture (not each capture).
             int renderScale = fullSize ? 255 : p.Scale;
             var data = p.Costume.Data;
-            bool hiRes = indexed && data.ModCels != null;
+            // Below hiResMinScale a mod's hi-res cels aren't drawn: the game's own, kept apart (the same frame's key can be the same).
+            bool hiRes = indexed && data.ModCels != null && p.Scale >= hiResMinScale;
             string key = p.KeyWith(p.ShadowMode == 3 && shadowFactors != null ? ShadowSuffix(shadowFactors, shadowGains, fullSize) : fullSize ? ":full" : null,
                 fullSize ? FullSizeKeyScale(hiRes ? data.ModCels : null, p.Scale) : p.Scale);
+            if (indexed && data.ModCels != null && !hiRes) key += ":game";
             ActorImage image = null;
             bool standIn = false; // the actor drawn in its last frame (maybe of the costume before) while this one's on its way
             if (p.Costume.ModsPending)
@@ -250,7 +253,7 @@ public static class RoomSceneBuilder
                 // the game's cels, kept apart, as the modded costume's frames can have the same key.
                 if (loading != null) loading.Value++;
                 if (StandIn(frames, p) is { } last) (image, standIn) = (last, true);
-                else key += ":game";
+                else if (!key.EndsWith(":game")) key += ":game";
                 trace?.Invoke(p.Actor, $"costume {p.Costume.Number}: its mods being read, {(standIn ? "last frame" : "game cels")}");
             }
             if (image == null && !Kept(key, out image))
