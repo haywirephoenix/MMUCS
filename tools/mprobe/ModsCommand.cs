@@ -96,7 +96,7 @@ internal static class ModsCommand
                 var check = new SeeThroughBlack(root);
                 var r = rebuild ? ModPacker.RebuildCopy(source, dest, scale, modName, check: check) : ModPacker.RescaleMod(source, dest, scale, modName, check: check);
                 foreach (string problem in r.Problems) Console.WriteLine(problem);
-                foreach (string removed in r.Removed) Console.WriteLine($"left out: {removed}");
+                foreach (string removed in r.Removed) Console.WriteLine($"left out, made with see-through black: {removed}");
                 Console.WriteLine($"{dest} ({modName}): {r.Folders} folders, {r.Images} images at ×{scale} in {(DateTime.UtcNow - started).TotalSeconds:0.0} s: {r.BytesBefore / 1e6:0.0} MB became {r.BytesAfter / 1e6:0.0} MB");
                 return r.Problems.Count == 0 ? 0 : 1;
             }
@@ -121,7 +121,7 @@ internal static class ModsCommand
             var started = DateTime.UtcNow;
             var r = ModPacker.PackMod(modFolder, scale, check: new SeeThroughBlack(root));
             foreach (string problem in r.Problems) Console.WriteLine(problem);
-            foreach (string removed in r.Removed) Console.WriteLine($"taken out: {removed}");
+            foreach (string removed in r.Removed) Console.WriteLine($"taken out, made with see-through black: {removed}");
             Console.WriteLine($"{r.Folders} folders, {r.Images} images at ×{scale} in {(DateTime.UtcNow - started).TotalSeconds:0.0} s: {r.BytesBefore / 1e6:0.0} MB became {r.BytesAfter / 1e6:0.0} MB");
             return r.Problems.Count == 0 ? 0 : 1;
         }
