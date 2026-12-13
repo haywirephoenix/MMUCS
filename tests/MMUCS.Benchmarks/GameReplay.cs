@@ -36,8 +36,9 @@ public static class GameReplay
         double every = double.TryParse(Opt("--every"), System.Globalization.CultureInfo.InvariantCulture, out var e) ? e : 10;
         bool smooth = !args.Contains("--no-smooth");
         bool trace = args.Contains("--trace");
-        // --trace: the game's own notes on its rooms (a room's preload: its costumes, cels and memory, and how long it took).
-        if (trace) MMUCS.Core.Diagnostics.Log.Message += (_, text) => { if (text.StartsWith("Game room")) Console.WriteLine($"         {text}"); };
+        // --trace: the game's own notes on its rooms (a room's preload: its costumes, cels and memory, and how long it took) and its
+        // music (a cue started, a music mod's track read and how long that took).
+        if (trace) MMUCS.Core.Diagnostics.Log.Message += (_, text) => { if (text.StartsWith("Game room") || text.StartsWith("Game music")) Console.WriteLine($"         {text}"); };
         // --allocations: what was allocated in each room, by type (sampled).
         using var sampler = args.Contains("--allocations") ? new AllocationSampler() : null;
         bool gpu = args.Contains("--gpu"), noUploads = args.Contains("--no-uploads"), drawing = gpu || args.Contains("--draw"), fast = args.Contains("--fast");
