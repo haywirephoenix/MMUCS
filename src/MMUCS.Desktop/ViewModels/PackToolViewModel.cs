@@ -151,16 +151,17 @@ public sealed partial class PackToolViewModel : ObservableObject
     {
         if (_gameFile == null) { Summary = "No game is open: the mods are the ones in the _mods folder beside it."; return; }
         string keep = Selected?.Mod.Folder;
-        var rows = await Task.Run(() => GameMods.Load(_gameFile).Where(m => ModPacker.Folders(m.Folder).Count > 0).Select(Row).ToList());
+        var check = _parent.BlackCheck;
+        var rows = await Task.Run(() => GameMods.Load(_gameFile).Where(m => ModPacker.Folders(m.Folder).Count > 0).Select(m => Row(m, check)).ToList());
         Mods.Clear();
         foreach (var row in rows) Mods.Add(row);
         Selected = Mods.FirstOrDefault(r => r.Mod.Folder == keep) ?? Mods.FirstOrDefault();
         if (Mods.Count == 0) Summary = "No mod in the _mods folder has images to pack (costume or objects folders under rooms/).";
     }
 
-    private static PackModRow Row(GameMods.Mod mod)
+    private static PackModRow Row(GameMods.Mod mod, MMUCS.Core.Scumm.SeeThroughBlack check)
     {
-        var (packed, loose, uncleaned) = ModPacker.State(mod.Folder);
+        var (packed, loose, uncleaned, unchecked_) = ModPacker.State(mod.Folder, check);
         string state = (packed, loose) switch
         {
             (0, _) => $"not packed: {loose} folder{S(loose)} of images",
@@ -169,11 +170,14 @@ public sealed partial class PackToolViewModel : ObservableObject
         };
         // Packs made before packing cleaned the pixels: packing again makes them about a third of the size.
         if (uncleaned > 0) state += $" ({uncleaned} pack{S(uncleaned)} from before cleaning: Pack shrinks {(uncleaned == 1 ? "it" : "them")})";
+        // Costume packs from before the export stopped making black see-through: Pack checks them, taking out those with gaps.
+        if (unchecked_ > 0) state += $" ({unchecked_} costume pack{S(unchecked_)} from before the export's black was fixed: Pack checks {(unchecked_ == 1 ? "it" : "them")}, " +
+                                     $"taking out any made with see-through black to be upscaled again)";
         long bytes = 0;
         foreach (string dir in ModPacker.Folders(mod.Folder))
             foreach (var f in new DirectoryInfo(dir).EnumerateFiles()) bytes += f.Length;
         // Ok: all packed (and cleaned); Note: none packed; Warning: some of each, or packs to clean.
-        var level = packed == 0 ? ModCheck.Level.Note : loose == 0 && uncleaned == 0 ? ModCheck.Level.Ok : ModCheck.Level.Warning;
+        var level = packed == 0 ? ModCheck.Level.Note : loose == 0 && uncleaned == 0 && unchecked_ == 0 ? ModCheck.Level.Ok : ModCheck.Level.Warning;
         return new PackModRow(mod, mod.Name + (mod.Enabled ? "" : " (off)"), state, Megabytes(bytes), level);
     }
 
@@ -200,8 +204,9 @@ public sealed partial class PackToolViewModel : ObservableObject
         var started = DateTime.UtcNow;
         try
         {
-            var result = await Task.Run(() => rebuild ? ModPacker.RebuildCopy(mod.Folder, dest, scale, name, progress, cts.Token)
-                : ModPacker.RescaleMod(mod.Folder, dest, scale, name, progress, cts.Token), cts.Token);
+            var check = _parent.BlackCheck;
+            var result = await Task.Run(() => rebuild ? ModPacker.RebuildCopy(mod.Folder, dest, scale, name, progress, cts.Token, check)
+                : ModPacker.RescaleMod(mod.Folder, dest, scale, name, progress, cts.Token, check), cts.Token);
             if (turnOff) ModRepository.SetEnabled(mod.Folder, false);
             Services.ModsChanged.Raise(_gameFile);
             double seconds = (DateTime.UtcNow - started).TotalSeconds;
@@ -209,6 +214,7 @@ public sealed partial class PackToolViewModel : ObservableObject
                       $"{Megabytes(result.BytesBefore)} became {Megabytes(result.BytesAfter)}." + (turnOff ? $" {mod.Name} is off." : "") +
                       (result.Problems.Count > 0 ? $" {result.Problems.Count} folder{S(result.Problems.Count)} had problems:" : "");
             foreach (string p in result.Problems) Lines.Add(new LevelLine(ModCheck.Level.Warning, p));
+            Removed(result);
         }
         catch (Exception ex) when (ex is OperationCanceledException or IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException)
         {
@@ -227,6 +233,18 @@ public sealed partial class PackToolViewModel : ObservableObject
         await RefreshAsync();
     }
 
+    /// <summary>
+    /// The costume folders whose older pack was taken out (or left out of a copy), made from the export that made black
+    /// see-through: a line apiece, and a sentence on what to do.
+    /// </summary>
+    private void Removed(ModPacker.Result result)
+    {
+        if (result.Removed.Count == 0) return;
+        Summary += $" {result.Removed.Count} costume folder{S(result.Removed.Count)} had been upscaled from the export that made the palette's black see-through " +
+                   "(gaps for outlines): taken out, so the game draws them in game pixels until they're upscaled again (Upscale with a model redoes them).";
+        foreach (string r in result.Removed) Lines.Add(new LevelLine(ModCheck.Level.Warning, r));
+    }
+
     [RelayCommand]
     public Task PackAsync() => RunAsync(pack: true);
 
@@ -243,12 +261,14 @@ public sealed partial class PackToolViewModel : ObservableObject
         var started = DateTime.UtcNow;
         try
         {
-            var result = await Task.Run(() => pack ? ModPacker.PackMod(mod, progress, cts.Token) : ModPacker.UnpackMod(mod.Folder, progress, cts.Token), cts.Token);
+            var check = _parent.BlackCheck;
+            var result = await Task.Run(() => pack ? ModPacker.PackMod(mod, progress, cts.Token, check) : ModPacker.UnpackMod(mod.Folder, progress, cts.Token), cts.Token);
             double seconds = (DateTime.UtcNow - started).TotalSeconds;
             Summary = $"{(pack ? "Packed" : "Unpacked")} {result.Images:N0} images in {result.Folders} folder{S(result.Folders)} of {mod.Name} in {seconds:N0} s: " +
                       $"{Megabytes(result.BytesBefore)} became {Megabytes(result.BytesAfter)}." +
                       (result.Problems.Count > 0 ? $" {result.Problems.Count} folder{S(result.Problems.Count)} left as {(result.Problems.Count == 1 ? "it was" : "they were")}:" : "");
             foreach (string p in result.Problems) Lines.Add(new LevelLine(ModCheck.Level.Warning, p));
+            Removed(result);
         }
         catch (OperationCanceledException) { Summary = "Cancelled: the folders done so far are done, the rest are as they were."; }
         finally { _parent.End(); }

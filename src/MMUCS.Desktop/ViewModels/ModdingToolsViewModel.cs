@@ -334,6 +334,15 @@ public sealed partial class ModdingToolsViewModel : ObservableObject
     /// Packs the mod a tool has just written at <paramref name="dest"/> (<see cref="ModPacker"/>), on the window's progress,
     /// while the tool is still busy: what it did, as a sentence to add to the tool's summary ("" when there was nothing to pack).
     /// </summary>
+    /// <summary>
+    /// The loaded game's check for hi-res costume cels made from the export that made black see-through
+    /// (<see cref="MMUCS.Core.Scumm.SeeThroughBlack"/>), made the first time it's wanted; null with no game loaded.
+    /// </summary>
+    internal MMUCS.Core.Scumm.SeeThroughBlack BlackCheck =>
+        _root == null ? null : LazyInitializer.EnsureInitialized(ref _blackCheck, () => new MMUCS.Core.Scumm.SeeThroughBlack(_root));
+
+    private MMUCS.Core.Scumm.SeeThroughBlack _blackCheck;
+
     public async Task<string> PackWrittenAsync(string dest, CancellationToken token)
     {
         if (!Directory.Exists(dest)) return "";
@@ -343,10 +352,12 @@ public sealed partial class ModdingToolsViewModel : ObservableObject
         Pack?.Stale();
         try
         {
-            var r = await Task.Run(() => MMUCS.Core.Imaging.ModPacker.PackMod(dest, scale, progress, token), token);
+            var r = await Task.Run(() => MMUCS.Core.Imaging.ModPacker.PackMod(dest, scale, progress, token, BlackCheck), token);
             if (r.Folders == 0 && r.Problems.Count == 0) return "";
+            // A costume upscaled again beside its pack made with see-through black: packing took the old pack's images out.
+            string removed = r.Removed.Count == 0 ? "" : $" The old images of {r.Removed.Count} costume folder{(r.Removed.Count == 1 ? "" : "s")}, made from the export that made black see-through, were taken out.";
             return $" Packed {r.Images:N0} image{(r.Images == 1 ? "" : "s")} in {r.Folders} folder{(r.Folders == 1 ? "" : "s")}." +
-                   (r.Problems.Count == 0 ? "" : $" {r.Problems.Count} folder{(r.Problems.Count == 1 ? " wasn't" : "s weren't")} packed ({r.Problems[0]}{(r.Problems.Count > 1 ? "; Pack shows the rest" : "")}).");
+                   (r.Problems.Count == 0 ? "" : $" {r.Problems.Count} folder{(r.Problems.Count == 1 ? " wasn't" : "s weren't")} packed ({r.Problems[0]}{(r.Problems.Count > 1 ? "; Pack shows the rest" : "")}).") + removed;
         }
         catch (OperationCanceledException) { return " Packing was cancelled: the folders packed so far are packed, the rest are as they were."; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { return $" Couldn't pack it: {ex.Message}"; }
