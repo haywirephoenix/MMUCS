@@ -48,7 +48,7 @@ ZIPS = ROOT / "zips"
 INDEX = ROOT / "mods.json"
 KEEP = ".gitkeep"
 AUDIO = {".flac", ".wav", ".ogg", ".mp3", ".opus"}
-PICTURES = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
+PICTURES = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".svg", ".mmpack"}  # .mmpack: a mod's packed images
 STAMP = (1980, 1, 1, 0, 0, 0)  # every entry's date, so a zip of the same files is the same bytes
 TESTER = ROOT / "tester"
 TESTER_INDEX = ROOT / "tester.json.enc"
@@ -218,7 +218,7 @@ def pages_url():
 
 
 def wait_for_pages(expect, tester=None):
-    """Polls the live mods.json until it lists each packed mod at its new version, and tester.json.enc until it's the one written."""
+    """Polls the live mods.json until it lists each packed mod as written (its version, zip and listing), and tester.json.enc until it's the one written."""
     base = pages_url()
     if not base:
         print("no GitHub remote: not waiting for Pages")
@@ -226,6 +226,7 @@ def wait_for_pages(expect, tester=None):
     url = base + "mods.json"
     print(f"waiting for {url} (Ctrl+C stops waiting; the push is done)")
     deadline = time.time() + 600
+    written = {m.get("id"): m for m in json.loads(INDEX.read_text(encoding="utf-8")).get("mods", [])}
 
     def fetch(address):
         req = urllib.request.Request(f"{address}?t={int(time.time())}", headers={"Cache-Control": "no-cache"})
@@ -234,8 +235,9 @@ def wait_for_pages(expect, tester=None):
 
     while time.time() < deadline:
         try:
-            live = {m.get("id"): m.get("version") for m in json.loads(fetch(url)).get("mods", [])}
-            behind = {i: v for i, v in expect.items() if live.get(i) != v}
+            live = {m.get("id"): m for m in json.loads(fetch(url)).get("mods", [])}
+            # The whole entry, so a mod replaced at its version (--force) or a listing change is waited for too.
+            behind = {i: v for i, v in expect.items() if live.get(i) != written.get(i)}
             if not behind and tester is not None and fetch(base + TESTER_INDEX.name) != tester:
                 behind = {"tester": ""}
             if not behind:
@@ -331,7 +333,7 @@ def deploy_tester(args, problems, writes, deletes):
         data = make_zip(mod_id, found)
         sha = hashlib.sha256(data).hexdigest()
         old = entries.get(mod_id)
-        if old and old.get("version") == version and old.get("sha256") == sha and not args.force and not rekey:
+        if old and old.get("version") == version and old.get("sha256") == sha and not rekey:
             listing = {k: old.get(k) for k in entry}
             if listing != entry:
                 print(f"tester {mod_id} {version}: files as published; its listing changes")
@@ -393,7 +395,7 @@ def deploy(args):
         old = entries.get(mod_id)
         old_zip = ROOT / old["zip"] if old and isinstance(old.get("zip"), str) and "://" not in old["zip"] else None
         same_files = old_zip is not None and old_zip.exists() and zip_contents(old_zip) == found
-        if old and old.get("version") == version and same_files and not args.force:
+        if old and old.get("version") == version and same_files:
             listing = {k: old.get(k) for k in entry}
             if listing != entry:
                 print(f"{mod_id} {version}: files as published; its listing changes ({', '.join(k for k in entry if listing[k] != entry[k])})")
@@ -530,7 +532,7 @@ def main():
     imp.add_argument("--allow-pictures", action="store_true", default=argparse.SUPPRESS)
     parser.add_argument("--no-push", action="store_true", help="commit, don't push")
     parser.add_argument("--no-wait", action="store_true", help="don't wait for Pages to serve it")
-    parser.add_argument("--force", action="store_true", help="repack mods whose version isn't raised")
+    parser.add_argument("--force", action="store_true", help="replace a changed mod at its version, without raising it (the Mods view then offers no update)")
     parser.add_argument("--prune", action="store_true", help="take mods without a folder under mods/ out of mods.json")
     parser.add_argument("--new-tester-key", action="store_true", help="re-encrypt every tester mod with a changed tester key")
     parser.add_argument("-m", "--message", help="the commit message (default: mods: <id> <version>, …)")

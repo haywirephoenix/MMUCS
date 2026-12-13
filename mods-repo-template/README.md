@@ -45,10 +45,10 @@ mprobe mods --strip WideScreenMod --out shared   # from MMUCS's source: a copy w
 ./deploy.py                                      # pack, commit, push, and wait for Pages to serve it
 ```
 
-After that, edit the mod in `mods/<id>/`, raise its `version` and run `./deploy.py` again. MMUCS offers an update only when a mod's `version` is newer than the installed one, so `deploy.py` refuses a changed mod whose version isn't raised (`--force` replaces it anyway). It packs only the mods whose files differ from their published zip, writes `zips/<id>-<version>.zip` and its `mods.json` entry with the zip's SHA-256 and size, and removes the old zip. `--no-push` stops after the commit, `-m` gives the commit message, and `--prune` takes out the mods that no longer have a folder.
+After that, edit the mod in `mods/<id>/`, raise its `version` and run `./deploy.py` again. MMUCS offers an update only when a mod's `version` is newer than the installed one, so `deploy.py` refuses a changed mod whose version isn't raised. `--force` replaces a changed mod at its version, for a change players needn't be offered, such as a description; mods that haven't changed are left alone. It packs only the mods whose files differ from their published zip, writes `zips/<id>-<version>.zip` and its `mods.json` entry with the zip's SHA-256 and size, and removes the old zip. `--no-push` stops after the commit, `-m` gives the commit message, and `--prune` takes out the mods that no longer have a folder.
 
 - **Empty folders** (a music mod's `music/` that players fill, a hi-res mod's rooms) get a `.gitkeep`, since git keeps no empty folders. The zip leaves it out and holds the folder itself, so it's made on install.
-- **Audio** is never published. **Pictures** are published only with `--allow-pictures`: check they're your own work. `mprobe mods --strip` turns object images and costume cels into overlays drawn over the player's own game, so the zips hold only your work. It leaves out a hi-res mod's pictures, which are the game's art upscaled: share how you made those instead.
+- **Audio** is never published. **Pictures**, image packs (`images.mmpack`) included, are published only with `--allow-pictures`: check they're your own work. `mprobe mods --strip` turns object images and costume cels into overlays drawn over the player's own game, so the zips hold only your work. It leaves out a hi-res mod's pictures, which are the game's art upscaled: share how you made those instead.
 
 ## Tester versions
 
