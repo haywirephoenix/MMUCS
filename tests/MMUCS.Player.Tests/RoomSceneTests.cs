@@ -501,5 +501,32 @@ public class RoomSceneTests
         Assert.Equal(1, frames.TakeStandIns());
         Assert.Same(shown.Image, standIn.Image);
         Assert.Equal((shown.X, shown.Y, shown.Scale, shown.Down), (standIn.X, standIn.Y, standIn.Scale, standIn.Down));
+        // One just shown (taken out, then put back: the lava bubbles of rooms 56 and 57 are the same actors in the same
+        // costume, big in one and small in the other) has no frame of its own to stand in: its new one is drawn at once.
+        var back = RoomSceneBuilder.SceneActors([Piece(6, 38, 264, 100) with { JustShown = true }], 0, indexed: true, fullSize: true, frames: frames)[0];
+        Assert.Equal(0, frames.TakeStandIns());
+        Assert.NotSame(shown.Image, back.Image);
+    }
+
+    [Fact]
+    public void A_costume_first_met_in_a_speck_of_a_frame_is_still_drawn_where_the_engine_draws_its_others()
+    {
+        if (Game == null) return;
+        var root = ScummProject.Load(ScummProject.FindRelatedFiles(Game), null);
+        var store = new Runtime.Scripts.ScriptStore(root);
+        // A lava bubble (costume 292, room 56's local 2010) at scale 81: its splash starts as a speck (AKSQ 48, a pixel or two).
+        // Fitted to that, the frames after it were drawn at full size, hundreds of pixels off (splashes on room 56's floor).
+        var costume = store.Costume(292);
+        Runtime.Scripts.ActorPicture At(int position) =>
+            new(26, costume, AkosFrames.ComposeAt(costume.Data, [position]), false, 81, 319, 227, 3, false, 319, 227);
+        RoomSceneBuilder.SceneActors([At(48)], 3, indexed: true, fullSize: true);
+        foreach (int position in new[] { 120, 176 })
+        {
+            var engine = RoomSceneBuilder.SceneActors([At(position)], 3, indexed: true)[0];
+            var smooth = RoomSceneBuilder.SceneActors([At(position)], 3, indexed: true, fullSize: true)[0];
+            Assert.Equal(engine.X, smooth.X, 1.5);
+            Assert.Equal(engine.Y, smooth.Y, 1.5);
+            Assert.Equal(engine.Image.Width, smooth.Image.Width * smooth.Scale, 2.0);
+        }
     }
 }
