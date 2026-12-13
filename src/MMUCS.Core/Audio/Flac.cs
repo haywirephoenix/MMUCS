@@ -1,22 +1,41 @@
 using System;
+using System.Buffers;
 using System.Buffers.Binary;
 using System.IO;
 using System.Numerics;
 using System.Security.Cryptography;
+using System.Threading.Tasks;
+using Microsoft.Win32.SafeHandles;
 
 namespace MMUCS.Core.Audio;
 
 /// <summary>
 /// A FLAC stream (for music mods: soundtrack releases come as FLAC). After "fLaC" come metadata blocks, of
-/// which only STREAMINFO matters here (rate, channels, bits, length and the MD5 of the decoded audio), then
-/// frames. Each frame holds one block of samples per channel as subframes: a constant, verbatim samples, or
-/// a fixed or LPC predictor with Rice-coded residuals. Stereo frames may store side channels (left/side,
-/// side/right, mid/side), which are undone after decoding.
+/// which only STREAMINFO matters here (rate, channels, bits, length, block size and the MD5 of the decoded
+/// audio), then frames. Each frame holds one block of samples per channel as subframes: a constant, verbatim
+/// samples, or a fixed or LPC predictor with Rice-coded residuals. Stereo frames may store side channels
+/// (left/side, side/right, mid/side), which are undone after decoding.
 /// </summary>
+/// <remarks>
+/// A file opened by path is read a stretch at a time: decoding from a sample finds the frame holding it by
+/// its header (a sync code, then the frame's number or first sample, checked by the header's CRC-8 and the
+/// frame's CRC-16), so no seek table is needed and nothing before it is read or decoded. Frames don't depend
+/// on each other, so a long stretch is decoded in parts at once.
+/// </remarks>
 public sealed class Flac
 {
+    /// <summary>The whole stream, when parsed from memory; else it's read from <see cref="_path"/>.</summary>
     private readonly byte[] _file;
-    private readonly int _framesAt;
+    private readonly string _path;
+    private readonly long _length;
+    private readonly long _framesAt;
+    /// <summary>STREAMINFO's smallest block size: in a fixed-blocksize stream, every frame's but the last.</summary>
+    private readonly int _blockSize;
+
+    /// <summary>How much is read around a guessed position to find a frame there: more than a frame can be (STREAMINFO's biggest here is 21 KB).</summary>
+    private const int Window = 1 << 16;
+    /// <summary>The fewest sample frames worth a part of their own when decoding at once.</summary>
+    private const long PartFrames = 1 << 18;
 
     public int SampleRate { get; }
     public int Channels { get; }
@@ -28,20 +47,51 @@ public sealed class Flac
 
     public TimeSpan Duration => SampleRate == 0 ? TimeSpan.Zero : TimeSpan.FromSeconds((double)TotalFrames / SampleRate);
 
-    private Flac(byte[] file, int framesAt, int rate, int channels, int bits, long total, byte[] md5)
+    private Flac(byte[] file, string path, long length, long framesAt, ReadOnlySpan<byte> info)
     {
-        (_file, _framesAt, SampleRate, Channels, BitsPerSample, TotalFrames, Md5) = (file, framesAt, rate, channels, bits, total, md5);
+        (_file, _path, _length, _framesAt) = (file, path, length, framesAt);
+        _blockSize = BinaryPrimitives.ReadUInt16BigEndian(info);
+        ulong packed = BinaryPrimitives.ReadUInt64BigEndian(info[10..]);
+        SampleRate = (int)(packed >> 44);
+        Channels = (int)(packed >> 41 & 7) + 1;
+        BitsPerSample = (int)(packed >> 36 & 31) + 1;
+        TotalFrames = (long)(packed & 0xF_FFFF_FFFF);
+        Md5 = info.Slice(18, 16).ToArray();
     }
 
-    public static Flac Open(string path) => Parse(File.ReadAllBytes(path));
+    /// <summary>The file's metadata; its frames are read when decoded, only the stretch asked for.</summary>
+    public static Flac Open(string path)
+    {
+        using var handle = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read, FileOptions.RandomAccess);
+        long length = RandomAccess.GetLength(handle);
+        Span<byte> head = stackalloc byte[4];
+        if (RandomAccess.Read(handle, head, 0) < 4 || BinaryPrimitives.ReadUInt32BigEndian(head) != 0x664C6143) throw new InvalidDataException("not a FLAC stream");
+        long pos = 4;
+        byte[] info = null;
+        while (true)
+        {
+            if (RandomAccess.Read(handle, head, pos) < 4) throw new InvalidDataException("FLAC metadata runs past the file");
+            bool last = (head[0] & 0x80) != 0;
+            int type = head[0] & 0x7F, size = head[1] << 16 | head[2] << 8 | head[3];
+            long body = pos + 4;
+            if (body + size > length) throw new InvalidDataException("FLAC metadata runs past the file");
+            if (type == 0 && size >= 34)
+            {
+                info = new byte[34];
+                if (RandomAccess.Read(handle, info, body) < 34) throw new InvalidDataException("FLAC metadata runs past the file");
+            }
+            pos = body + size;
+            if (last) break;
+        }
+        if (info == null) throw new InvalidDataException("FLAC stream has no STREAMINFO");
+        return new Flac(null, path, length, pos, info);
+    }
 
     public static Flac Parse(byte[] file)
     {
         if (file.Length < 42 || BinaryPrimitives.ReadUInt32BigEndian(file) != 0x664C6143) throw new InvalidDataException("not a FLAC stream");
         int pos = 4;
-        int rate = 0, channels = 0, bits = 0;
-        long total = 0;
-        byte[] md5 = null;
+        byte[] info = null;
         while (true)
         {
             if (pos + 4 > file.Length) throw new InvalidDataException("FLAC metadata runs past the file");
@@ -50,58 +100,76 @@ public sealed class Flac
             int length = file[pos + 1] << 16 | file[pos + 2] << 8 | file[pos + 3];
             int body = pos + 4;
             if (body + length > file.Length) throw new InvalidDataException("FLAC metadata runs past the file");
-            if (type == 0 && length >= 34)
-            {
-                var b = file.AsSpan(body);
-                ulong packed = BinaryPrimitives.ReadUInt64BigEndian(b[10..]);
-                rate = (int)(packed >> 44);
-                channels = (int)(packed >> 41 & 7) + 1;
-                bits = (int)(packed >> 36 & 31) + 1;
-                total = (long)(packed & 0xF_FFFF_FFFF);
-                md5 = b.Slice(18, 16).ToArray();
-            }
+            if (type == 0 && length >= 34) info = file.AsSpan(body, 34).ToArray();
             pos = body + length;
             if (last) break;
         }
-        if (md5 == null) throw new InvalidDataException("FLAC stream has no STREAMINFO");
-        return new Flac(file, pos, rate, channels, bits, total, md5);
+        if (info == null) throw new InvalidDataException("FLAC stream has no STREAMINFO");
+        return new Flac(file, null, file.Length, pos, info);
     }
 
     /// <summary>
     /// Decodes as 16-bit little-endian interleaved PCM (wider samples are shortened, narrower widened):
     /// <paramref name="count"/> sample frames from <paramref name="first"/>, into <paramref name="dest"/>
-    /// from <paramref name="destAt"/> (count × channels × 2 bytes). Returns the frames written: fewer when the stream ends first.
+    /// from <paramref name="destAt"/> (count × channels × 2 bytes). Returns the frames written: fewer when the
+    /// stream ends first or a frame is broken.
     /// </summary>
     public long Decode16(long first, long count, byte[] dest, int destAt = 0)
     {
-        long written = 0;
-        int shift = BitsPerSample - 16;
-        Decode(first + count, (block, at, n) =>
+        if (count <= 0) return 0;
+        using var handle = _file == null ? File.OpenHandle(_path, FileMode.Open, FileAccess.Read, FileShare.Read, FileOptions.RandomAccess) : null;
+        long until = first + count;
+        // Where the stretch's frames start and end in the file.
+        var start = Locate(handle, first);
+        long end = until >= TotalFrames ? _length : Math.Min(_length, Locate(handle, until).Before + 2 * Window);
+        // Parts beginning at frames found near even splits of the bytes between.
+        int parts = (int)Math.Clamp(count / PartFrames, 1, Math.Min(Environment.ProcessorCount, 8));
+        var at = new (long At, long Sample)[parts + 1];
+        at[0] = (start.At, start.Sample);
+        int n = 1;
+        for (int k = 1; k < parts; k++)
+            if (FirstFrame(handle, start.At + (end - start.At) * k / parts, end) is { } f && f.Sample > at[n - 1].Sample && f.Sample < until)
+                at[n++] = f;
+        at[n] = (end, until);
+        var reached = new long[n];
+        int shift = BitsPerSample - 16, channels = Channels;
+        Parallel.For(0, n, k =>
         {
-            long from = Math.Max(first, at), to = Math.Min(first + count, at + n);
-            for (long f = from; f < to; f++)
+            var block = Blocks();
+            using var stretch = Read(handle, at[k].At, at[k + 1].At - at[k].At);
+            reached[k] = Decode(stretch, at[k].Sample, at[k + 1].Sample, block, (b, from, size) =>
             {
-                int o = destAt + (int)((f - first) * Channels * 2);
-                for (int c = 0; c < Channels; c++)
+                long lo = Math.Max(first, from), hi = Math.Min(until, from + size);
+                for (long f = lo; f < hi; f++)
                 {
-                    int s = block[c][f - at];
-                    s = shift >= 0 ? s >> shift : s << -shift;
-                    BinaryPrimitives.WriteInt16LittleEndian(dest.AsSpan(o + c * 2), (short)Math.Clamp(s, short.MinValue, short.MaxValue));
+                    int o = destAt + (int)((f - first) * channels * 2);
+                    for (int c = 0; c < channels; c++)
+                    {
+                        int s = b[c][f - from];
+                        s = shift >= 0 ? s >> shift : s << -shift;
+                        BinaryPrimitives.WriteInt16LittleEndian(dest.AsSpan(o + c * 2), (short)Math.Clamp(s, short.MinValue, short.MaxValue));
+                    }
                 }
-            }
-            written = Math.Max(written, to - first);
+            });
+            Return(block);
         });
-        return written;
+        // Up to the first part that fell short of the next one's start.
+        for (int k = 0; k < n; k++)
+            if (reached[k] < at[k + 1].Sample) return Math.Clamp(reached[k] - first, 0, count);
+        return count;
     }
 
     /// <summary>Decodes the whole stream and checks it against STREAMINFO's MD5; true when they match (or it has none).</summary>
     public bool Verify()
     {
         if (Array.TrueForAll(Md5, b => b == 0)) return true;
+        using var handle = _file == null ? File.OpenHandle(_path, FileMode.Open, FileAccess.Read, FileShare.Read, FileOptions.SequentialScan) : null;
+        using var stretch = Read(handle, _framesAt, _length - _framesAt);
         using var md5 = IncrementalHash.CreateHash(HashAlgorithmName.MD5);
         int bytes = (BitsPerSample + 7) / 8;
         byte[] buffer = [];
-        Decode(long.MaxValue, (block, _, n) =>
+        var block = Blocks();
+        Decode(stretch, 0, long.MaxValue, block, (b, _, n) =>
         {
             int size = n * Channels * bytes;
             if (buffer.Length < size) buffer = new byte[size];
@@ -109,30 +177,162 @@ public sealed class Flac
             for (int i = 0; i < n; i++)
                 for (int c = 0; c < Channels; c++)
                 {
-                    int s = block[c][i];
+                    int s = b[c][i];
                     for (int k = 0; k < bytes; k++) buffer[o++] = (byte)(s >> (8 * k));
                 }
             md5.AppendData(buffer, 0, size);
         });
+        Return(block);
         return md5.GetHashAndReset().AsSpan().SequenceEqual(Md5);
     }
 
     private delegate void BlockHandler(int[][] block, long at, int count);
 
-    /// <summary>Decodes frames in order until <paramref name="until"/> sample frames or the end, handing each block on.</summary>
-    private void Decode(long until, BlockHandler handle)
+    /// <summary>
+    /// Decodes the frames in <paramref name="stretch"/>, the first holding sample <paramref name="at"/>, in
+    /// order until <paramref name="until"/> or the stretch's end, handing each block on. Returns the sample
+    /// reached: short of <paramref name="until"/> at the stream's end or a broken frame.
+    /// </summary>
+    private long Decode(Stretch stretch, long at, long until, int[][] block, BlockHandler handle)
     {
-        var block = new int[Math.Max(Channels, 2)][];
-        for (int c = 0; c < block.Length; c++) block[c] = new int[65536];
-        var r = new BitReader(_file, _framesAt);
-        long at = 0;
-        while (at < until && r.BytePos + 2 <= _file.Length)
+        var r = new BitReader(stretch.Data, stretch.Start, stretch.Start + stretch.Length);
+        while (at < until && r.BytePos + 2 <= stretch.Start + stretch.Length)
         {
             int n = DecodeFrame(ref r, block);
             if (n <= 0) break;
             handle(block, at, n);
             at += n;
         }
+        return at;
+    }
+
+    private int[][] Blocks()
+    {
+        var block = new int[Math.Max(Channels, 2)][];
+        for (int c = 0; c < block.Length; c++) block[c] = ArrayPool<int>.Shared.Rent(65536);
+        return block;
+    }
+
+    private static void Return(int[][] block)
+    {
+        foreach (var b in block) ArrayPool<int>.Shared.Return(b);
+    }
+
+    /// <summary>Bytes of the stream from a position in the file: the parsed stream's own, or read into a pooled buffer.</summary>
+    private readonly struct Stretch(byte[] data, int start, int length, bool pooled) : IDisposable
+    {
+        public byte[] Data { get; } = data;
+        /// <summary>Where in <see cref="Data"/> the stretch starts.</summary>
+        public int Start { get; } = start;
+        public int Length { get; } = length;
+        public void Dispose() { if (pooled) ArrayPool<byte>.Shared.Return(Data); }
+    }
+
+    private Stretch Read(SafeFileHandle handle, long at, long length)
+    {
+        int size = (int)Math.Clamp(Math.Min(length, _length - at), 0, Array.MaxLength);
+        if (_file != null) return new Stretch(_file, (int)at, size, false);
+        var buffer = ArrayPool<byte>.Shared.Rent(Math.Max(size, 1));
+        int got = 0;
+        while (got < size)
+        {
+            int read = RandomAccess.Read(handle, buffer.AsSpan(got, size - got), at + got);
+            if (read <= 0) break;
+            got += read;
+        }
+        return new Stretch(buffer, 0, got, true);
+    }
+
+    /// <summary>
+    /// The frame holding <paramref name="sample"/>, or one shortly before it (within <see cref="Window"/> of
+    /// its bytes), found by halving the frames' bytes; <c>Before</c> is a position past the frame holding it.
+    /// </summary>
+    private (long At, long Sample, long Before) Locate(SafeFileHandle handle, long sample)
+    {
+        long lo = _framesAt, loSample = 0, hi = _length;
+        while (hi - lo > Window)
+        {
+            long mid = lo + (hi - lo) / 2;
+            if (FirstFrame(handle, mid, hi) is { } f && f.Sample <= sample) (lo, loSample) = f;
+            else hi = mid;
+        }
+        return (lo, loSample, hi);
+    }
+
+    /// <summary>The first whole, sound frame starting at or after <paramref name="from"/> and before <paramref name="before"/>: its position and first sample.</summary>
+    private (long At, long Sample)? FirstFrame(SafeFileHandle handle, long from, long before)
+    {
+        using var stretch = Read(handle, from, 2 * Window);
+        var d = stretch.Data;
+        int end = stretch.Start + stretch.Length, last = stretch.Start + (int)Math.Min(stretch.Length, before - from);
+        int[][] block = null;
+        try
+        {
+            for (int i = stretch.Start; i < last - 1; i++)
+            {
+                if (d[i] != 0xFF || (d[i + 1] & 0xFE) != 0xF8 || !Header(d, i, end, out long sample)) continue;
+                // The header's CRC-8 can pass by chance; a whole frame that decodes and matches its CRC-16 doesn't.
+                block ??= Blocks();
+                var r = new BitReader(d, i, end);
+                if (DecodeFrame(ref r, block) <= 0 || r.BytePos > end) continue;
+                int frameEnd = r.BytePos;
+                if (Crc16(d.AsSpan(i, frameEnd - 2 - i)) != (d[frameEnd - 2] << 8 | d[frameEnd - 1])) continue;
+                return (from + (i - stretch.Start), sample);
+            }
+            return null;
+        }
+        finally { if (block != null) Return(block); }
+    }
+
+    /// <summary>Whether a frame header starts at <paramref name="i"/> (by its fields and CRC-8), and the frame's first sample.</summary>
+    private bool Header(byte[] d, int i, int end, out long sample)
+    {
+        sample = 0;
+        if (i + 6 > end) return false;
+        bool variable = (d[i + 1] & 1) != 0;
+        int sizeCode = d[i + 2] >> 4, rateCode = d[i + 2] & 15, assignment = d[i + 3] >> 4, bitsCode = d[i + 3] >> 1 & 7;
+        if (sizeCode == 0 || rateCode == 15 || assignment > 10 || bitsCode == 3 || (d[i + 3] & 1) != 0) return false;
+        int p = i + 4;
+        int lead = d[p++];
+        // The frame or sample number, UTF-8 style: a lead byte saying how many continuation bytes follow.
+        int extra = lead < 0x80 ? 0 : lead < 0xC0 ? -1 : lead < 0xE0 ? 1 : lead < 0xF0 ? 2 : lead < 0xF8 ? 3 : lead < 0xFC ? 4 : lead < 0xFE ? 5 : lead == 0xFE ? 6 : -1;
+        if (extra < 0 || p + extra + 5 > end) return false;
+        long number = lead & (0x7F >> (extra + (extra > 0 ? 1 : 0)));
+        for (int k = 0; k < extra; k++)
+        {
+            int b = d[p++];
+            if ((b & 0xC0) != 0x80) return false;
+            number = number << 6 | (uint)(b & 0x3F);
+        }
+        if (sizeCode == 6) p += 1;
+        else if (sizeCode == 7) p += 2;
+        if (rateCode == 12) p += 1;
+        else if (rateCode is 13 or 14) p += 2;
+        if (p >= end || Crc8(d.AsSpan(i, p - i)) != d[p]) return false;
+        sample = variable ? number : number * _blockSize;
+        return TotalFrames == 0 || sample < TotalFrames;
+    }
+
+    private static byte Crc8(ReadOnlySpan<byte> data)
+    {
+        int crc = 0;
+        foreach (byte b in data)
+        {
+            crc ^= b;
+            for (int k = 0; k < 8; k++) crc = (crc & 0x80) != 0 ? (crc << 1 ^ 0x07) & 0xFF : crc << 1 & 0xFF;
+        }
+        return (byte)crc;
+    }
+
+    private static int Crc16(ReadOnlySpan<byte> data)
+    {
+        int crc = 0;
+        foreach (byte b in data)
+        {
+            crc ^= b << 8;
+            for (int k = 0; k < 8; k++) crc = (crc & 0x8000) != 0 ? (crc << 1 ^ 0x8005) & 0xFFFF : crc << 1 & 0xFFFF;
+        }
+        return crc;
     }
 
     /// <summary>One frame into <paramref name="block"/>; returns its block size, or 0 at the end or on a broken frame.</summary>
@@ -274,8 +474,8 @@ public sealed class Flac
         return true;
     }
 
-    /// <summary>Reads big-endian bit fields, most significant bit first, through a 64-bit window.</summary>
-    private struct BitReader(byte[] data, int pos)
+    /// <summary>Reads big-endian bit fields, most significant bit first, through a 64-bit window; past <c>end</c> it reads zeros.</summary>
+    private struct BitReader(byte[] data, int pos, int end)
     {
         private ulong _window;
         private int _have;
@@ -287,7 +487,7 @@ public sealed class Flac
         {
             while (_have <= 56)
             {
-                ulong b = _pos < data.Length ? data[_pos] : 0UL;
+                ulong b = _pos < end ? data[_pos] : 0UL;
                 _pos++;
                 _window |= b << (56 - _have);
                 _have += 8;
@@ -323,7 +523,7 @@ public sealed class Flac
                     _window = 0;
                     _have = 0;
                     Fill();
-                    if (_pos > data.Length + 8) return count;
+                    if (_pos > end + 8) return count;
                     continue;
                 }
                 int z = BitOperations.LeadingZeroCount(_window);
