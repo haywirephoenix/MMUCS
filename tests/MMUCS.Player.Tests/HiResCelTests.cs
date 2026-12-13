@@ -291,6 +291,26 @@ public class HiResCelTests
     }
 
     [Fact]
+    public void A_costume_made_after_the_mods_are_read_again_has_frames_of_its_own_not_those_made_from_the_mods_before()
+    {
+        if (Game == null) return;
+        using var m = new Mods();
+        var store = new ScriptStore(Root.Value) { CostumeMods = CostumeCelMods.Load(m.GameFile) };
+        var before = store.Costume(140);
+        var frame = AkosFrames.CelInPlace(before.Data, 48);
+        string key = new ActorPicture(1, before, frame, false, 255, 0, 0, 1, false, 0, 0).Key;
+
+        // A 2× pack switched for a 4× one: the same costume and cel, other pixels. A view's frame cached from the
+        // costume before (an idle actor, drawn while the game was paused) mustn't stand for the new one's.
+        store.ReplaceCostumeMods(CostumeCelMods.Load(m.GameFile));
+        var after = store.Costume(140);
+        Assert.NotSame(before, after);
+        Assert.NotEqual(before.Mods, after.Mods);
+        Assert.NotEqual(key, new ActorPicture(1, after, frame, false, 255, 0, 0, 1, false, 0, 0).Key);
+        Assert.Same(after, store.Costume(140)); // kept: the same frames from then on
+    }
+
+    [Fact]
     public void The_game_view_draws_a_hi_res_cel_at_its_resolution_cut_by_its_plane_tinted_by_a_fade_and_shaded_by_the_game_s_shadow()
     {
         if (Game == null) return;
