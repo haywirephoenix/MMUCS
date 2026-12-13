@@ -158,9 +158,9 @@ public class AkosParser
             for (int i = 0; i < limit; i++)
                 data.ResolvedColors[i] = globalPalette[i];
         }
-
-        // Slot 0 is always transparent for local-index costumes
-        data.ResolvedColors[0] = new ScummColor(0, 0, 0, 0);
+        // Not slot 0 made see-through: these are global colours, and a local-index costume's see-through colour is local 0,
+        // left out by its index before the AKPL is looked at. Global 0 is the palette's black, which a costume can draw
+        // (costume 318's outlines are local 1 → global 0): made see-through, its cels exported with gaps for outlines.
     }
 
     private static void ParseAKHD(AkosData data, ScummBlock block)
