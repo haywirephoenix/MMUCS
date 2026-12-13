@@ -50,6 +50,7 @@ public sealed partial class GameViewModel : ObservableObject, IDisposable
         Scripted.SmoothCamera = SmoothCamera = settings?.SmoothCamera ?? true;
         Scripted.SmoothWalk = SmoothWalk = settings?.SmoothWalk ?? true;
         ScriptedView.FullSizeActors = SmoothScaling = settings?.SmoothScaling ?? true;
+        ScriptedView.HiResMinScale = settings?.HiResMinScale ?? ScriptedView.DefaultHiResMinScale;
         Mods = new ModsViewModel(gameFile, settings, this);
         Console = new GameConsoleViewModel(new DebugConsole(Scripted), Scripted);
         ShowInfo = settings?.ShowInfo ?? true;
@@ -495,6 +496,29 @@ public sealed partial class GameViewModel : ObservableObject, IDisposable
         ShowToast(ScriptedView.HoldActorFrames ? "Actor frames held" : "Actor frames animate");
         Log.Info($"Game: actor frames {(ScriptedView.HoldActorFrames ? "held" : "animate")} (Ctrl+H)");
         Recapture();
+    }
+
+    /// <summary>The scales <see cref="CycleHiResMinScale"/> steps through: 0 is hi-res cels at every scale.</summary>
+    private static readonly int[] HiResMinScales = [0, 64, 96, 128, 160, 192, 256];
+
+    /// <summary>
+    /// Steps the scale below which actors are drawn from their cels in game pixels, not a mod's hi-res cels (Ctrl+R in the game
+    /// window, kept in the settings), saying which it is now.
+    /// </summary>
+    public void CycleHiResMinScale()
+    {
+        int now = ScriptedView.HiResMinScale, i = Array.IndexOf(HiResMinScales, now);
+        int next = HiResMinScales[(i + 1) % HiResMinScales.Length];
+        ScriptedView.HiResMinScale = next;
+        if (_settings != null)
+        {
+            _settings.HiResMinScale = next;
+            _settings.Save();
+        }
+        string what = next switch { 0 => "Hi-res actors at every scale", > 255 => "Hi-res actors off", _ => $"Hi-res actors from scale {next} of 255" };
+        ShowToast(what);
+        Log.Info($"Game: {what} (Ctrl+R)");
+        Refresh();
     }
 
     /// <summary>Switches <see cref="SmoothScaling"/> (Ctrl+U in the game window), saying which it is now.</summary>

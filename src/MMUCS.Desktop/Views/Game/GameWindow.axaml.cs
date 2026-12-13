@@ -284,6 +284,11 @@ public partial class GameWindow : Window
             _vm.ToggleSmoothScaling(); // the options' Smooth scaling
             e.Handled = true;
         }
+        else if (e.Key == Key.R && e.KeyModifiers == KeyModifiers.Control && _vm is { RunScripts: true })
+        {
+            _vm.CycleHiResMinScale(); // the scale below which actors leave out a mod's hi-res cels
+            e.Handled = true;
+        }
         else if (e.Key == Key.F && e.KeyModifiers == KeyModifiers.Control)
         {
             // Avalonia's frame rate and render time graph over the window, to see what drawing a room costs.
