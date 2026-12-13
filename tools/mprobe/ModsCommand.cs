@@ -260,7 +260,7 @@ internal static class ModsCommand
 
     /// <summary>Audio a music mod plays: left out of a shared mod, as its players bring their own copies.</summary>
     private static readonly HashSet<string> AudioFiles = new(StringComparer.OrdinalIgnoreCase) { ".flac", ".wav", ".ogg", ".mp3", ".opus" };
-    private static readonly HashSet<string> PictureFiles = new(StringComparer.OrdinalIgnoreCase) { ".png", ".jpg", ".jpeg", ".webp", ".bmp" };
+    private static readonly HashSet<string> PictureFiles = new(StringComparer.OrdinalIgnoreCase) { ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".svg" };
 
     /// <summary>
     /// <c>--strip</c>: a copy of each enabled mod (or those <paramref name="named"/>) under <paramref name="outDir"/> to share,
@@ -319,16 +319,19 @@ internal static class ModsCommand
             Directory.CreateDirectory(dest);
             foreach (var dir in Directory.EnumerateDirectories(mod.Folder, "*", SearchOption.AllDirectories))
                 Directory.CreateDirectory(Path.Combine(dest, Path.GetRelativePath(mod.Folder, dir)));
-            int audio = 0, pictures = 0;
+            int audio = 0, pictures = 0, packs = 0;
             foreach (var file in Directory.EnumerateFiles(mod.Folder, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
             {
                 string rel = Path.GetRelativePath(mod.Folder, file);
                 if (AudioFiles.Contains(Path.GetExtension(file))) { audio++; continue; }
+                // A pack holds the images as they are, the game's art included: never shared. A hi-res mod's count as its pictures.
+                if (Path.GetFileName(file).Equals(ModPack.FileName, StringComparison.OrdinalIgnoreCase)) { if (hiRes) pictures++; else packs++; continue; }
                 if (hiRes && PictureFiles.Contains(Path.GetExtension(file))) { pictures++; continue; }
                 if (!Path.GetExtension(file).Equals(".json", StringComparison.OrdinalIgnoreCase) || !Readable(file, Path.Combine(dest, rel)))
                     File.Copy(file, Path.Combine(dest, rel), overwrite: true);
             }
             if (audio > 0) Console.WriteLine($"  left out {audio} audio file{(audio == 1 ? "" : "s")}: players add their own (mods --check checks them)");
+            if (packs > 0) Console.WriteLine($"  left out {packs} image pack{(packs == 1 ? "" : "s")}, which hold the game's art: unpack the mod first (mods --unpack, or the Pack tool's Unpack) to share its images as overlays");
             if (hiRes)
             {
                 Console.WriteLine($"  a hi-res mod, its pictures the game's art upscaled: left out {pictures} picture{(pictures == 1 ? "" : "s")}, kept its folders (share how they were made instead)");
