@@ -306,6 +306,8 @@ public class HiResCelTests
         // The PNG is drawn live, through a matrix that puts its 4× pixels over the frame's picture.
         var step = Assert.Single(actor.HiRes.Steps);
         Assert.Equal(new SKSize(w * 4, h * 4), step.Art.Size);
+        // Sent to the GPU ahead of its first draw: the cel, and the frame's own indices and base the tint reads.
+        Assert.Equal([((ImageCelArt)step.Art).Image, actor.HiRes.Indices, actor.HiRes.Base], actor.HiRes.Pictures());
         Assert.Equal((0.25f, 0.25f, 0f, 0f), (step.Matrix.ScaleX, step.Matrix.ScaleY, step.Matrix.TransX, step.Matrix.TransY));
         var plan = AkosFrames.HiResPlan(costume.Data, frame, 255, false, shadowLayer: true);
 
