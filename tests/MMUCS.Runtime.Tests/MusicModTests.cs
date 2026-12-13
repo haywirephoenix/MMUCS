@@ -205,4 +205,32 @@ public class MusicModTests
             Assert.True(sound.FrameCount > 0);
         }
     }
+
+    [Fact]
+    public void AModsTrackDecodesTheSameFromAnywhereInItWholeOrInParts()
+    {
+        if (Game == null || MusicMods.Folder(Game) is not { } folder || !Directory.Exists(folder)) return;
+        // The longest file: decoded whole, it's done in parts at once; a short stretch is one part from the frame holding its start.
+        var file = MusicMods.Load(Game).Tracks.Values.Select(t => t.File).Where(File.Exists).Distinct().MaxBy(f => new FileInfo(f).Length);
+        if (file == null) return;
+        var flac = Flac.Open(file);
+        var memory = Flac.Parse(File.ReadAllBytes(file));
+        int bpf = flac.Channels * 2;
+        long total = flac.TotalFrames;
+        var whole = new byte[total * bpf];
+        Assert.Equal(total, flac.Decode16(0, total, whole));
+        foreach (long first in new[] { 0L, 1, 4095, 4096, 4097, total / 3, total / 2 + 12345, total - 5000 })
+        {
+            long count = Math.Min(20000, total - first);
+            var expected = whole.AsSpan((int)(first * bpf), (int)(count * bpf));
+            foreach (var source in new[] { flac, memory })
+            {
+                var part = new byte[count * bpf + 3];
+                Assert.Equal(count, source.Decode16(first, count, part, 3));
+                Assert.True(part.AsSpan(3).SequenceEqual(expected), $"{Path.GetFileName(file)} from {first}");
+            }
+        }
+        // Past the end: only what's there.
+        Assert.Equal(100, flac.Decode16(total - 100, 1000, new byte[1000 * bpf]));
+    }
 }
