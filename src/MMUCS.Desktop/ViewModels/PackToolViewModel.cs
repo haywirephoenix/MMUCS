@@ -47,14 +47,14 @@ public sealed partial class PackToolViewModel : ObservableObject
     public ObservableCollection<LevelLine> Lines { get; } = [];
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CanPack), nameof(CanUnpack), nameof(CanRescale))]
+    [NotifyPropertyChangedFor(nameof(CanPack), nameof(CanUnpack), nameof(CanRescale), nameof(Rebuilds), nameof(RescaleAction))]
     public partial PackModRow Selected { get; set; }
 
     /// <summary>The scales the selected mod can be copied at: none unless it's hi-res at 4 or more.</summary>
     [ObservableProperty] public partial IReadOnlyList<ScaleChoice> RescaleScales { get; set; } = [];
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CanRescale))]
+    [NotifyPropertyChangedFor(nameof(CanRescale), nameof(Rebuilds), nameof(RescaleAction))]
     public partial ScaleChoice RescaleScale { get; set; }
 
     /// <summary>The copy's name in the Mods view.</summary>
@@ -62,9 +62,12 @@ public sealed partial class PackToolViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(CanRescale))]
     public partial string RescaleName { get; set; }
 
-    /// <summary>The copy's folder in _mods (a name, not a path): one that isn't there yet, or is empty.</summary>
+    /// <summary>
+    /// The copy's folder in _mods (a name, not a path): one that isn't there yet, is empty, or holds a copy at the scale
+    /// already, made again (<see cref="Rebuilds"/>).
+    /// </summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CanRescale))]
+    [NotifyPropertyChangedFor(nameof(CanRescale), nameof(Rebuilds), nameof(RescaleAction))]
     public partial string RescaleFolder { get; set; }
 
     /// <summary>Whether the original is turned off once the copy is made (both on, the first by folder name wins).</summary>
@@ -84,11 +87,19 @@ public sealed partial class PackToolViewModel : ObservableObject
     {
         if (Selected is not { } row || value == null) return;
         // Named for the scale: "Upscaled Actors [BYOF]" ×2 is "Upscaled Actors [BYOF] ×2", in UpscaledActors_2x.
-        RescaleName = $"{row.Mod.Name} ×{value.Scale}";
         RescaleFolder = $"{Path.GetFileName(row.Mod.Folder.TrimEnd(Path.DirectorySeparatorChar))}_{value.Scale}x";
+        // A copy made already keeps its name when it's made again.
+        RescaleName = Rebuilds && Mods.FirstOrDefault(r => SameFolder(r.Mod.Folder, RescaleDestination)) is { } copy
+            ? copy.Mod.Name : $"{row.Mod.Name} ×{value.Scale}";
     }
 
-    /// <summary>The folder the copy goes into, or null while the folder name isn't one (empty, a path, or a folder with things in it).</summary>
+    private static bool SameFolder(string a, string b) =>
+        Path.GetFullPath(a).TrimEnd(Path.DirectorySeparatorChar) == Path.GetFullPath(b).TrimEnd(Path.DirectorySeparatorChar);
+
+    /// <summary>
+    /// The folder the copy goes into, or null while the folder name isn't one (empty, a path, or a folder with things in it
+    /// that isn't a copy at the scale: <see cref="ModPacker.IsCopyAt"/>).
+    /// </summary>
     public string RescaleDestination
     {
         get
@@ -96,9 +107,17 @@ public sealed partial class PackToolViewModel : ObservableObject
             if (Selected is not { } row || string.IsNullOrWhiteSpace(RescaleFolder) || RescaleFolder.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
                 RescaleFolder.Trim() is "." or "..") return null;
             string dest = Path.Combine(Path.GetDirectoryName(row.Mod.Folder.TrimEnd(Path.DirectorySeparatorChar))!, RescaleFolder.Trim());
-            return Directory.Exists(dest) && Directory.EnumerateFileSystemEntries(dest).Any() ? null : dest;
+            return !Taken(dest) || RescaleScale != null && ModPacker.IsCopyAt(row.Mod.Folder, dest, RescaleScale.Scale) ? dest : null;
         }
     }
+
+    private static bool Taken(string dest) => Directory.Exists(dest) && Directory.EnumerateFileSystemEntries(dest).Any();
+
+    /// <summary>Whether the copy is there already, so it's made again in its place (<see cref="ModPacker.RebuildCopy"/>).</summary>
+    public bool Rebuilds => RescaleDestination is { } dest && Taken(dest);
+
+    /// <summary>The button's words: "Make copy", or "Rebuild copy" when it's there already.</summary>
+    public string RescaleAction => Rebuilds ? "Rebuild copy" : "Make copy";
 
     public bool CanRescale => _parent.IsIdle && Selected != null && RescaleScale != null && !string.IsNullOrWhiteSpace(RescaleName) && RescaleDestination != null;
 
@@ -112,6 +131,8 @@ public sealed partial class PackToolViewModel : ObservableObject
         OnPropertyChanged(nameof(CanPack));
         OnPropertyChanged(nameof(CanUnpack));
         OnPropertyChanged(nameof(CanRescale));
+        OnPropertyChanged(nameof(Rebuilds));
+        OnPropertyChanged(nameof(RescaleAction));
     }
 
     /// <summary>Another tool packed a mod: the list is made again the next time the tool is shown.</summary>
@@ -161,8 +182,9 @@ public sealed partial class PackToolViewModel : ObservableObject
     private static string Megabytes(long bytes) => $"{bytes / (1024.0 * 1024):N0} MB";
 
     /// <summary>
-    /// Copies the selected mod at <see cref="RescaleScale"/> into <see cref="RescaleDestination"/>, then turns the original
-    /// off when asked. A copy cancelled or failed part way is taken away again (its folder was empty or not there).
+    /// Copies the selected mod at <see cref="RescaleScale"/> into <see cref="RescaleDestination"/>, or makes the copy there
+    /// again (<see cref="Rebuilds"/>), then turns the original off when asked. A copy cancelled or failed part way is taken
+    /// away again (its folder was empty or not there); a rebuild's is, and the copy there is as it was.
     /// </summary>
     [RelayCommand]
     public async Task RescaleAsync()
@@ -171,27 +193,35 @@ public sealed partial class PackToolViewModel : ObservableObject
         var mod = Selected.Mod;
         int scale = RescaleScale.Scale;
         string dest = RescaleDestination, name = RescaleName.Trim();
-        bool turnOff = TurnOffOriginal;
+        bool turnOff = TurnOffOriginal, rebuild = Rebuilds;
         using var cts = _parent.Begin();
-        var progress = new Progress<(int Done, int Total)>(p => _parent.Report(p.Done, p.Total, $"Copying {mod.Name} at ×{scale}"));
+        var progress = new Progress<(int Done, int Total)>(p => _parent.Report(p.Done, p.Total, $"{(rebuild ? "Rebuilding" : "Copying")} {mod.Name} at ×{scale}"));
         Lines.Clear();
         var started = DateTime.UtcNow;
         try
         {
-            var result = await Task.Run(() => ModPacker.RescaleMod(mod.Folder, dest, scale, name, progress, cts.Token), cts.Token);
+            var result = await Task.Run(() => rebuild ? ModPacker.RebuildCopy(mod.Folder, dest, scale, name, progress, cts.Token)
+                : ModPacker.RescaleMod(mod.Folder, dest, scale, name, progress, cts.Token), cts.Token);
             if (turnOff) ModRepository.SetEnabled(mod.Folder, false);
             Services.ModsChanged.Raise(_gameFile);
             double seconds = (DateTime.UtcNow - started).TotalSeconds;
-            Summary = $"Copied {mod.Name} at ×{scale} as {name} ({Path.GetFileName(dest)}) in {seconds:N0} s: its {result.Images:N0} images in {result.Folders} folder{S(result.Folders)}, " +
+            Summary = $"{(rebuild ? "Rebuilt the copy of" : "Copied")} {mod.Name} at ×{scale} as {name} ({Path.GetFileName(dest)}) in {seconds:N0} s: its {result.Images:N0} images in {result.Folders} folder{S(result.Folders)}, " +
                       $"{Megabytes(result.BytesBefore)} became {Megabytes(result.BytesAfter)}." + (turnOff ? $" {mod.Name} is off." : "") +
                       (result.Problems.Count > 0 ? $" {result.Problems.Count} folder{S(result.Problems.Count)} had problems:" : "");
             foreach (string p in result.Problems) Lines.Add(new LevelLine(ModCheck.Level.Warning, p));
         }
         catch (Exception ex) when (ex is OperationCanceledException or IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException)
         {
-            try { if (Directory.Exists(dest)) Directory.Delete(dest, recursive: true); }
-            catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException) { }
-            Summary = ex is OperationCanceledException ? "Cancelled: the copy was taken away again, and the mod is as it was." : $"The copy wasn't made ({ex.Message}); the mod is as it was.";
+            if (!rebuild) // RebuildCopy takes its own part-made copy away
+                try { if (Directory.Exists(dest)) Directory.Delete(dest, recursive: true); }
+                catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException) { }
+            Summary = (ex is OperationCanceledException, rebuild) switch
+            {
+                (true, false) => "Cancelled: the copy was taken away again, and the mod is as it was.",
+                (true, true) => "Cancelled: the copy and the mod are as they were.",
+                (false, false) => $"The copy wasn't made ({ex.Message}); the mod is as it was.",
+                (false, true) => $"The copy wasn't made again ({ex.Message}); it and the mod are as they were.",
+            };
         }
         finally { _parent.End(); }
         await RefreshAsync();

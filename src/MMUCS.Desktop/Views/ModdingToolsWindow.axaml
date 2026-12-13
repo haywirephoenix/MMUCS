@@ -284,7 +284,7 @@
       </StackPanel>
       <StackPanel Grid.Row="2" Spacing="6" Margin="0,0,0,10" IsVisible="{Binding Pack.HasLowerScales}">
         <TextBlock Classes="hint"
-                   Text="A copy at a lower scale, for smaller screens: every picture halved as the game halves a far-away actor's, into a new mod beside this one (2× of a 4× mod is a quarter of the pixels, read four times faster, and enough for a 1080p screen). This mod is only read." />
+                   Text="A copy at a lower scale, for smaller screens: every picture halved as the game halves a far-away actor's, into a new mod beside this one (2× of a 4× mod is a quarter of the pixels, read four times faster, and enough for a 1080p screen). This mod is only read. When the copy is there already, Rebuild copy makes it again in its place (after this mod changes, or to take in a newer MMUCS's fixes), keeping its name and whether it's on." />
         <StackPanel Orientation="Horizontal" Spacing="8">
           <TextBlock Text="Copy at" VerticalAlignment="Center" />
           <ComboBox ItemsSource="{Binding Pack.RescaleScales}" SelectedItem="{Binding Pack.RescaleScale}" IsEnabled="{Binding IsIdle}" MinWidth="70" />
@@ -295,7 +295,7 @@
         </StackPanel>
         <StackPanel Orientation="Horizontal" Spacing="8">
           <CheckBox Content="Turn this mod off once the copy is made" IsChecked="{Binding Pack.TurnOffOriginal}" IsEnabled="{Binding IsIdle}" />
-          <Button Content="Make copy" Command="{Binding Pack.RescaleCommand}" IsEnabled="{Binding Pack.CanRescale}" MinWidth="90" />
+          <Button Content="{Binding Pack.RescaleAction}" Command="{Binding Pack.RescaleCommand}" IsEnabled="{Binding Pack.CanRescale}" MinWidth="90" />
         </StackPanel>
       </StackPanel>
       <StackPanel Grid.Row="3" Spacing="4" Margin="0,0,0,8">
