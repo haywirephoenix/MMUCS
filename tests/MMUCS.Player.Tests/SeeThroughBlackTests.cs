@@ -80,18 +80,18 @@ public class SeeThroughBlackTests : IDisposable
     public void An_old_pack_with_see_through_black_is_flagged_and_taken_out_as_it_is_packed_again()
     {
         if (Game == null) return;
-        var check = new SeeThroughBlack(Root.Value);
+        var check = new ExportFixes(Root.Value);
         string folder = OldPack(_dir, seeThroughBlack: true);
-        var found = check.Check(folder, ModPack.Open(Path.Combine(folder, ModPack.FileName)))!;
+        var found = check.Black.Check(folder, ModPack.Open(Path.Combine(folder, ModPack.FileName)))!;
         Assert.True(found.MadeSeeThrough);
         Assert.Equal(found.Black, found.Gaps);
-        Assert.True(ModPacker.NeedsBlackCheck(folder, check));
+        Assert.True(ModPacker.NeedsCheck(folder, check));
         Assert.Equal(1, ModPacker.State(_dir, check).Unchecked);
         // Without the game to check by, it's neither flagged nor touched.
         Assert.Equal(0, ModPacker.State(_dir).Unchecked);
         Assert.Equal(0, ModPacker.PackMod(_dir, 2).Folders);
 
-        var result = ModPacker.PackMod(_dir, 2, check: check);
+        var result = ModPacker.PackMod(_dir, 2, fixes: check);
 
         Assert.Single(result.Removed);
         Assert.Contains("akos_02C2EA73", result.Removed[0]);
@@ -100,35 +100,36 @@ public class SeeThroughBlackTests : IDisposable
     }
 
     [Fact]
-    public void An_old_pack_without_the_gaps_is_kept_and_made_version_3()
+    public void An_old_pack_without_the_gaps_is_kept_and_made_the_current_version()
     {
         if (Game == null) return;
-        var check = new SeeThroughBlack(Root.Value);
+        var check = new ExportFixes(Root.Value);
         string folder = OldPack(_dir, seeThroughBlack: false);
         string packFile = Path.Combine(folder, ModPack.FileName);
         var before = ModPack.StoredPixels(ModPack.Open(packFile).Entries[0]);
-        Assert.False(check.Check(folder, ModPack.Open(packFile))!.MadeSeeThrough);
+        Assert.False(check.Black.Check(folder, ModPack.Open(packFile))!.MadeSeeThrough);
         Assert.Equal(1, ModPacker.State(_dir, check).Unchecked);
 
-        var result = ModPacker.PackMod(_dir, 2, check: check);
+        var result = ModPacker.PackMod(_dir, 2, fixes: check);
 
         Assert.Empty(result.Removed);
         var after = ModPack.Open(packFile);
         Assert.True(after.BlackChecked);
+        Assert.Equal(ModPack.Version, after.FileVersion);
         Assert.Equal(before, ModPack.StoredPixels(after.Entries[0]));
         Assert.Equal(0, ModPacker.State(_dir, check).Unchecked);
-        Assert.Equal(0, ModPacker.PackMod(_dir, 2, check: check).Folders); // nothing left to do
+        Assert.Equal(0, ModPacker.PackMod(_dir, 2, fixes: check).Folders); // nothing left to do
     }
 
     [Fact]
     public void A_cel_upscaled_again_beside_an_old_pack_with_the_gaps_is_packed_without_the_old_images()
     {
         if (Game == null) return;
-        var check = new SeeThroughBlack(Root.Value);
+        var check = new ExportFixes(Root.Value);
         string folder = OldPack(_dir, seeThroughBlack: true);
         WritePng(Path.Combine(folder, "cel_001.png"), Cel(seeThroughBlack: false)); // the new art (its name aside)
 
-        var result = ModPacker.PackMod(_dir, 2, check: check);
+        var result = ModPacker.PackMod(_dir, 2, fixes: check);
 
         Assert.Single(result.Removed);
         var pack = ModPack.Open(Path.Combine(folder, ModPack.FileName));
@@ -140,7 +141,7 @@ public class SeeThroughBlackTests : IDisposable
     public void A_lower_scale_copy_leaves_out_a_costume_made_with_see_through_black()
     {
         if (Game == null) return;
-        var check = new SeeThroughBlack(Root.Value);
+        var check = new ExportFixes(Root.Value);
         string mod = Path.Combine(_dir, "Actors");
         Directory.CreateDirectory(mod);
         File.WriteAllText(Path.Combine(mod, "mod.json"), "{ \"scale\": 4 }");
@@ -158,7 +159,7 @@ public class SeeThroughBlackTests : IDisposable
         File.Move(packFile + ".v2", packFile, overwrite: true);
 
         var unchecked_ = ModPacker.RescaleMod(mod, Path.Combine(_dir, "Unchecked_2x"), 2, "x");
-        var copy = ModPacker.RescaleMod(mod, Path.Combine(_dir, "Actors_2x"), 2, "Actors ×2", check: check);
+        var copy = ModPacker.RescaleMod(mod, Path.Combine(_dir, "Actors_2x"), 2, "Actors ×2", fixes: check);
 
         // Without a check it's copied, and stays unchecked; with one, it's left out.
         Assert.Empty(unchecked_.Removed);
@@ -186,9 +187,9 @@ public class SeeThroughBlackTests : IDisposable
             File.Move(packFile + ".v2", packFile, overwrite: true);
         }
 
-        Assert.True(ModUpscaler.MadeSeeThrough(stale, job));
+        Assert.True(ModUpscaler.MadeFromOldExport(stale, job));
         Assert.False(ModUpscaler.IsDone(stale, job));
-        Assert.False(ModUpscaler.MadeSeeThrough(good, job));
+        Assert.False(ModUpscaler.MadeFromOldExport(good, job));
         Assert.True(ModUpscaler.IsDone(good, job));
     }
 }
