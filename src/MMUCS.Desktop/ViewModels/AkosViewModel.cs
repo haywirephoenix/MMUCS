@@ -12,6 +12,7 @@ using MMUCS.Core.Imaging;
 using MMUCS.Core.Scumm;
 using MMUCS.Desktop.Controls;
 using MMUCS.Desktop.Rendering;
+using MMUCS.Player.Rooms;
 using SkiaSharp;
 
 namespace MMUCS.Desktop.ViewModels;
@@ -50,6 +51,9 @@ public sealed partial class AkosViewModel : ObservableObject
     [ObservableProperty] public partial CelItem SelectedCel { get; set; }
     [ObservableProperty] public partial SKImage DataImage { get; set; }
     [ObservableProperty] public partial SKImage RawImage { get; set; }
+
+    /// <summary>The shown cel's or frame's hi-res mod cels, drawn at their resolution in its place (<see cref="HiResOf"/>); null without.</summary>
+    [ObservableProperty] public partial CelHiRes HiRes { get; set; }
     [ObservableProperty] public partial SKImage PaletteImage { get; set; }
     [ObservableProperty] public partial ScummColor[] PaletteColors { get; set; }
     [ObservableProperty] public partial string CelInfo { get; set; }
@@ -211,7 +215,7 @@ public sealed partial class AkosViewModel : ObservableObject
         Info  = "";
         Cels.Clear();
         Chores.Clear();
-        DataImage = RawImage = null;
+        DataImage = RawImage = null; HiRes = null;
 
         try
         {
@@ -402,11 +406,41 @@ public sealed partial class AkosViewModel : ObservableObject
         }
 
         var surface = AkosFrames.ComposeSurface(akos, frame, bounds);
-        if (surface == null) { DataImage = RawImage = null; CelInfo = $"{label}\n(nothing drawn)"; return; }
+        if (surface == null) { DataImage = RawImage = null; HiRes = null; CelInfo = $"{label}\n(nothing drawn)"; return; }
         DataImage = IndexedRenderer.CreateDataImage(surface, akos)?.ToSkImage();
         RawImage = IndexedRenderer.CreateImage(surface, akos)?.ToSkImage();
+        var (l, t, _, _) = bounds ?? frame.Bounds;
+        HiRes = HiResOf(akos, frame, l, t);
         CelInfo = $"{label}  —  {surface.Width} × {surface.Height} px\n" +
                   string.Join("\n", frame.Cels.Select(c => $"cel {c.Cel}  at {c.X},{c.Y}  {c.Width}×{c.Height}"));
+    }
+
+    /// <summary>
+    /// <paramref name="frame"/>'s hi-res mod cels as the game window draws them, at full size and in the costume's colours, over
+    /// its picture as <see cref="AkosFrames.ComposeSurface"/> lays it out with its top-left at <paramref name="left"/>,<paramref name="top"/>
+    /// (frame pixels); null when it has none, or one won't decode.
+    /// </summary>
+    public static CelHiRes HiResOf(AkosData akos, AkosFrame frame, int left, int top)
+    {
+        if (akos?.ModCels == null || frame is not { IsEmpty: false }) return null;
+        try
+        {
+            lock (akos)
+            {
+                var plan = AkosFrames.HiResPlan(akos, frame, 255, false);
+                if (plan == null) return null;
+                var holed = AkosFrames.Render(akos, frame, out int ox, out int oy, hiRes: true);
+                if (holed == null || HiResActor.Build(plan, holed.Width, holed.Height, ox, oy) is not { } layer) return null;
+                bool empty = holed.Data.AsSpan(0, holed.Width * holed.Height * 4).IndexOfAnyExcept((byte)0) < 0;
+                // The picture's (0,0) is the frame's (-ox,-oy).
+                return new CelHiRes(empty ? null : holed.ToSkImage(), layer, SKRect.Create(-ox - left, -oy - top, holed.Width, holed.Height));
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Log.Warn($"Costume hi-res cels: {ex.Message}");
+            return null;
+        }
     }
 
     private void SelectCel(int index)
@@ -427,7 +461,7 @@ public sealed partial class AkosViewModel : ObservableObject
     {
         var akos = Akos;
         var cel = SelectedCel;
-        if (akos == null || cel == null) { DataImage = RawImage = null; CelInfo = null; return; }
+        if (akos == null || cel == null) { DataImage = RawImage = null; HiRes = null; CelInfo = null; return; }
 
         _cts?.Cancel();
         _cts = new CancellationTokenSource();
@@ -451,6 +485,9 @@ public sealed partial class AkosViewModel : ObservableObject
 
             DataImage = result.ShaderDataImage?.ToSkImage();
             RawImage = result.RawUnshadedImage?.ToSkImage();
+            // A hi-res mod cel shown on its own: a frame of it alone at the image's corner.
+            HiRes = akos.ModCels?.GetValueOrDefault(cel.Index) is { HiRes: not null } mod
+                ? HiResOf(akos, new AkosFrame { Cels = { new AkosPlacedCel(cel.Index, 0, 0, mod.Surface.Width, mod.Surface.Height) } }, 0, 0) : null;
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) { Log.Error($"Cel decode failed: {ex.Message}"); }

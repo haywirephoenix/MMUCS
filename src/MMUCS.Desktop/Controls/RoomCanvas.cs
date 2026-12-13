@@ -15,14 +15,21 @@ namespace MMUCS.Desktop.Controls;
 /// costumed actor that stands there, with its top-left corner in room coordinates.
 /// </summary>
 /// <summary>A costume frame being played elsewhere (the Costume viewer), drawn in place of <paramref name="Target"/>'s costume.</summary>
-public sealed record LiveCostume(RoomObject Target, SKImage Image, int X, int Y, float Scale = 1, int ZPlane = 0);
+public sealed record LiveCostume(RoomObject Target, SKImage Image, int X, int Y, float Scale = 1, int ZPlane = 0, CostumeHiRes HiRes = null);
+
+/// <summary>
+/// A costume frame's hi-res mod cels, drawn at their resolution as the game window draws them: <paramref name="Image"/> is the
+/// frame's picture with holes where they cover (null when they cover it whole), <paramref name="Layer"/> the cels over it.
+/// The frame's whole picture (the cels brought down to game pixels) stays the layer's, for picking and sizing.
+/// </summary>
+public sealed record CostumeHiRes(SKImage Image, HiResActor Layer);
 
 /// <param name="CostumeDepth">The actor's y before elevation (<see cref="MMUCS.Core.Scumm.RoomActor.SortY"/>): SCUMM draws actors in order of it, lowest first.</param>
 /// <param name="CostumeActor">The actor number, which breaks ties in that order.</param>
 /// <param name="CostumeScale">The actor's scale as a factor; <see cref="CostumeX"/>/<see cref="CostumeY"/> are the scaled image's corner.</param>
 public sealed record RoomObjectLayer(RoomObject Object, SKImage Image, SKImage CostumeImage = null, int CostumeX = 0, int CostumeY = 0,
     bool IsActorOnly = false, int CostumeDepth = 0, int CostumeActor = 0, float CostumeScale = 1, int CostumeZPlane = 0,
-    int? ImageX = null, int? ImageY = null, HiResImage HiRes = null)
+    int? ImageX = null, int? ImageY = null, HiResImage HiRes = null, CostumeHiRes CostumeHiRes = null)
 {
     // HiRes: a hi-res mod's picture drawn in place of Image, which stays the game's for picking and sizing.
     /// <summary>Where the image goes in the room: the object's place, unless a mod's image says otherwise.</summary>
@@ -759,16 +766,16 @@ public sealed class RoomCanvas : SkiaViewport
                         // The playing frame, in its actor's place in the order; shown even when its entry is
                         // hidden: it was asked for from the Costume viewer.
                         if (_live.Image != null)
-                            actors.Add(new SceneActor(_live.Image, _live.X, _live.Y, _live.Scale, _live.ZPlane, layer.CostumeDepth, layer.CostumeActor));
+                            actors.Add(Actor(_live.Image, _live.HiRes, _live.X, _live.Y, _live.Scale, _live.ZPlane, layer.CostumeDepth, layer.CostumeActor));
                         liveDrawn = true;
                         continue;
                     }
                     if (_visible == null || !_visible.Contains(layer.Object)) continue;
-                    actors.Add(new SceneActor(layer.CostumeImage, layer.CostumeX, layer.CostumeY, layer.CostumeScale, layer.CostumeZPlane, layer.CostumeDepth, layer.CostumeActor));
+                    actors.Add(Actor(layer.CostumeImage, layer.CostumeHiRes, layer.CostumeX, layer.CostumeY, layer.CostumeScale, layer.CostumeZPlane, layer.CostumeDepth, layer.CostumeActor));
                 }
                 // A costume whose usual frame draws nothing has no place in the order: on top.
                 if (!liveDrawn && _live?.Image != null)
-                    actors.Add(new SceneActor(_live.Image, _live.X, _live.Y, _live.Scale, _live.ZPlane, int.MaxValue, int.MaxValue));
+                    actors.Add(Actor(_live.Image, _live.HiRes, _live.X, _live.Y, _live.Scale, _live.ZPlane, int.MaxValue, int.MaxValue));
             }
             return new RoomScene
             {
@@ -778,6 +785,11 @@ public sealed class RoomCanvas : SkiaViewport
                 Objects = objects, Actors = actors, ZMasks = _zMasks ?? [],
             };
         }
+
+        /// <summary>A frame as a scene actor: with hi-res cels, its picture with their holes and their layer over it; else its picture.</summary>
+        private static SceneActor Actor(SKImage image, CostumeHiRes hiRes, int x, int y, float scale, int zPlane, int depth, int actor) =>
+            hiRes == null ? new SceneActor(image, x, y, scale, zPlane, depth, actor)
+                : new SceneActor(hiRes.Image, x, y, scale, zPlane, depth, actor, HiRes: hiRes.Layer);
 
         /// <summary>The z-planes, tinted, between the scene and the actors: what each plane hides shows through the actors' cut-outs.</summary>
         private void DrawPlanes(SKCanvas canvas)

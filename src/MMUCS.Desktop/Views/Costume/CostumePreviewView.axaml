@@ -31,6 +31,7 @@
         <c:CelCanvas x:Name="Canvas"
                      DataImage="{Binding DataImage}"
                      RawImage="{Binding RawImage}"
+                     HiRes="{Binding HiRes}"
                      PaletteImage="{Binding PaletteImage}"
                      Mode="{Binding Mode}"
                      AlphaEnabled="{Binding AlphaEnabled}"

@@ -903,14 +903,14 @@ public sealed partial class RoomViewModel : ObservableObject
         }
 
         var set = new ImageSet();
-        var redrawn = new Dictionary<RoomObject, (SKImage Image, int X, int Y)>();
+        var redrawn = new Dictionary<RoomObject, (SKImage Image, int X, int Y, CostumeHiRes HiRes)>();
         foreach (var (actor, target) in _actorTargets)
         {
             if (!ReferenceEquals(actor.Akos, akos) || !actor.CanDraw) continue;
             try
             {
-                if (ModdedFrame(actor, modded, CancellationToken.None) is var (image, fx, fy))
-                    redrawn[target] = (set.Add(image.ToSkImage()), fx, fy);
+                if (ModdedFrame(actor, modded, CancellationToken.None) is var (image, fx, fy, holed, layer))
+                    redrawn[target] = (set.Add(image.ToSkImage()), fx, fy, HiResOf(set, holed, layer));
             }
             catch (Exception ex) { Log.Warn($"Costume {actor.Costume}: {ex.Message}"); }
         }
@@ -921,7 +921,7 @@ public sealed partial class RoomViewModel : ObservableObject
         }
 
         ObjectLayers = [.. ObjectLayers.Select(l => l.CostumeImage != null && redrawn.TryGetValue(l.Object, out var r)
-            ? l with { CostumeImage = r.Image, CostumeX = r.X, CostumeY = r.Y } : l)];
+            ? l with { CostumeImage = r.Image, CostumeX = r.X, CostumeY = r.Y, CostumeHiRes = r.HiRes } : l)];
         ReplaceImages(ref _editImages, set);
     }
 
@@ -1024,7 +1024,8 @@ public sealed partial class RoomViewModel : ObservableObject
         }
         try
         {
-            RgbaImage rgba;
+            RgbaImage rgba, holed = null;
+            HiResActor layer = null;
             int ox, oy;
             // The room's own parse of the costume; the next reload puts it back in the room's palette.
             // With the mods' cels when they're shown: the Costume viewer composes its frames from the costume with them.
@@ -1038,9 +1039,10 @@ public sealed partial class RoomViewModel : ObservableObject
                 }
                 // Scaled as the engine scales it, so it's drawn at full size.
                 rgba = AkosFrames.RenderScaled(data, frame, actor.Scale, out ox, out oy, mirror: actor.Mirrored);
+                if (rgba != null) (holed, layer) = HiResLayer(data, frame, actor.Scale, actor.Mirrored, rgba.Width, rgba.Height, ox, oy, CancellationToken.None);
             }
             var set = new ImageSet();
-            LiveCostume = new LiveCostume(placed.Value, set.Add(rgba?.ToSkImage()), actor.X - ox, actor.DrawY - oy, 1, actor.ZPlane);
+            LiveCostume = new LiveCostume(placed.Value, set.Add(rgba?.ToSkImage()), actor.X - ox, actor.DrawY - oy, 1, actor.ZPlane, HiResOf(set, holed, layer));
             ReplaceImages(ref _liveImages, set);
         }
         catch (Exception ex)
@@ -1299,10 +1301,10 @@ public sealed partial class RoomViewModel : ObservableObject
     public void ShowOnly(IReadOnlyList<RoomObjectItem> items) => SetVisibility(o => items.Contains(o), byToggle: true);
 
     /// <summary>Renders the actors' frames, each in the palette the game shows its costume in, keyed by where they're shown.</summary>
-    private Dictionary<RoomObject, (SKImage Image, int X, int Y, int Depth, int Actor, float Scale, int ZPlane)> RenderActors(
+    private Dictionary<RoomObject, (SKImage Image, int X, int Y, int Depth, int Actor, float Scale, int ZPlane, CostumeHiRes HiRes)> RenderActors(
         Dictionary<RoomActor, RoomObject> targets, ImageSet images, bool useMods, CancellationToken token)
     {
-        var result = new Dictionary<RoomObject, (SKImage, int, int, int, int, float, int)>();
+        var result = new Dictionary<RoomObject, (SKImage, int, int, int, int, float, int, CostumeHiRes)>();
         foreach (var (actor, target) in targets)
         {
             if (token.IsCancellationRequested)
@@ -1315,7 +1317,7 @@ public sealed partial class RoomViewModel : ObservableObject
             // gunner pieces), in the costume's default palette.
             var frame = ModdedCostume(actor.Akos, useMods) is { } modded && actor.CanDraw
                 ? ModdedFrame(actor, modded, token)
-                : RoomSceneBuilder.ActorFrame(actor, token);
+                : RoomSceneBuilder.ActorFrame(actor, token) is var (gi, gx, gy) ? (gi, gx, gy, null, null) : null;
             lock (actor.Data)
             {
                 if (ReferenceEquals(_livePalette.Item1, actor.Data))
@@ -1325,22 +1327,50 @@ public sealed partial class RoomViewModel : ObservableObject
             }
             if (frame is { } f)
             {
-                result[target] = (images.Add(f.Image.ToSkImage()), f.X, f.Y, actor.SortY, actor.Actor, 1f, actor.ZPlane);
+                result[target] = (images.Add(f.Image.ToSkImage()), f.X, f.Y, actor.SortY, actor.Actor, 1f, actor.ZPlane, HiResOf(images, f.Holed, f.HiRes));
             }
         }
         return result;
     }
 
-    /// <summary>A placed costume's frame drawn with the mods' cels, each moved by its offset; as <see cref="RoomSceneBuilder.ActorFrame"/>.</summary>
-    private static (RgbaImage Image, int X, int Y)? ModdedFrame(RoomActor actor, AkosData modded, CancellationToken token)
+    /// <summary>
+    /// A placed costume's frame drawn with the mods' cels, each moved by its offset; as <see cref="RoomSceneBuilder.ActorFrame"/>.
+    /// With hi-res cels in it, also its picture with their holes and their layer (<see cref="HiResLayer"/>).
+    /// </summary>
+    private static (RgbaImage Image, int X, int Y, RgbaImage Holed, HiResActor HiRes)? ModdedFrame(RoomActor actor, AkosData modded, CancellationToken token)
     {
         lock (modded)
         {
             AkosParser.UpdatePaletteOnly(modded, actor.Akos, modded.DefaultPaletteIndex);
-            var rgba = AkosFrames.RenderScaled(modded, AkosFrames.WithModCels(modded, actor.Frame), actor.Scale, out int ox, out int oy, actor.Mirrored, token: token);
-            return rgba == null ? null : (rgba, actor.X - ox, actor.DrawY - oy);
+            var frame = AkosFrames.WithModCels(modded, actor.Frame);
+            var rgba = AkosFrames.RenderScaled(modded, frame, actor.Scale, out int ox, out int oy, actor.Mirrored, token: token);
+            if (rgba == null) return null;
+            var (holed, layer) = HiResLayer(modded, frame, actor.Scale, actor.Mirrored, rgba.Width, rgba.Height, ox, oy, token);
+            return (rgba, actor.X - ox, actor.DrawY - oy, holed, layer);
         }
     }
+
+    /// <summary>
+    /// The hi-res mod cels of <paramref name="frame"/> (drawn at <paramref name="scale"/>, as its picture of
+    /// <paramref name="width"/>×<paramref name="height"/> with the origin at <paramref name="originX"/>,<paramref name="originY"/>
+    /// was): that picture with holes where they cover, and their layer over it, as the game window draws them, in the
+    /// costume's own colours; default when it has none, or one won't decode. Called with <paramref name="data"/> locked and
+    /// its palette set.
+    /// </summary>
+    private static (RgbaImage Holed, HiResActor Layer) HiResLayer(AkosData data, AkosFrame frame, int scale, bool mirrored,
+        int width, int height, int originX, int originY, CancellationToken token)
+    {
+        if (data.ModCels == null) return default;
+        var plan = AkosFrames.HiResPlan(data, frame, scale, mirrored, token: token);
+        if (plan == null) return default;
+        var holed = AkosFrames.RenderScaled(data, frame, scale, out int hx, out int hy, mirrored, hiRes: true, token: token);
+        if (holed == null || holed.Width != width || holed.Height != height || hx != originX || hy != originY) return default;
+        return HiResActor.Build(plan, width, height, originX, originY, scale) is { } layer ? (holed, layer) : default;
+    }
+
+    /// <summary>A frame's hi-res cels for the canvas (its holed picture added to <paramref name="set"/>; none when they cover it whole), or null without.</summary>
+    private static CostumeHiRes HiResOf(ImageSet set, RgbaImage holed, HiResActor layer) =>
+        layer == null ? null : new CostumeHiRes(IsFullyTransparent(holed) ? null : set.Add(holed.ToSkImage()), layer);
 
     /// <summary>
     /// Loads the room's images. On a room switch (<paramref name="gameFirst"/>) with mod images shown and a mod for
@@ -1455,7 +1485,7 @@ public sealed partial class RoomViewModel : ObservableObject
                 }
                 costumes.TryGetValue(obj, out var costume);
                 layers.Add(new RoomObjectLayer(obj, image, costume.Image, costume.X, costume.Y, CostumeDepth: costume.Depth, CostumeActor: costume.Actor, CostumeScale: costume.Scale == 0 ? 1 : costume.Scale, CostumeZPlane: costume.ZPlane,
-                    ImageX: imageX, ImageY: imageY, HiRes: hiRes));
+                    ImageX: imageX, ImageY: imageY, HiRes: hiRes, CostumeHiRes: costume.HiRes));
                 if (!skip)
                 {
                     hasImage[obj] = rgba != null && !IsFullyTransparent(rgba);
@@ -1471,7 +1501,7 @@ public sealed partial class RoomViewModel : ObservableObject
             {
                 if (costumes.TryGetValue(item.Object, out var c))
                 {
-                    layers.Add(new RoomObjectLayer(item.Object, null, c.Image, c.X, c.Y, IsActorOnly: true, CostumeDepth: c.Depth, CostumeActor: c.Actor, CostumeScale: c.Scale, CostumeZPlane: c.ZPlane));
+                    layers.Add(new RoomObjectLayer(item.Object, null, c.Image, c.X, c.Y, IsActorOnly: true, CostumeDepth: c.Depth, CostumeActor: c.Actor, CostumeScale: c.Scale, CostumeZPlane: c.ZPlane, CostumeHiRes: c.HiRes));
                 }
             }
 
