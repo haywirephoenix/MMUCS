@@ -23,8 +23,9 @@ public static partial class ModPacker
 
     /// <summary>
     /// What packing or unpacking a mod did: folders done, images, bytes before and after, and what was left as it was; and
-    /// the costume folders whose older pack was taken out or left out of a copy (<see cref="SeeThroughBlack"/>), each with
-    /// what was found ("29,837 of 31,242 black game pixels see-through").
+    /// what of an older pack was taken out or left out of a copy, made from an export before one of its fixes
+    /// (<see cref="ExportFixes"/>): a costume folder with what was found ("29,837 of 31,242 black game pixels see-through"),
+    /// an object image with its palettes ("062_stans-crypt-desk-anim-object_f0.png: made in palette 0, shown in 1").
     /// </summary>
     public sealed record Result(int Folders, int Images, long BytesBefore, long BytesAfter, IReadOnlyList<string> Problems, IReadOnlyList<string> Removed = null)
     {
@@ -57,10 +58,10 @@ public static partial class ModPacker
     /// <summary>
     /// Whether <paramref name="modFolder"/> has packed folders, how many have images not packed (PNGs), how many packs
     /// were made before packing cleaned the pixels (<see cref="Clean"/>), which packing again makes smaller, and, with
-    /// <paramref name="check"/>, how many costume packs are older than the export's black fix for a costume that draws
-    /// black (<see cref="NeedsBlackCheck"/>), which packing again checks.
+    /// <paramref name="fixes"/>, how many costume or objects packs are older than an export fix they may need
+    /// (<see cref="NeedsCheck"/>), which packing again checks.
     /// </summary>
-    public static (int Packed, int Loose, int Uncleaned, int Unchecked) State(string modFolder, SeeThroughBlack check = null)
+    public static (int Packed, int Loose, int Uncleaned, int Unchecked) State(string modFolder, ExportFixes fixes = null)
     {
         int packed = 0, loose = 0, uncleaned = 0, unchecked_ = 0;
         foreach (string dir in Folders(modFolder))
@@ -69,7 +70,7 @@ public static partial class ModPacker
             {
                 packed++;
                 if (!IsCleaned(dir)) uncleaned++;
-                if (NeedsBlackCheck(dir, check)) unchecked_++;
+                if (NeedsCheck(dir, fixes)) unchecked_++;
             }
             if (Directory.EnumerateFiles(dir, "*.png").Any()) loose++;
         }
@@ -80,16 +81,65 @@ public static partial class ModPacker
     private static bool IsCostumeFolder(string dir) =>
         string.Equals(Path.GetFileName(Path.GetDirectoryName(Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar))), "costumes", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>Whether <paramref name="dir"/> is a room's objects folder (rooms/&lt;room&gt;/objects).</summary>
+    private static bool IsObjectsFolder(string dir) =>
+        string.Equals(Path.GetFileName(Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar)), "objects", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>
-    /// Whether <paramref name="dir"/>'s pack is a costume pack older than version 3 whose costume draws black, so it may
-    /// have been made from the export that made black see-through (<see cref="SeeThroughBlack"/>). Without
-    /// <paramref name="check"/> (no game to tell by) never: packing can't check it.
+    /// Whether <paramref name="dir"/>'s pack may have been made from an export before one of its fixes
+    /// (<see cref="ExportFixes"/>): a costume pack older than version 3 whose costume draws black (<see cref="SeeThroughBlack"/>),
+    /// or an objects pack older than version 4 whose room has an object the old export drew in another palette
+    /// (<see cref="ObjectPalettes"/>). Without <paramref name="fixes"/> (no game to tell by) never: packing can't check it.
     /// </summary>
-    public static bool NeedsBlackCheck(string dir, SeeThroughBlack check)
+    public static bool NeedsCheck(string dir, ExportFixes fixes)
     {
-        if (check == null || !IsCostumeFolder(dir) || !File.Exists(Path.Combine(dir, ModPack.FileName))) return false;
-        try { return !ModPack.Open(Path.Combine(dir, ModPack.FileName)).BlackChecked && check.DrawsBlack(dir); }
+        if (fixes == null || !File.Exists(Path.Combine(dir, ModPack.FileName))) return false;
+        bool costume = IsCostumeFolder(dir), objects = IsObjectsFolder(dir);
+        if (!costume && !objects) return false;
+        try
+        {
+            var pack = ModPack.Open(Path.Combine(dir, ModPack.FileName));
+            return costume ? !pack.BlackChecked && fixes.Black.DrawsBlack(dir) : !pack.PalettesChecked && fixes.Palettes.Affects(dir);
+        }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException) { return false; }
+    }
+
+    /// <summary>
+    /// What the check of a folder's older pack found (<see cref="Reviewed"/>): whether a check applied (so the pack is
+    /// written again at <see cref="Version"/> even with nothing new), whether all of it goes, the images that go, a line
+    /// for each, and the version to write.
+    /// </summary>
+    private sealed record Review(bool Applies, bool DropAll, HashSet<string> Drop, List<string> Removed, int Version)
+    {
+        public bool Drops(string name) => DropAll || Drop.Contains(name);
+    }
+
+    /// <summary>
+    /// Checks <paramref name="old"/>, <paramref name="dir"/>'s pack, with <paramref name="fixes"/>: a costume pack older
+    /// than version 3 made with see-through black goes whole; an objects pack older than version 4 loses the images made
+    /// in the wrong palette. Without fixes an older pack stays at the version it can claim (2 for a costume pack, 3 for an
+    /// objects pack), so it's still checked later.
+    /// </summary>
+    private static Review Reviewed(string dir, ModPack old, ExportFixes fixes)
+    {
+        var none = new Review(false, false, [], [], ModPack.Version);
+        if (old == null) return none;
+        if (IsCostumeFolder(dir) && !old.BlackChecked)
+        {
+            if (fixes == null) return none with { Version = 2 };
+            if (fixes.Black.Check(dir, old) is not { } found) return none;
+            return found.MadeSeeThrough
+                ? new Review(true, true, [], [$"{found.Gaps:N0} of {found.Black:N0} black game pixels see-through"], ModPack.Version)
+                : none with { Applies = true };
+        }
+        if (IsObjectsFolder(dir) && !old.PalettesChecked)
+        {
+            if (fixes == null) return none with { Version = 3 };
+            if (fixes.Palettes.Check(dir, old) is not { } wrong) return none;
+            return new Review(true, false, [.. wrong.Select(w => w.Name)],
+                [.. wrong.Select(w => $"{w.Name}: made in palette {w.MadeIn}, shown in {w.Shown}")], ModPack.Version);
+        }
+        return none;
     }
 
     /// <summary>Whether <paramref name="dir"/>'s pack was cleaned as it was packed (one that won't read counts as cleaned: there's nothing to do to it).</summary>
@@ -125,18 +175,18 @@ public static partial class ModPacker
     }
 
     /// <summary>Packs every folder of <paramref name="mod"/> (<see cref="Folders"/>) with images not packed or an uncleaned pack, several at once.</summary>
-    public static Result PackMod(GameMods.Mod mod, IProgress<(int Done, int Total)> progress = null, CancellationToken token = default, SeeThroughBlack check = null) =>
-        PackMod(mod.Folder, mod.Scale, progress, token, check);
+    public static Result PackMod(GameMods.Mod mod, IProgress<(int Done, int Total)> progress = null, CancellationToken token = default, ExportFixes fixes = null) =>
+        PackMod(mod.Folder, mod.Scale, progress, token, fixes);
 
     /// <summary>
     /// Packs every folder of the mod at <paramref name="modFolder"/> (its scale <paramref name="scale"/>) with images not
-    /// packed, a pack made before packing cleaned the pixels, or, with <paramref name="check"/>, a costume pack to check for
-    /// the export's see-through black (<see cref="NeedsBlackCheck"/>), several at once.
+    /// packed, a pack made before packing cleaned the pixels, or, with <paramref name="fixes"/>, a costume or objects pack to
+    /// check for an export fix (<see cref="NeedsCheck"/>), several at once.
     /// </summary>
     public static Result PackMod(string modFolder, int scale, IProgress<(int Done, int Total)> progress = null, CancellationToken token = default,
-        SeeThroughBlack check = null) =>
+        ExportFixes fixes = null) =>
         Each(modFolder, Folders(modFolder).Where(d => Directory.EnumerateFiles(d, "*.png").Any() ||
-            File.Exists(Path.Combine(d, ModPack.FileName)) && (!IsCleaned(d) || NeedsBlackCheck(d, check))).ToList(), dir => Pack(dir, scale, check), progress, token);
+            File.Exists(Path.Combine(d, ModPack.FileName)) && (!IsCleaned(d) || NeedsCheck(d, fixes))).ToList(), dir => Pack(dir, scale, fixes), progress, token);
 
     /// <summary>Unpacks every packed folder of <paramref name="modFolder"/>, several at once.</summary>
     public static Result UnpackMod(string modFolder, IProgress<(int Done, int Total)> progress = null, CancellationToken token = default) =>
@@ -179,25 +229,20 @@ public static partial class ModPacker
     /// files packed away once the pack reads back the same. <paramref name="modScale"/> is the mod's scale, a lone PNG's.
     /// A folder whose sheets have problems is left as it is. The pixels are cleaned as they're packed (<see cref="Clean"/>),
     /// and so are an older pack's, so packing a folder with only a version 1 pack in it makes the pack smaller.
-    /// A costume folder's pack older than version 3 is checked with <paramref name="check"/> (<see cref="SeeThroughBlack"/>):
-    /// made from the export that made black see-through, what it has is taken out (the folder's new files are packed), so
-    /// the costume is upscaled again; else it's kept and the pack is version 3. Without a check it stays version 2.
+    /// An older costume or objects pack is checked with <paramref name="fixes"/> (<see cref="ExportFixes"/>): what was made
+    /// from an export before one of its fixes is taken out (a costume's whole pack, an object's images; the folder's new
+    /// files are packed), to be upscaled again; the rest is kept. Without fixes the pack keeps a version that says so.
     /// </summary>
-    public static Result Pack(string dir, int modScale, SeeThroughBlack check = null)
+    public static Result Pack(string dir, int modScale, ExportFixes fixes = null)
     {
         modScale = Math.Max(1, modScale);
         var problems = new List<string>();
         string packFile = Path.Combine(dir, ModPack.FileName);
         var old = File.Exists(packFile) ? ModPack.Open(packFile) : null;
         bool costume = IsCostumeFolder(dir);
-        // An older costume pack: checked when there's a game to check it by, else it stays unchecked (version 2).
-        bool unchecked_ = old != null && costume && !old.BlackChecked;
-        var found = unchecked_ && check != null ? check.Check(dir, old) : null;
-        bool takeOut = found?.MadeSeeThrough == true;
-        int version = unchecked_ && check == null ? 2 : ModPack.Version;
-        var removed = takeOut
-            ? new List<string> { $"{found.Gaps:N0} of {found.Black:N0} black game pixels see-through" }
-            : [];
+        var review = Reviewed(dir, old, fixes);
+        // Everything of the old pack's taken out: nothing of it to keep.
+        bool takeOut = old != null && old.Entries.All(e => review.Drops(e.Name));
 
         // The sheets, as the game reads them: a folder with a broken one is left for its author to see to.
         var layouts = Directory.EnumerateFiles(dir, "*" + SpriteSheet.LayoutExtension).Order(StringComparer.Ordinal).ToList();
@@ -207,14 +252,14 @@ public static partial class ModPacker
         var loose = Directory.EnumerateFiles(dir, "*.png").Where(f => !pictures.Contains(f)).Order(StringComparer.Ordinal).ToList();
         if (loose.Count == 0 && layouts.Count == 0)
         {
-            if (takeOut)
+            if (takeOut && review.Removed.Count > 0)
             {
                 long size = new FileInfo(packFile).Length;
                 File.Delete(packFile);
-                return new Result(1, 0, size, 0, [], removed);
+                return new Result(1, 0, size, 0, [], review.Removed);
             }
             // Nothing new, and the pack as it should be (cleaned; checked, or nothing to check it by).
-            if (old is not { Cleaned: false } && found == null) return new Result(0, 0, 0, 0, []);
+            if (old is not { Cleaned: false } && !review.Applies) return new Result(0, 0, 0, 0, []);
         }
 
         var offsets = costume ? CostumeCelMods.ReadOffsets(dir, null) : null;
@@ -271,17 +316,12 @@ public static partial class ModPacker
         if (old != null && !takeOut)
         {
             before += new FileInfo(packFile).Length;
-            var sheetMap = new Dictionary<int, int>();
-            for (int i = 0; i < old.Sheets.Count; i++)
-                if (!sheets.Any(sh => sh.Picture.Equals(old.Sheets[i].Picture, StringComparison.OrdinalIgnoreCase)))
-                {
-                    sheetMap[i] = sheets.Count;
-                    sheets.Add(old.Sheets[i]);
-                }
+            var sheetMap = KeptSheets(old, review, sheets);
             var kept = new List<(ModPack.Entry Old, int Sheet, bool First)>();
             foreach (var e in old.Entries)
             {
                 int sheet = -1;
+                if (review.Drops(e.Name)) continue;
                 if (e.FromSheet && !sheetMap.TryGetValue(e.Sheet, out sheet)) continue;
                 if (!e.FromSheet && loose.Any(f => Path.GetFileName(f).Equals(e.Name, StringComparison.OrdinalIgnoreCase))) continue;
                 kept.Add((e, sheet, names.Add(e.Name)));
@@ -316,14 +356,36 @@ public static partial class ModPacker
         }
 
         // Written beside, read back, then put in place: the files go only once the pack is known good.
-        WritePack(packFile, sheets, items, version);
+        WritePack(packFile, sheets, items, review.Version);
         foreach (string file in loose) File.Delete(file);
         foreach (string layoutFile in layouts)
         {
             File.Delete(layoutFile[..^SpriteSheet.LayoutExtension.Length] + ".png");
             File.Delete(layoutFile);
         }
-        return new Result(1, names.Count, before, new FileInfo(packFile).Length, problems, removed);
+        return new Result(1, names.Count, before, new FileInfo(packFile).Length, problems, review.Removed);
+    }
+
+    /// <summary>
+    /// The sheets of <paramref name="old"/> kept, added to <paramref name="sheets"/> (those the folder has again by name
+    /// aren't): by old index, their index there. A sheet whose images the review takes out loses their frames from its
+    /// layout (so unpacking doesn't draw them see-through over the game's), and one left with none isn't kept.
+    /// </summary>
+    private static Dictionary<int, int> KeptSheets(ModPack old, Review review, List<ModPack.Sheet> sheets, Func<ModPack.Sheet, ModPack.Sheet> change = null)
+    {
+        var sheetMap = new Dictionary<int, int>();
+        for (int i = 0; i < old.Sheets.Count; i++)
+        {
+            if (sheets.Any(sh => sh.Picture.Equals(old.Sheets[i].Picture, StringComparison.OrdinalIgnoreCase))) continue;
+            var ofSheet = old.Entries.Where(e => e.Sheet == i).ToList();
+            if (ofSheet.Count > 0 && ofSheet.All(e => review.Drops(e.Name))) continue;
+            var sheet = old.Sheets[i];
+            var dropped = ofSheet.Where(e => review.Drops(e.Name)).Select(e => e.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (dropped.Count > 0) sheet = sheet with { Layout = SpriteSheet.WithoutFrames(sheet.Layout, dropped) };
+            sheetMap[i] = sheets.Count;
+            sheets.Add(change == null ? sheet : change(sheet));
+        }
+        return sheetMap;
     }
 
     /// <summary>

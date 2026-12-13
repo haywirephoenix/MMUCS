@@ -223,6 +223,19 @@ public static class SpriteSheet
         File.WriteAllText(file, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
     }
 
+    /// <summary>
+    /// A layout file's text without the frames whose file name (the last part of its path) is in <paramref name="names"/>:
+    /// a pack's sheet whose images were taken out (<see cref="ModPacker"/>). Text that isn't a layout is given back as it is.
+    /// </summary>
+    public static string WithoutFrames(string layoutText, ISet<string> names)
+    {
+        if (JsonNode.Parse(layoutText) is not JsonObject root || root["frames"] is not JsonArray frames) return layoutText;
+        foreach (var f in frames.ToList())
+            if (f?["file"]?.GetValue<string>() is { } file && names.Contains(file.Replace('\\', '/')[(file.Replace('\\', '/').LastIndexOf('/') + 1)..]))
+                frames.Remove(f);
+        return root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+    }
+
     /// <summary>A layout file read; it throws <see cref="InvalidDataException"/> when it isn't one.</summary>
     public static Layout ReadLayout(string file)
     {

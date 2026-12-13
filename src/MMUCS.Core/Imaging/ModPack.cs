@@ -27,11 +27,12 @@ public sealed class ModPack
     /// <summary>
     /// The version written: 2 is 1 with its pixels cleaned as they're packed (<see cref="ModPacker.Clean"/>) and an opaque
     /// image's kept without its alpha (<see cref="Entry.Opaque"/>); 3 is 2 made since the export stopped making the
-    /// palette's black see-through (<see cref="SeeThroughBlack"/>), or an older costume pack checked and kept as it's
-    /// packed again (the same layout as 2). Versions 1 and 2 still read; packing a folder again cleans a version 1 pack, and
-    /// checks a costume folder's older pack.
+    /// palette's black see-through (<see cref="SeeThroughBlack"/>), or an older costume pack checked as it's packed again;
+    /// 4 is 3 made since the export draws each object in the palette the game shows it in (<see cref="ObjectPalettes"/>),
+    /// or an older objects pack checked (3 and 4 have the same layout as 2). Older versions still read; packing a folder
+    /// again cleans a version 1 pack, and checks an older costume or objects pack (<see cref="ExportFixes"/>).
     /// </summary>
-    public const int Version = 3;
+    public const int Version = 4;
 
     /// <summary>A sheet packed: its picture's file name, its layout file's text, and its scale.</summary>
     public sealed record Sheet(string Picture, string Layout, int Scale);
@@ -91,6 +92,13 @@ public sealed class ModPack
     /// was packed again (<see cref="SeeThroughBlack"/>): version 3 or later. An older costume pack may have gaps for outlines.
     /// </summary>
     public bool BlackChecked => FileVersion >= 3;
+
+    /// <summary>
+    /// Whether it was made since the export draws each object in the palette the game shows it in, or was checked for
+    /// that as it was packed again (<see cref="ObjectPalettes"/>): version 4 or later. An older objects pack may have
+    /// images in the wrong colours.
+    /// </summary>
+    public bool PalettesChecked => FileVersion >= 4;
 
     public IReadOnlyList<Sheet> Sheets { get; private init; }
 

@@ -33,7 +33,7 @@ public static partial class ModPacker
     /// An overlay's erasing pixels stay erasing where they were at least half of the pixels halved together.
     /// </summary>
     public static Result RescaleMod(string source, string dest, int scale, string name,
-        IProgress<(int Done, int Total)> progress = null, CancellationToken token = default, SeeThroughBlack check = null)
+        IProgress<(int Done, int Total)> progress = null, CancellationToken token = default, ExportFixes fixes = null)
     {
         var json = GameMods.ReadForEdit(Path.Combine(source, "mod.json"));
         int from = json["scale"] is { } s && s.GetValueKind() == System.Text.Json.JsonValueKind.Number ? (int)s : 1;
@@ -65,7 +65,7 @@ public static partial class ModPacker
         GameMods.WriteEdited(Path.Combine(dest, "mod.json"), json);
 
         return Each(dest, [.. pictureFolders.Select(rel => Path.Combine(dest, rel))],
-            dir => RescaleFolder(Path.Combine(source, Path.GetRelativePath(dest, dir)), dir, levels, from, check), progress, token);
+            dir => RescaleFolder(Path.Combine(source, Path.GetRelativePath(dest, dir)), dir, levels, from, fixes), progress, token);
     }
 
     /// <summary>
@@ -90,7 +90,7 @@ public static partial class ModPacker
     /// and put in its place only once it's whole: cancelled or failed, the copy is as it was.
     /// </summary>
     public static Result RebuildCopy(string source, string dest, int scale, string name,
-        IProgress<(int Done, int Total)> progress = null, CancellationToken token = default, SeeThroughBlack check = null)
+        IProgress<(int Done, int Total)> progress = null, CancellationToken token = default, ExportFixes fixes = null)
     {
         if (!IsCopyAt(source, dest, scale)) throw new IOException($"{dest} isn't a copy at ×{scale} to make again");
         bool enabled = GameMods.ReadForEdit(Path.Combine(dest, "mod.json"))["enabled"] is not { } e ||
@@ -102,7 +102,7 @@ public static partial class ModPacker
         Result result;
         try
         {
-            result = RescaleMod(source, fresh, scale, name, progress, token, check);
+            result = RescaleMod(source, fresh, scale, name, progress, token, fixes);
             if (!enabled)
             {
                 var json = GameMods.ReadForEdit(Path.Combine(fresh, "mod.json"));
@@ -149,14 +149,12 @@ public static partial class ModPacker
     /// halved pixels, an opaque outline softened at a silhouette's edge read as the export's shadow (dark and part
     /// see-through), so outline blocks turned into shadow or see-through and dark pixels left the colours' average
     /// (costume 154's hands came out another colour). A folder whose sheets have problems is left out of the copy. A costume
-    /// pack older than version 3 is checked with <paramref name="check"/> as packing checks it (<see cref="Pack"/>): made
-    /// from the export that made black see-through, it's left out of the copy (to be upscaled again); without a check the
-    /// copy's pack is version 2, unchecked as its source is.
+    /// or objects pack older than the export fix it may need is checked with <paramref name="fixes"/> as packing checks it
+    /// (<see cref="Pack"/>): what was made from the export before the fix is left out of the copy (to be upscaled again);
+    /// without fixes the copy's pack keeps the version its source can claim, unchecked as its source is.
     /// </summary>
-    private static Result RescaleFolder(string src, string dst, int levels, int modScale, SeeThroughBlack check)
+    private static Result RescaleFolder(string src, string dst, int levels, int modScale, ExportFixes fixes)
     {
-        int version = ModPack.Version;
-        var removed = new List<string>();
         int f = 1 << levels;
         var sheetProblems = ModSheets.In(src).Problems;
         if (sheetProblems.Count > 0) return new Result(0, 0, 0, 0, [.. sheetProblems.Select(p => $"{p} (its pictures weren't copied)")]);
@@ -225,32 +223,20 @@ public static partial class ModPacker
 
         string packFile = Path.Combine(src, ModPack.FileName);
         var source = File.Exists(packFile) ? ModPack.Open(packFile) : null;
-        if (source != null && costume && !source.BlackChecked)
-        {
-            if (check == null) version = 2;
-            else if (check.Check(src, source) is { MadeSeeThrough: true } found)
-            {
-                removed.Add($"{found.Gaps:N0} of {found.Black:N0} black game pixels see-through");
-                before += new FileInfo(packFile).Length;
-                source = null;
-            }
-        }
+        // What the source's pack has made from an export before one of its fixes is left out (Reviewed, as packing).
+        var review = Reviewed(src, source, fixes);
+        int version = review.Version;
+        var removed = review.Removed;
         if (source != null)
         {
             var old = source;
             before += new FileInfo(packFile).Length;
-            var sheetMap = new Dictionary<int, int>();
-            for (int i = 0; i < old.Sheets.Count; i++)
-                if (!sheets.Any(sh => sh.Picture.Equals(old.Sheets[i].Picture, StringComparison.OrdinalIgnoreCase)))
-                {
-                    sheetMap[i] = sheets.Count;
-                    var sh = old.Sheets[i];
-                    sheets.Add(sh.Scale % f == 0 ? sh with { Scale = sh.Scale / f } : sh);
-                }
+            var sheetMap = KeptSheets(old, review, sheets, sh => sh.Scale % f == 0 ? sh with { Scale = sh.Scale / f } : sh);
             var kept = new List<(ModPack.Entry Old, int Sheet, bool First)>();
             foreach (var e in old.Entries)
             {
                 int sheet = -1;
+                if (review.Drops(e.Name)) continue;
                 if (e.FromSheet && !sheetMap.TryGetValue(e.Sheet, out sheet)) continue;
                 if (!e.FromSheet && loose.Any(p => Path.GetFileName(p).Equals(e.Name, StringComparison.OrdinalIgnoreCase))) continue;
                 kept.Add((e, sheet, names.Add(e.Name)));
