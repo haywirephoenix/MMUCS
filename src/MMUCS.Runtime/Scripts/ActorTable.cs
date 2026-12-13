@@ -30,7 +30,8 @@ public sealed record ActorPicture(int Actor, Costume Costume, AkosFrame Frame, b
         + (Remap == null ? "" : ":" + string.Join(",", Remap)) + (ShadowMode == 0 ? "" : $":s{ShadowMode}");
     private string _key;
 
-    private string KeyAt(int scale) => $"{Costume.Number}:{(Mirrored ? 1 : 0)}:{scale}:{_rest}";
+    // The costume's mods (after the first read) in its number's place: a frame made from the cels of the mods before isn't this one's.
+    private string KeyAt(int scale) => $"{Costume.Number}{(Costume.Mods == 0 ? "" : $"m{Costume.Mods}")}:{(Mirrored ? 1 : 0)}:{scale}:{_rest}";
 
     /// <summary>
     /// <see cref="Key"/> with <paramref name="suffix"/> after it (how it's rendered: at full size, in the shadow tables as they

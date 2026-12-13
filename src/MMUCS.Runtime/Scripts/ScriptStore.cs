@@ -125,9 +125,11 @@ public sealed record ObjectPlace(int Slot, int Id, int Parent, int ParentState, 
 /// <summary>
 /// A costume the scripts can give an actor: its number, its AKOS block and what's parsed from it. <paramref name="ModsPending"/>:
 /// the mods have cels for it that are still being read in the background (<see cref="ScriptStore.CostumeModsInBackground"/>), so
-/// it has the game's cels for now; the store gives out the modded costume in its place once they're in.
+/// it has the game's cels for now; the store gives out the modded costume in its place once they're in. <paramref name="Mods"/>: which of
+/// the store's mods it was made with (counts up each <see cref="ScriptStore.ReplaceCostumeMods"/>), so a view's frames made from the
+/// mods before aren't taken for its own (<see cref="ActorPicture.Key"/>).
 /// </summary>
-public sealed record Costume(int Number, ScummBlock Block, AkosData Data, bool ModsPending = false);
+public sealed record Costume(int Number, ScummBlock Block, AkosData Data, bool ModsPending = false, int Mods = 0);
 
 /// <summary>
 /// Finds the game's scripts by the numbers the scripts use: global scripts through the DSCR directory,
@@ -348,7 +350,7 @@ public sealed class ScriptStore
                         LogProblems(mods);
                     }
                 }
-                costume = new Costume(number, akos, data, ModsPending: background);
+                costume = new Costume(number, akos, data, ModsPending: background, Mods: generation);
             }
             catch (Exception ex) when (ex is IndexOutOfRangeException or ArgumentException or NullReferenceException) { background = false; }
         }
@@ -394,7 +396,7 @@ public sealed class ScriptStore
             LogProblems(mods);
             double ms = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
             if (ms > 500) MMUCS.Core.Diagnostics.Log.Info($"Costume mods: costume {number}'s {data.ModCels?.Count ?? 0} cels read in {ms / 1000:F1} s");
-            modded = new Costume(number, akos, data);
+            modded = new Costume(number, akos, data, Mods: generation);
         }
         catch (Exception ex)
         {

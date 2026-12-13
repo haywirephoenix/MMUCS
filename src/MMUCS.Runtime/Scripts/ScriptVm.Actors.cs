@@ -24,6 +24,12 @@ public sealed partial class ScriptVm
     /// <summary>The frame's drawing and costume steps (ScummVM <c>processActors</c>): <see cref="ActorTable.Pictures"/> is what it drew.</summary>
     public void ProcessActors() => Guarded("animating actors", Actors.Process);
 
+    /// <summary>
+    /// <see cref="ActorTable.Pictures"/> drawn again as the actors stand, without a step: their costumes asked of the store again
+    /// (the mods were read again), so a paused game shows them in the new ones too.
+    /// </summary>
+    public void RedrawActors() => Guarded("drawing the actors again", Actors.Redraw);
+
     /// <summary>Engine work outside the scripts: what the engine would stop on is a fault here, and the game carries on.</summary>
     private void Guarded(string what, Action work)
     {

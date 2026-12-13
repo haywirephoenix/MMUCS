@@ -134,6 +134,9 @@ public sealed class ScriptedGame : IDisposable
     public void ReloadMods()
     {
         Scripts?.ReplaceCostumeMods(GameFile != null ? CostumeCelMods.Load(GameFile) : null);
+        // The actors' pictures carry the costumes they were drawn in: drawn again now in the new ones, not at the next frame,
+        // which a paused game (the mods dialog pauses it) doesn't come to; till then the view showed the old ones.
+        if (Vm != null && !IsVideoPlaying && !_engine.IsParked) Step(Vm.RedrawActors);
         if (GameFile != null) Widescreen = GameMods.AnyWidescreen(GameFile);
         if (MusicOutput != null && _ownMusic != null)
         {
