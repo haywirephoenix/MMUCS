@@ -1,3 +1,4 @@
+using MMUCS.Core;
 using MMUCS.Core.Imaging;
 using MMUCS.Core.Scumm;
 using MMUCS.Player.Rooms;
@@ -447,6 +448,46 @@ public class ModPackTests : IDisposable
         // Worked out from the halved pixels instead, the outline's blocks would be shadow.
         var halved = ModSheets.Load(copy);
         Assert.Contains(CostumeCelMods.DownScale(halved.ToArgb(), halved.Width, halved.Height, 2).Shadow, s => s);
+    }
+
+    [Fact]
+    public void A_copy_is_made_again_in_its_place_keeping_whether_it_is_on()
+    {
+        string mod = Path.Combine(_dir, "Actors"), costume = Path.Combine(mod, "rooms", "001_logo", "costumes", "akos_0");
+        Png(Path.Combine(costume, "cel_000.png"), 16, 8, (x, y) => 0xFF7D4827u);
+        File.WriteAllText(Path.Combine(mod, "mod.json"), "{ \"scale\": 4 }");
+        string copy = Path.Combine(_dir, "Actors_2x");
+        ModPacker.RescaleMod(mod, copy, 2, "Actors ×2");
+        Assert.True(ModPacker.IsCopyAt(mod, copy, 2));
+        Assert.False(ModPacker.IsCopyAt(mod, copy, 4));
+        Assert.False(ModPacker.IsCopyAt(mod, mod, 4));
+        Assert.False(ModPacker.IsCopyAt(mod, Path.Combine(_dir, "nothing"), 2));
+        var json = GameMods.ReadForEdit(Path.Combine(copy, "mod.json"));
+        json["enabled"] = false;
+        GameMods.WriteEdited(Path.Combine(copy, "mod.json"), json);
+        File.WriteAllText(Path.Combine(copy, "stale.txt"), ""); // something the source doesn't have: gone with the old copy
+        Png(Path.Combine(costume, "cel_001.png"), 16, 8, (x, y) => 0xFF203040u); // the source changed
+
+        var result = ModPacker.RebuildCopy(mod, copy, 2, "Actors small");
+
+        Assert.Equal(2, result.Images);
+        var rebuilt = GameMods.ReadForEdit(Path.Combine(copy, "mod.json"));
+        Assert.Equal("Actors small", (string)rebuilt["name"]!);
+        Assert.Equal(2, (int)rebuilt["scale"]!);
+        Assert.False((bool)rebuilt["enabled"]!);
+        Assert.False(File.Exists(Path.Combine(copy, "stale.txt")));
+        var cel = ModSheets.Load(Path.Combine(copy, "rooms", "001_logo", "costumes", "akos_0", "cel_001.png"));
+        Assert.Equal((8, 4), (cel.Width, cel.Height));
+        Assert.Equal(["Actors", "Actors_2x"], Directory.GetDirectories(_dir).Select(Path.GetFileName).Order()); // nothing hidden left
+
+        // Cancelled, the copy is as it was and nothing's left beside it.
+        File.WriteAllText(Path.Combine(copy, "kept.txt"), "");
+        Assert.ThrowsAny<OperationCanceledException>(() => ModPacker.RebuildCopy(mod, copy, 2, "x", token: new CancellationToken(true)));
+        Assert.True(File.Exists(Path.Combine(copy, "kept.txt")));
+        Assert.Equal(["Actors", "Actors_2x"], Directory.GetDirectories(_dir).Select(Path.GetFileName).Order());
+        // Only a copy at the scale is made again.
+        Assert.Throws<IOException>(() => ModPacker.RebuildCopy(mod, mod, 2, "x"));
+        Assert.Throws<IOException>(() => ModPacker.RebuildCopy(mod, Path.Combine(_dir, "nothing"), 2, "x"));
     }
 
     [Fact]
