@@ -28,7 +28,10 @@ MMUCS (Modular Media Unpacker Content Studio) is a native .NET desktop tool (Ava
 - **Rooms:** backgrounds, objects, hotspots, walkboxes, and the costumes the room's scripts place
 - **Costumes:** cels, palettes and shading, animations in 4 or 8 directions, and Play in place in the room
 - **Scripts:** decompiled to readable SCUMM source with syntax colours and named variables
-- **Export:** backgrounds, objects, costume cels and scripts in bulk
+- **Export:** backgrounds, objects, costume cels (as sprite sheets, ready to upscale), scripts, room data, cutscenes, music, speech and fonts in bulk
+- **Play:** the game runs in MMUCS's own interpreter, with its music, speech, saves and a debug console, in the editor or in MMUCS Player on its own
+- **Mods:** FLAC soundtracks, hi-res backgrounds, objects and actors, widescreen and repainted art, installed from a repository in the game window
+- **Modding tools:** upscale the game into a hi-res mod with Real-ESRGAN, Real-CUGAN, waifu2x or the built-in xBRZ and Trace, then pack and check it
 
 ### Why I built this
 
@@ -45,6 +48,11 @@ The **[wiki](https://github.com/haywirephoenix/MMUCS/wiki)** covers everything:
 | [Getting Started](https://github.com/haywirephoenix/MMUCS/wiki/Getting-Started) | Downloading, opening a game, and where MMUCS keeps its files |
 | [Interface](https://github.com/haywirephoenix/MMUCS/wiki/Interface) | Panels, menus, layouts and keyboard shortcuts |
 | [Room Viewer](https://github.com/haywirephoenix/MMUCS/wiki/Room-Viewer) · [Costume Viewer](https://github.com/haywirephoenix/MMUCS/wiki/Costume-Viewer) · [Script Viewer](https://github.com/haywirephoenix/MMUCS/wiki/Script-Viewer) | The viewers |
+| [Media Player](https://github.com/haywirephoenix/MMUCS/wiki/Media-Player) | Cutscenes, subtitles, music, speech and font mods |
+| [Game Window](https://github.com/haywirephoenix/MMUCS/wiki/Game-Window) | Playing the game, MMUCS Player, its options and the debug console |
+| [Mods](https://github.com/haywirephoenix/MMUCS/wiki/Mods) | Installing mods, and how each kind is made |
+| [Modding Tools](https://github.com/haywirephoenix/MMUCS/wiki/Modding-Tools) | Upscaling the game into a hi-res mod, packing and checking mods |
+| [Publishing Mods](https://github.com/haywirephoenix/MMUCS/wiki/Publishing-Mods) | Sharing a mod without the game's art, and running a mods repository |
 | [Exporting](https://github.com/haywirephoenix/MMUCS/wiki/Exporting) | The export wizard and what it writes |
 | [Naming Variables](https://github.com/haywirephoenix/MMUCS/wiki/Naming-Variables) | Helping name the game's script variables, with the mscripts tool |
 | [Building from Source](https://github.com/haywirephoenix/MMUCS/wiki/Building-from-Source) | Building, testing and making a release |
@@ -56,7 +64,7 @@ The **[wiki](https://github.com/haywirephoenix/MMUCS/wiki)** covers everything:
   <img alt="Download Latest Release" src="https://img.shields.io/github/v/release/haywirephoenix/MMUCS?include_prereleases&label=Download&style=for-the-badge&color=brightgreen"/>
 </a>
 
-Self-contained builds for Windows, Linux and macOS. The legacy Godot build is on the `godot` branch.
+Self-contained builds for Windows, Linux and macOS, of MMUCS and of MMUCS Player (just the game window, for playing). The legacy Godot build is on the `godot` branch.
 
 To build it yourself, you need the .NET 10 SDK or newer (Avalonia 12's source generators require Roslyn 4.14):
 
