@@ -51,8 +51,8 @@ public sealed record ModCheckRow(string Title, string Subtitle, ModCheck.Level L
 /// </summary>
 public sealed partial class ModdingToolsViewModel : ObservableObject
 {
-    /// <summary>The wiki's guide to sorting your own upscaled pictures into a mod.</summary>
-    public const string GuideUrl = "https://github.com/haywirephoenix/MMUCS/wiki/Modding-Tools#using-your-own-upscaled-art";
+    /// <summary>The wiki's guide to making the pictures and sorting them.</summary>
+    public const string GuideUrl = "https://github.com/haywirephoenix/MMUCS/wiki/Upscaled-Backgrounds";
 
     private readonly ScummBlock _root;
     private readonly string _gameFile;

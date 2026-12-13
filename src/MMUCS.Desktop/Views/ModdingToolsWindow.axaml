@@ -93,7 +93,7 @@
           <TextBlock Classes="hint"
                      Text="Match first and review the list: a score of 1.000 is a perfect match, and a runner-up close behind is worth a look. Then Write makes the mod. Images that match nothing are copied to _unplaced in the mod, to sort by hand." />
           <StackPanel Orientation="Horizontal" Spacing="6">
-            <TextBlock Classes="hint" Text="How to sort your own upscaled images:" VerticalAlignment="Center" />
+            <TextBlock Classes="hint" Text="How to make the images, with ESRGAN:" VerticalAlignment="Center" />
             <Button Content="Open the guide" Click="OnOpenGuide" Padding="8,2" FontSize="12" />
           </StackPanel>
         </StackPanel>
