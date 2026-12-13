@@ -353,6 +353,45 @@ public class HiResCelTests
     }
 
     [Fact]
+    public void Even_tint_s_flat_filter_draws_what_the_tint_shader_draws_when_the_screen_dims_every_colour_alike()
+    {
+        if (Game == null) return;
+        using var m = new Mods();
+        var costume = new ScriptStore(Root.Value) { CostumeMods = CostumeCelMods.Load(m.GameFile) }.Costume(140);
+        var frame = AkosFrames.CelInPlace(costume.Data, 48);
+        var screen = Screen(costume.Data, 0.7);
+        var picture = new ActorPicture(1, costume, frame, false, 255, 0, 0, 1, false, 0, 0);
+        var actor = Assert.Single(RoomSceneBuilder.SceneActors([picture], 1, screen: screen, indexed: true));
+        Assert.NotNull(actor.HiRes);
+        using var strip = PaletteImages.Strip(screen);
+        int w = actor.Width * 4, h = actor.Height * 4;
+        byte[] Drawn(bool even)
+        {
+            using var surface = SKSurface.Create(new SKImageInfo(w, h, SKColorType.Rgba8888, SKAlphaType.Premul));
+            surface.Canvas.Clear(SKColors.Transparent);
+            actor.HiRes.Draw(surface.Canvas, new SKRect(0, 0, w, h), strip, evenTint: even);
+            using var image = surface.Snapshot();
+            using var pixels = image.PeekPixels();
+            return pixels.GetPixelSpan().ToArray();
+        }
+        var shader = Drawn(false);
+        var flat = Drawn(true);
+        // Every colour dimmed to seven tenths: one tint, each pixel's alike but for the shader keeping dark colours a little
+        // nearer what they were.
+        int far = 0, drawn = 0;
+        for (int i = 0; i < shader.Length; i += 4)
+        {
+            if (shader[i + 3] == 0) continue;
+            drawn++;
+            int most = Math.Max(Math.Abs(shader[i] - flat[i]), Math.Max(Math.Abs(shader[i + 1] - flat[i + 1]), Math.Abs(shader[i + 2] - flat[i + 2])));
+            if (most > 6) far++;
+            Assert.InRange(most, 0, 24);
+        }
+        Assert.True(drawn > 1000);
+        Assert.True(far < drawn / 50, $"{far} of {drawn} pixels more than 6 apart");
+    }
+
+    [Fact]
     public void A_costume_made_after_the_mods_are_read_again_has_frames_of_its_own_not_those_made_from_the_mods_before()
     {
         if (Game == null) return;
