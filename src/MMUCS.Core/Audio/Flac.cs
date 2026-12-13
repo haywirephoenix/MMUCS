@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Buffers;
 using System.Buffers.Binary;
 using System.IO;
@@ -31,6 +32,13 @@ public sealed class Flac
     private readonly long _framesAt;
     /// <summary>STREAMINFO's smallest block size: in a fixed-blocksize stream, every frame's but the last.</summary>
     private readonly int _blockSize;
+    /// <summary>Whether every frame (but the last) holds <see cref="_blockSize"/> samples: STREAMINFO's smallest and biggest block sizes agree.</summary>
+    private readonly bool _fixedBlocks;
+    /// <summary>
+    /// Frames met while decoding, by first sample: their positions. A later decode starting near one (the next
+    /// stretch of a track played a chunk at a time) starts from it instead of halving the file again.
+    /// </summary>
+    private readonly SortedList<long, long> _known = [];
 
     /// <summary>How much is read around a guessed position to find a frame there: more than a frame can be (STREAMINFO's biggest here is 21 KB).</summary>
     private const int Window = 1 << 16;
@@ -51,6 +59,7 @@ public sealed class Flac
     {
         (_file, _path, _length, _framesAt) = (file, path, length, framesAt);
         _blockSize = BinaryPrimitives.ReadUInt16BigEndian(info);
+        _fixedBlocks = _blockSize == BinaryPrimitives.ReadUInt16BigEndian(info[2..]);
         ulong packed = BinaryPrimitives.ReadUInt64BigEndian(info[10..]);
         SampleRate = (int)(packed >> 44);
         Channels = (int)(packed >> 41 & 7) + 1;
@@ -121,7 +130,7 @@ public sealed class Flac
         long until = first + count;
         // Where the stretch's frames start and end in the file.
         var start = Locate(handle, first);
-        long end = until >= TotalFrames ? _length : Math.Min(_length, Locate(handle, until).Before + 2 * Window);
+        long end = until >= TotalFrames ? _length : Math.Min(_length, Locate(handle, until).End);
         // Parts beginning at frames found near even splits of the bytes between.
         int parts = (int)Math.Clamp(count / PartFrames, 1, Math.Min(Environment.ProcessorCount, 8));
         var at = new (long At, long Sample)[parts + 1];
@@ -196,12 +205,22 @@ public sealed class Flac
     private long Decode(Stretch stretch, long at, long until, int[][] block, BlockHandler handle)
     {
         var r = new BitReader(stretch.Data, stretch.Start, stretch.Start + stretch.Length);
+        long lastAt = -1, lastSample = 0;
+        bool whole = true;
         while (at < until && r.BytePos + 2 <= stretch.Start + stretch.Length)
         {
+            long frameAt = stretch.At + (r.BytePos - stretch.Start);
             int n = DecodeFrame(ref r, block);
-            if (n <= 0) break;
+            if (n <= 0 || r.BytePos > stretch.Start + stretch.Length) { whole = false; break; }
             handle(block, at, n);
+            (lastAt, lastSample) = (frameAt, at);
             at += n;
+        }
+        // The last frame and the one after it: where the next stretch of a track played in order starts.
+        if (lastAt >= 0)
+        {
+            Know(lastSample, lastAt);
+            if (whole && (TotalFrames == 0 || at < TotalFrames)) Know(at, stretch.At + (r.BytePos - stretch.Start));
         }
         return at;
     }
@@ -219,9 +238,11 @@ public sealed class Flac
     }
 
     /// <summary>Bytes of the stream from a position in the file: the parsed stream's own, or read into a pooled buffer.</summary>
-    private readonly struct Stretch(byte[] data, int start, int length, bool pooled) : IDisposable
+    private readonly struct Stretch(byte[] data, int start, long at, int length, bool pooled) : IDisposable
     {
         public byte[] Data { get; } = data;
+        /// <summary>Where in the file the stretch starts.</summary>
+        public long At { get; } = at;
         /// <summary>Where in <see cref="Data"/> the stretch starts.</summary>
         public int Start { get; } = start;
         public int Length { get; } = length;
@@ -231,7 +252,7 @@ public sealed class Flac
     private Stretch Read(SafeFileHandle handle, long at, long length)
     {
         int size = (int)Math.Clamp(Math.Min(length, _length - at), 0, Array.MaxLength);
-        if (_file != null) return new Stretch(_file, (int)at, size, false);
+        if (_file != null) return new Stretch(_file, (int)at, at, size, false);
         var buffer = ArrayPool<byte>.Shared.Rent(Math.Max(size, 1));
         int got = 0;
         while (got < size)
@@ -240,23 +261,47 @@ public sealed class Flac
             if (read <= 0) break;
             got += read;
         }
-        return new Stretch(buffer, 0, got, true);
+        return new Stretch(buffer, 0, at, got, true);
     }
 
     /// <summary>
     /// The frame holding <paramref name="sample"/>, or one shortly before it (within <see cref="Window"/> of
-    /// its bytes), found by halving the frames' bytes; <c>Before</c> is a position past the frame holding it.
+    /// its bytes): from the frames met before when one of them holds it, else by halving the frames' bytes
+    /// between the nearest met on either side. <c>End</c> is a position past the frame holding the sample before.
     /// </summary>
-    private (long At, long Sample, long Before) Locate(SafeFileHandle handle, long sample)
+    private (long At, long Sample, long End) Locate(SafeFileHandle handle, long sample)
     {
         long lo = _framesAt, loSample = 0, hi = _length;
+        lock (_known)
+        {
+            var keys = _known.Keys;
+            int a = 0, b = keys.Count; // the first known past the sample
+            while (a < b)
+            {
+                int m = (a + b) / 2;
+                if (keys[m] <= sample) a = m + 1;
+                else b = m;
+            }
+            if (a > 0) (lo, loSample) = (_known.Values[a - 1], keys[a - 1]);
+            if (a < keys.Count) hi = _known.Values[a];
+        }
+        if (_fixedBlocks && sample - loSample < _blockSize && lo > _framesAt || sample == 0) return (lo, loSample, lo + Window);
         while (hi - lo > Window)
         {
             long mid = lo + (hi - lo) / 2;
             if (FirstFrame(handle, mid, hi) is { } f && f.Sample <= sample) (lo, loSample) = f;
             else hi = mid;
         }
-        return (lo, loSample, hi);
+        return (lo, loSample, hi + 2 * Window);
+    }
+
+    private void Know(long sample, long at)
+    {
+        lock (_known)
+        {
+            if (_known.Count >= 4096) _known.Clear();
+            _known[sample] = at;
+        }
     }
 
     /// <summary>The first whole, sound frame starting at or after <paramref name="from"/> and before <paramref name="before"/>: its position and first sample.</summary>

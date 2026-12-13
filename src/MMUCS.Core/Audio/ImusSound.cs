@@ -3,6 +3,7 @@ using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
+using MMUCS.Core.Media;
 
 namespace MMUCS.Core.Audio;
 
@@ -53,7 +54,26 @@ public sealed class ImusSound
 
     /// <summary>The file a built sound was made from (a music mod's FLAC), null for the game's own.</summary>
     public string Source { get; private set; }
-    public ReadOnlySpan<byte> Samples => Bytes.AsSpan(DataOffset, DataLength);
+    /// <summary>The samples, when they're held (not a <see cref="Streamed"/> sound's).</summary>
+    public ReadOnlySpan<byte> Samples => Streamed == null ? Bytes.AsSpan(DataOffset, DataLength) : throw new InvalidOperationException("a streamed sound's samples aren't held");
+    /// <summary>
+    /// Where a sound built from a music mod's track gets its samples as they're played (16-bit), null when
+    /// <see cref="Bytes"/> holds them: then <see cref="Bytes"/> is only the header and map.
+    /// </summary>
+    public StreamedSamples Streamed { get; private set; }
+
+    /// <summary>
+    /// <paramref name="count"/> samples (interleaved) from the byte offset <paramref name="offset"/> in the
+    /// file as floats, silence outside the samples.
+    /// </summary>
+    public void ToFloat(long offset, Span<float> output, int count)
+    {
+        if (Streamed == null) Pcm.ToFloat(Bytes, Bits, offset, output, count);
+        else Streamed.Read((offset - DataOffset) / BytesPerFrame, output, count / Math.Max(1, Channels));
+    }
+
+    /// <summary>Gets the samples from <paramref name="offset"/> on ready ahead of playing them, when they're streamed.</summary>
+    public void Prefetch(long offset) => Streamed?.Prefetch((offset - DataOffset) / BytesPerFrame);
     public int BytesPerFrame => Math.Max(1, Channels * Bits / 8);
     public long FrameCount => DataLength / BytesPerFrame;
 
@@ -103,7 +123,19 @@ public sealed class ImusSound
     /// <paramref name="source"/> names the file they came from.
     /// </summary>
     public static ImusSound Build(int sampleRate, int channels, long frames, IEnumerable<Region> regions, IEnumerable<Jump> jumps,
-        IEnumerable<Marker> markers, long? stop, Action<byte[], int> fill, string source = null)
+        IEnumerable<Marker> markers, long? stop, Action<byte[], int> fill, string source = null) =>
+        Build(sampleRate, channels, frames, regions, jumps, markers, stop, fill, null, source);
+
+    /// <summary>
+    /// The same, its samples streamed from <paramref name="samples"/> as they're played rather than held:
+    /// <see cref="Bytes"/> is only the header and map.
+    /// </summary>
+    public static ImusSound Build(int sampleRate, IEnumerable<Region> regions, IEnumerable<Jump> jumps,
+        IEnumerable<Marker> markers, long? stop, StreamedSamples samples, string source = null) =>
+        Build(sampleRate, samples.Channels, samples.Frames, regions, jumps, markers, stop, null, samples, source);
+
+    private static ImusSound Build(int sampleRate, int channels, long frames, IEnumerable<Region> regions, IEnumerable<Jump> jumps,
+        IEnumerable<Marker> markers, long? stop, Action<byte[], int> fill, StreamedSamples samples, string source)
     {
         int bpf = channels * 2;
         var map = new MemoryStream();
@@ -128,18 +160,19 @@ public sealed class ImusSound
 
         long dataLength = frames * bpf;
         if (dataOffset + dataLength > Array.MaxLength) throw new InvalidDataException("track too long for one iMUS sound");
-        var bytes = new byte[dataOffset + dataLength];
+        var bytes = new byte[dataOffset + (samples == null ? dataLength : 0)];
         var span = bytes.AsSpan();
         BinaryPrimitives.WriteUInt32BigEndian(span, IMUS);
-        BinaryPrimitives.WriteUInt32BigEndian(span[4..], (uint)(bytes.Length - 8));
+        BinaryPrimitives.WriteUInt32BigEndian(span[4..], (uint)(dataOffset + dataLength - 8));
         BinaryPrimitives.WriteUInt32BigEndian(span[8..], MAP);
         BinaryPrimitives.WriteUInt32BigEndian(span[12..], (uint)map.Length);
         map.ToArray().CopyTo(span[16..]);
         BinaryPrimitives.WriteUInt32BigEndian(span[(dataOffset - 8)..], DATA);
         BinaryPrimitives.WriteUInt32BigEndian(span[(dataOffset - 4)..], (uint)dataLength);
-        fill(bytes, dataOffset);
+        fill?.Invoke(bytes, dataOffset);
         var sound = Parse(bytes);
         sound.Source = source;
+        if (samples != null) (sound.Streamed, sound.DataLength) = (samples, (int)dataLength);
         return sound;
     }
 

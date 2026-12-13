@@ -116,6 +116,7 @@ public sealed class ImusPlayer : IAudioSource
             _fadeTotal = _fadeDone = 0;
             _offset = target;
             _remaining = r.Offset + r.Length - target;
+            _sound.Prefetch(target);
             return true;
         }
         return false;
@@ -144,7 +145,7 @@ public sealed class ImusPlayer : IAudioSource
 
             int frames = (int)Math.Min(want - written, _remaining / _bpf);
             var dst = buffer.Slice(written * channels, frames * channels);
-            Pcm.ToFloat(_sound.Bytes, _sound.Bits, _offset, dst, frames * channels);
+            _sound.ToFloat(_offset, dst, frames * channels);
             if (Crossfading) MixCrossfade(dst, frames, channels);
 
             _offset += (long)frames * _bpf;
@@ -163,7 +164,7 @@ public sealed class ImusPlayer : IAudioSource
         int n = (int)Math.Min(frames, _fadeTotal - _fadeDone);
         if (_fadeBuffer.Length < n * channels) _fadeBuffer = new float[n * channels];
         var old = _fadeBuffer.AsSpan(0, n * channels);
-        Pcm.ToFloat(_sound.Bytes, _sound.Bits, _fadeOffset, old, n * channels);
+        _sound.ToFloat(_fadeOffset, old, n * channels);
         for (int i = 0; i < n; i++)
         {
             float oldGain = 1f - (float)(_fadeDone + i) / _fadeTotal;

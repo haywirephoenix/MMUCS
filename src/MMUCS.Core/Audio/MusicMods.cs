@@ -117,8 +117,8 @@ public sealed class MusicMods
     }
 
     /// <summary>
-    /// <paramref name="track"/> as an iMUS sound the game's music player plays like its own: the stretch from
-    /// start to end, a region up to the loop, the loop and the tail, a jump from the loop's end to its start
+    /// <paramref name="track"/> as an iMUS sound the game's music player plays like its own, decoded as it plays
+    /// (<see cref="StreamedSamples"/>): the stretch from start to end, a region up to the loop, the loop and the tail, a jump from the loop's end to its start
     /// (unless it doesn't loop) and the "_end" marker there.
     /// </summary>
     /// <paramref name="gameLoops"/> is whether the game's own track loops, for a track whose loop isn't given.
@@ -143,7 +143,9 @@ public sealed class MusicMods
         var markers = new[] { new ImusSound.Marker(0, Path.GetFileNameWithoutExtension(track.File)), new ImusSound.Marker(loopEnd, "_end") };
         // The game's music is 16-bit; a 24-bit soundtrack is shortened to it.
         if (flac.Channels > 2) throw new InvalidDataException($"{Path.GetFileName(track.File)}: {flac.Channels} channels (mono or stereo only)");
-        return ImusSound.Build(rate, flac.Channels, length, regions, jumps, markers, length,
-            (bytes, at) => flac.Decode16(first, length, bytes, at), track.File);
+        // Decoded as it plays, from where it starts here: the start is ready to play when it's handed on.
+        var samples = new StreamedSamples(flac, first, length, jumps.Select(j => (j.Offset, j.Destination)));
+        samples.Warm(0);
+        return ImusSound.Build(rate, regions, jumps, markers, length, samples, track.File);
     }
 }
