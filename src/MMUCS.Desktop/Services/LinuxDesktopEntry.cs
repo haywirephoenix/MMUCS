@@ -65,14 +65,14 @@ public static class LinuxDesktopEntry
             .Append("[Desktop Entry]\n")
             .Append("Type=Application\n")
             .Append("Name=MMUCS\n")
-            .Append("Comment=Modular Media Unpacker Content Studio\n")
+            .Append("Comment=Explore, play and mod SCUMM v8 games\n")
             .Append("Exec=").Append(exec).Append(" %f\n")
             // An absolute path, not the theme name: a stale ~/.local/share/icons/hicolor/icon-theme.cache
             // (written by another app's installer) hides icons it doesn't list from GNOME Shell.
             .Append("Icon=").Append(iconPath.Replace("\\", "\\\\")).Append('\n')
             .Append("StartupWMClass=").Append(WmClass).Append('\n')
             .Append("Terminal=false\n")
-            .Append("Categories=Graphics;Viewer;\n")
+            .Append("Categories=Game;Graphics;Viewer;\n")
             .ToString();
 
         string appsDir = Path.Combine(data, "applications");
