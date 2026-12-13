@@ -12,7 +12,8 @@ internal static class CostumeCommand
     public static int Run(ScummBlock root, List<string> a, Func<List<string>, string, string> takeOption)
     {
         string dirOption = takeOption(a, "--dir");
-        if (a.Count < 2 || !int.TryParse(a[1], out int number)) throw new UsageException("costume N [ANIM…] [--dir D]");
+        if (a.Count >= 2 && a[1] == "all") return All(root);
+        if (a.Count < 2 || !int.TryParse(a[1], out int number)) throw new UsageException("costume N [ANIM…] [--dir D] | costume all");
         var anims = new List<int>();
         foreach (string s in a.Skip(2))
             anims.Add(int.TryParse(s, out int n) ? n : throw new UsageException($"{s} isn't an animation number"));
@@ -31,6 +32,10 @@ internal static class CostumeCommand
                 foreach (byte v in surface.Pixels)
                     if (v != d.TransparentIndex && AkosFrames.Global(v, d.Palette.Span, d.IsPassthroughPalette) is int g and > 0 and < 8)
                         shadows[g] = shadows.GetValueOrDefault(g) + 1;
+        // How its cels are stored, and how many pixels draw the palette's black (global 0) through a local colour: an export
+        // before 2026-12-13 made those see-through (costume 318's outlines), and upscales made from it have gaps there.
+        Console.WriteLine($"codec {(int)d.Header.Codec} ({d.Header.Codec}), palette {d.Palette.Length} colours{(d.IsPassthroughPalette ? " (passthrough)" : "")}, " +
+                          $"black (global 0) pixels: {BlackPixels(d)}");
         Console.WriteLine($"shadow colours: {(shadows.Count == 0 ? "none" : string.Join(", ", shadows.OrderBy(kv => kv.Key).Select(kv => $"table {kv.Key} ({kv.Value} pixels)")))}");
 
         int chores = AkosFrames.ChoreCount(d);
@@ -51,6 +56,43 @@ internal static class CostumeCommand
                 foreach (var limb in AkosFrames.GetLimbs(d, chore))
                     PrintSteps(d, limb);
             }
+        return 0;
+    }
+
+    /// <summary>
+    /// How many of <paramref name="d"/>'s cel pixels draw global 0 (the palette's black) through a local colour of a
+    /// local-index costume (a passthrough costume's black is a room colour, not slot 0).
+    /// </summary>
+    private static int BlackPixels(AkosData d)
+    {
+        if (d.IsPassthroughPalette) return 0;
+        var akpl = d.Palette.Span;
+        var black = new bool[256];
+        for (int l = 1; l < akpl.Length && l < 256; l++) black[l] = akpl[l] == 0;
+        int n = 0;
+        for (int cel = 0; cel < d.CelOffsets.Length; cel++)
+            if (AkosFrames.GetCel(d, cel) is { } surface)
+                foreach (byte v in surface.Pixels)
+                    if (v != d.TransparentIndex && black[v]) n++;
+        return n;
+    }
+
+    /// <summary><c>costume all</c>: every costume that draws the palette's black through a local colour (<see cref="BlackPixels"/>), with its folder.</summary>
+    private static int All(ScummBlock root)
+    {
+        int costumes = 0, found = 0, misses = 0;
+        for (int number = 1; misses < 64; number++)
+        {
+            if (RoomActors.CostumeBlock(root, number) is not { } akos) { misses++; continue; }
+            misses = 0;
+            costumes++;
+            var d = AkosParser.Parse(akos);
+            int black = BlackPixels(d);
+            if (black == 0) continue;
+            found++;
+            Console.WriteLine($"costume {number,4}: {black,7} black pixels  {MMUCS.Core.Scumm.CostumeCelMods.FolderOf(akos)?.Replace('\\', '/') ?? "(in no room)"}");
+        }
+        Console.WriteLine($"{found} of {costumes} costumes draw black (global 0) through a local colour");
         return 0;
     }
 
