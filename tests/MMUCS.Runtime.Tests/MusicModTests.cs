@@ -233,4 +233,42 @@ public class MusicModTests
         // Past the end: only what's there.
         Assert.Equal(100, flac.Decode16(total - 100, 1000, new byte[1000 * bpf]));
     }
+
+    [Fact]
+    public void AModsTrackStreamedReadsWhatDecodingItWholeGives()
+    {
+        if (Game == null || MusicMods.Folder(Game) is not { } folder || !Directory.Exists(folder)) return;
+        var file = MusicMods.Load(Game).Tracks.Values.Select(t => t.File).Where(File.Exists).Distinct().MaxBy(f => new FileInfo(f).Length);
+        if (file == null) return;
+        var flac = Flac.Open(file);
+        int ch = flac.Channels;
+        long first = flac.TotalFrames / 3, length = Math.Min(flac.TotalFrames - first, 10 * StreamedSamples.ChunkFrames + 1234);
+        var whole = new byte[length * ch * 2];
+        Assert.Equal(length, flac.Decode16(first, length, whole));
+        var expected = new float[length * ch];
+        Pcm.ToFloat(whole, 16, 0, expected, expected.Length);
+
+        var streamed = new StreamedSamples(Flac.Open(file), first, length, [(length - 5000, 1000)]);
+        // In order, in reads that cross chunks.
+        var got = new float[length * ch];
+        for (long f = 0; f < length; f += 1000)
+        {
+            int n = (int)Math.Min(1000, length - f);
+            streamed.Read(f, got.AsSpan((int)(f * ch), n * ch), n);
+        }
+        Assert.True(got.AsSpan().SequenceEqual(expected));
+        // Anywhere, as after a seek or a jump.
+        foreach (long f in new[] { 1000L, length / 2, 5, StreamedSamples.ChunkFrames - 7, length - 300 })
+        {
+            var part = new float[300 * ch];
+            streamed.Read(f, part, 300);
+            Assert.True(part.AsSpan().SequenceEqual(expected.AsSpan((int)(f * ch), 300 * ch)), $"from {f}");
+        }
+        // Past the end, silence.
+        var tail = new float[20 * ch];
+        Array.Fill(tail, 1f);
+        streamed.Read(length - 10, tail, 20);
+        Assert.True(tail.AsSpan(0, 10 * ch).SequenceEqual(expected.AsSpan((int)((length - 10) * ch))));
+        Assert.All(tail[(10 * ch)..], v => Assert.Equal(0f, v));
+    }
 }
