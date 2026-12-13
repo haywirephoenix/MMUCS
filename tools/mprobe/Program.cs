@@ -109,7 +109,7 @@ usage: mprobe [--game FILE] COMMAND ...
                        mapping every frame to the picture it shows. NAME picks videos (opening, finale…).
 
   boot [--seconds N] [--click WHAT@S …] [--right-click WHAT@S …] [--key KEY@S …] [--calls] [--every-frame]
-       [--vars V,V…] [--boot N] [--limbs A,A…] [--save FILE@S …] [--load FILE] [--saves DIR]
+       [--vars V,V…] [--boot N] [--limbs A,A…] [--colours S,S…] [--save FILE@S …] [--load FILE] [--saves DIR]
        [--replay [FILE]]
                        Run the game's scripts headless with MMUCS.Runtime's interpreter: the boot script,
                        then N seconds of frames (default 10). Prints each script starting (▸) and ending (◂),
@@ -122,6 +122,8 @@ usage: mprobe [--game FILE] COMMAND ...
                        with the right; --key presses a key (a character, esc, enter, space, f1…f9 or a code).
                        --limbs prints those actors' animation and limbs (position in the sequence, s if
                        stopped) each time they change, with the speech's lip sync while the actor talks.
+                       --colours prints those palette slots (r,g,b and the intensity on them) each time any
+                       changes.
                        SAVE and LOAD show the scripts' temporary save (the F1 menu's) being taken and put
                        back; QUIT a script quitting, which ends the run. --save writes a save file S seconds
                        after boot (as the game window's F6), --load loads one before the frames (as F4).

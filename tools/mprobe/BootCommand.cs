@@ -30,7 +30,9 @@ static class BootCommand
         // --hi-res-actors N: the actors as the game window draws them, a mod's hi-res cels from scale N (of 255) up.
         int? hiResActors = int.TryParse(takeOption(a, "--hi-res-actors"), out int minScale) ? minScale : null;
         var watchLimbs = (takeOption(a, "--limbs") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries).Select(int.Parse).ToArray();
+        var watchColours = (takeOption(a, "--colours") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries).Select(int.Parse).Where(c => c is >= 0 and < 256).ToArray();
         var lastLimbs = new Dictionary<int, string>();
+        string lastColours = null;
         bool calls = a.Contains("--calls"), everyFrame = a.Contains("--every-frame");
         var inputs = new List<(int Jiffy, string What, string Spec)>();
         for (string c; (c = takeOption(a, "--click")) != null;) inputs.Add(Timed(c, "click"));
@@ -272,6 +274,18 @@ static class BootCommand
             if (i == releaseRight) loop.Release(MouseButton.Right);
             loop.Tick();
             if (quit) break;
+            if (watchColours.Length > 0)
+            {
+                // Each change of the watched slots' colours on the screen, with the intensity the scripts gave them.
+                var pal = vm.Palette;
+                string now = string.Join("  ", watchColours.Select(c => $"{c}: {pal.Current[c * 3]},{pal.Current[c * 3 + 1]},{pal.Current[c * 3 + 2]} " +
+                                                                      $"(intensity {pal.Intensity[c * 3]},{pal.Intensity[c * 3 + 1]},{pal.Intensity[c * 3 + 2]})"));
+                if (now != lastColours)
+                {
+                    lastColours = now;
+                    Console.WriteLine($"{loop.Jiffies / 60.0,7:0.000} s  f{loop.Frames,-4} COLOURS {now}");
+                }
+            }
             foreach (int n in watchLimbs)
             {
                 // Each change of the actor's limbs (frame, position in the sequence) or of where it stands and how
@@ -488,7 +502,7 @@ static class BootCommand
         var hiRes = gameFile == null ? null : HiResMods.Load(gameFile);
         var indexed = MMUCS.Player.Rooms.RoomSceneBuilder.BuildIndexedAsync(model, StateOf, mods: gameFile == null ? null : ObjectImageMods.Load(gameFile),
             shadowTables: [.. vm.Palette.ShadowFactors], hiRes: hiRes).GetAwaiter().GetResult();
-        var scene = hiResActors != null ? indexed.Paletted(screen) : indexed.Colour(screen);
+        var scene = hiResActors != null ? indexed.Paletted(screen, light: vm.Palette.Light) : indexed.Colour(screen);
         if (scene.HiResBackground is { } hb)
             Console.WriteLine($"hi-res background from {hiRes.Background(model).Mod} ({hb.Image.Width}×{hb.Image.Height}), {(hb.Tinted == null ? "in the colours it was made in" : "tinted: the screen's colours differ from the room's")}");
         foreach (var o in scene.Objects.Where(o => o.HiRes != null))
