@@ -171,6 +171,8 @@ half4 main(float2 p) {
     {
         public SKImage Palette, Fade, Strip; // Strip: the palette with the frame's clashing colours put right (Settled), or Palette
         public bool Even; // the strip was made for EvenTint
+        public SKColorFilter Flat; // tinted evenly, flat: the one tint every pixel takes (Change), in place of the tint shader
+        public (float R, float G, float B)? Change;
         public SKShader[] Shaders;
         public bool[] Mipmapped;
         public readonly SKPaint Fill = new();
@@ -186,6 +188,18 @@ half4 main(float2 p) {
     /// </summary>
     public static bool EvenTint { get; set; } = true;
 
+    /// <summary>The frame has colours the actor's remap put in place of the costume's (<see cref="AkosFrames.HiResFrame.Remapped"/>): tinted colour by colour.</summary>
+    public bool Remaps { get; init; }
+
+    /// <summary>The frame's even tint against <paramref name="palette"/> (a strip, <see cref="EvenChange"/>), or null without one to go by.</summary>
+    private (float R, float G, float B)? Change(SKImage palette)
+    {
+        if (Painted == null || PaintedPixels == null) return null;
+        using var pixels = palette.PeekPixels();
+        if (pixels == null || pixels.ColorType != SKColorType.Rgba8888 || pixels.Width < 256) return null;
+        return EvenChange(pixels.GetPixelSpan(), Painted, PaintedPixels);
+    }
+
     /// <summary>Whether a step has a shadow of its own (<see cref="DrawShadow"/>).</summary>
     public bool HasShadow => _hasShadow ??= Steps.Any(s => s.Shadow != null); // asked each draw
 
@@ -198,22 +212,35 @@ half4 main(float2 p) {
     /// Draws the steps over <paramref name="bounds"/> (where the frame's picture goes), tinted to <paramref name="palette"/>
     /// (the screen's colours as a strip, <see cref="PaletteImages.Strip"/>) when given, with <paramref name="paint"/> on the whole.
     /// Where its colour was black the art follows <paramref name="fade"/> (<see cref="HiResTint.FadeStrip"/>, null: none).
+    /// <paramref name="evenTint"/>: tinted evenly or colour by colour, in place of <see cref="EvenTint"/>.
     /// </summary>
-    public void Draw(SKCanvas canvas, SKRect bounds, SKImage palette, SKPaint paint = null, SKImage fade = null)
+    public void Draw(SKCanvas canvas, SKRect bounds, SKImage palette, SKPaint paint = null, SKImage fade = null, bool? evenTint = null)
     {
         var drawn = _drawn;
         lock (drawn)
         {
-            bool even = EvenTint;
-            if (drawn.Shaders == null || !ReferenceEquals(drawn.Palette, palette) || !ReferenceEquals(drawn.Fade, fade) || drawn.Even != even)
+            bool even = evenTint ?? EvenTint;
+            if (drawn.Shaders == null || !ReferenceEquals(drawn.Palette, palette) || drawn.Even != even || (drawn.Flat == null && !ReferenceEquals(drawn.Fade, fade)))
             {
-                if (drawn.Shaders != null) foreach (var old in drawn.Shaders) old?.Dispose();
-                drawn.Shaders = new SKShader[Steps.Count];
-                drawn.Mipmapped = new bool[Steps.Count];
-                if (!ReferenceEquals(drawn.Palette, palette) || drawn.Even != even)
+                bool colours = !ReferenceEquals(drawn.Palette, palette) || drawn.Even != even;
+                // Evenly tinted, every pixel takes one tint: the art drawn through a colour filter, not the tint shader's
+                // look-ups at each pixel, and a new palette (a fade's every step) only a new filter. Not with a remap,
+                // whose colours follow the screen one by one, nor a frame with no colour to go by.
+                var change = colours && even && palette != null && !Remaps ? Change(palette) : colours ? null : drawn.Change;
+                bool rebuild = drawn.Shaders == null || (change == null) != (drawn.Flat == null) || change == null;
+                if (rebuild)
+                {
+                    if (drawn.Shaders != null) foreach (var old in drawn.Shaders) old?.Dispose();
+                    drawn.Shaders = new SKShader[Steps.Count];
+                    drawn.Mipmapped = new bool[Steps.Count];
+                }
+                if (colours)
                 {
                     if (!ReferenceEquals(drawn.Strip, drawn.Palette)) drawn.Strip?.Dispose();
-                    drawn.Strip = palette == null ? null : Settled(palette, even);
+                    drawn.Strip = palette == null || change != null ? null : Settled(palette, even);
+                    drawn.Flat?.Dispose();
+                    drawn.Flat = change is var (r, g, b) ? SKColorFilter.CreateColorMatrix([r, 0, 0, 0, 0, 0, g, 0, 0, 0, 0, 0, b, 0, 0, 0, 0, 0, 1, 0]) : null;
+                    drawn.Change = change;
                 }
                 (drawn.Palette, drawn.Fade, drawn.Even) = (palette, fade, even);
             }
@@ -232,14 +259,16 @@ half4 main(float2 p) {
                 if (drawn.Shaders[i] == null || drawn.Mipmapped[i] != mipmapped)
                 {
                     drawn.Shaders[i]?.Dispose();
-                    // Tinted takes the art's shader (and disposes it); without the effect, the art untinted.
-                    drawn.Shaders[i] = (palette == null ? null : Tinted(step.Art.Shader(canvas, step.Matrix), drawn.Strip, fade)) ?? step.Art.Shader(canvas, step.Matrix);
+                    // Tinted takes the art's shader (and disposes it); without the effect, or tinted flat, the art as it is.
+                    drawn.Shaders[i] = (palette == null || drawn.Flat != null ? null : Tinted(step.Art.Shader(canvas, step.Matrix), drawn.Strip, fade)) ?? step.Art.Shader(canvas, step.Matrix);
                     drawn.Mipmapped[i] = mipmapped;
                 }
                 drawn.Fill.Shader = drawn.Shaders[i];
+                drawn.Fill.ColorFilter = drawn.Flat;
                 canvas.DrawRect(step.Area, drawn.Fill);
             }
             drawn.Fill.Shader = null;
+            drawn.Fill.ColorFilter = null;
             canvas.Restore();
             canvas.Restore();
         }
@@ -378,18 +407,7 @@ half4 main(float2 p) {
     /// </summary>
     public static bool Evenly(byte[] strip, byte[] painted, int[] pixels)
     {
-        double r = 0, g = 0, b = 0, weight = 0;
-        for (int i = 0; i < 256; i++)
-        {
-            int o = i * 4;
-            if (painted[o + 3] == 0 || pixels[i] == 0 || Luma(painted, o) < 48) continue;
-            r += pixels[i] * (strip[o] + 2.0) / (painted[o] + 2.0);
-            g += pixels[i] * (strip[o + 1] + 2.0) / (painted[o + 1] + 2.0);
-            b += pixels[i] * (strip[o + 2] + 2.0) / (painted[o + 2] + 2.0);
-            weight += pixels[i];
-        }
-        if (weight == 0) return false;
-        (r, g, b) = (r / weight, g / weight, b / weight);
+        if (EvenChange(strip, painted, pixels) is not var (r, g, b)) return false;
         bool any = false;
         for (int i = 0; i < 256; i++)
         {
@@ -402,8 +420,27 @@ half4 main(float2 p) {
         }
         return any;
 
-        static double Luma(byte[] c, int o) => 0.299 * c[o] + 0.587 * c[o + 1] + 0.114 * c[o + 2];
         static byte Clamp(double v) => (byte)Math.Clamp((int)(v + 0.5), 0, 255);
+    }
+
+    /// <summary>
+    /// How the screen (<paramref name="strip"/>, RGBA, its first 256 pixels the screen's colours) changes a frame's colours as a
+    /// whole, each channel's screen over painted (<paramref name="painted"/>) averaged by how many of its pixels are in each
+    /// (<paramref name="pixels"/>), dark colours not counted: what <see cref="Evenly"/> tints by. Null with none to go by.
+    /// </summary>
+    public static (float R, float G, float B)? EvenChange(ReadOnlySpan<byte> strip, byte[] painted, int[] pixels)
+    {
+        double r = 0, g = 0, b = 0, weight = 0;
+        for (int i = 0; i < 256; i++)
+        {
+            int o = i * 4;
+            if (painted[o + 3] == 0 || pixels[i] == 0 || 0.299 * painted[o] + 0.587 * painted[o + 1] + 0.114 * painted[o + 2] < 48) continue;
+            r += pixels[i] * (strip[o] + 2.0) / (painted[o] + 2.0);
+            g += pixels[i] * (strip[o + 1] + 2.0) / (painted[o + 1] + 2.0);
+            b += pixels[i] * (strip[o + 2] + 2.0) / (painted[o + 2] + 2.0);
+            weight += pixels[i];
+        }
+        return weight == 0 ? null : ((float)(r / weight), (float)(g / weight), (float)(b / weight));
     }
 
     /// <summary>
@@ -520,6 +557,6 @@ half4 main(float2 p) {
         var indices = SKImage.FromPixelCopy(new SKImageInfo(width, height, SKColorType.Alpha8, SKAlphaType.Premul), plan.Indices, width);
         var baseImage = SKImage.FromPixelCopy(new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul), plan.Base, width * 4);
         var (painted, paintedPixels) = PaintedOf(plan.Indices, plan.Base, plan.Remapped);
-        return new HiResActor(steps, indices, baseImage) { Used = UsedOf(plan.Indices, plan.Base), Painted = painted, PaintedPixels = paintedPixels };
+        return new HiResActor(steps, indices, baseImage) { Used = UsedOf(plan.Indices, plan.Base), Painted = painted, PaintedPixels = paintedPixels, Remaps = plan.Remapped != null };
     }
 }
