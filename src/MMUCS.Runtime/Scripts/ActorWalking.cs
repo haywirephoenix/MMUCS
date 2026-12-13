@@ -377,6 +377,12 @@ public sealed partial class ActorTable
 
         if (Math.Abs(a.X - a.WalkCurX) > distX) a.X = a.WalkNextX;
         if (Math.Abs(a.Y - a.WalkCurY) > distY) a.Y = a.WalkNextY;
+        // Not ScummVM: at a leg's end, on the way into the next box, the actor is in it now, not from the next frame's
+        // walk. The scripts that set a walk speed by box (room 15's stairs: 100 on boxes 7 and 8, 12 on box 9) see it
+        // before its first step there; ScummVM's took that step at the speed of the box before, Guybrush coming up the
+        // stairs 77 px from below the screen at once instead of climbing into view.
+        if (a.X == a.WalkNextX && a.Y == a.WalkNextY && (a.Moving & Actor.LastLeg) == 0 && a.Walkbox != a.WalkCurBox)
+            SetBox(a, a.WalkCurBox);
         return 1;
     }
 
