@@ -10,7 +10,7 @@ namespace MMUCS.Benchmarks;
 /// with the image mods beside it, as the window runs it: a jiffy ticked (the engine's step, which the window's thread waits
 /// for) and a frame captured every 1/60 s. Run twice: with a costume's mod cels read in the step, as the window did, and read
 /// on workers (<see cref="ScriptedGame.CostumeModsInBackground"/>, and actors' frames rendered on workers too, as the window does). Prints the longest ticks and captures (the hitches), and
-/// how long the room stayed black. Options after the game: <c>--boot N</c>, <c>--seconds S</c> (default 8), <c>--only step|workers</c>.
+/// how long the room stayed black. Options after the game: <c>--boot N</c>, <c>--seconds S</c> (default 8), <c>--only step|workers</c>, <c>--hires-min N</c>.
 /// </summary>
 public static class ModPlay
 {
@@ -29,6 +29,8 @@ public static class ModPlay
             if (Opt("--seconds") == null) seconds = read.Events.Max(e => e.Jiffy) / 60.0 + 1;
         }
         _trace = Array.IndexOf(args, "--trace") >= 0;
+        // --hires-min N: actors scaled below N (of 255) drawn from their cels in game pixels, as the window's Ctrl+R sets it.
+        _hiResMin = int.TryParse(Opt("--hires-min"), out int h) ? h : ScriptedView.DefaultHiResMinScale;
         // --on-change: captured only when the game or the view says it changed, as the window does (else every jiffy).
         _onChange = Array.IndexOf(args, "--on-change") >= 0;
         // --shots FROM-TO DIR: each capture in those jiffies saved as DIR/jJIFFY.png (1920×1080), to see what the window drew.
@@ -45,6 +47,7 @@ public static class ModPlay
 
     private static List<InputRecording.Event> _replay;
     private static bool _trace, _onChange;
+    private static int _hiResMin;
     private static (long From, long To, string Dir)? _shots;
 
     /// <summary>The window's UI thread, as far as the view's posts go: run in the loop, between jiffies.</summary>
@@ -58,7 +61,7 @@ public static class ModPlay
     {
         using var game = new ScriptedGame { BootParam = boot, CostumeModsInBackground = background };
         game.Load(root, Host.GameFile);
-        var view = new ScriptedView(game) { RenderActorsOnWorkers = background, PreloadRooms = background };
+        var view = new ScriptedView(game) { RenderActorsOnWorkers = background, PreloadRooms = background, HiResMinScale = _hiResMin };
         long jiffies = 0;
         if (_trace) view.Trace = line => Console.WriteLine($"    jiffy {jiffies}: {line}");
         game.Verbose = _trace;
