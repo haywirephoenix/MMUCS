@@ -347,6 +347,7 @@ public class ModdingToolsTests
             Assert.Equal("Actors ×2", vm.Pack.RescaleName);
             Assert.Equal("Actors_2x", vm.Pack.RescaleFolder);
             Assert.True(vm.Pack.CanRescale);
+            Assert.Equal("Make copy", vm.Pack.RescaleAction);
             vm.Pack.RescaleFolder = "Taken"; // has something in it
             Assert.False(vm.Pack.CanRescale);
             vm.Pack.RescaleFolder = "../Actors_2x";
@@ -365,6 +366,25 @@ public class ModdingToolsTests
             Assert.True(File.Exists(Path.Combine(costume, "cel_000.png"))); // the original only read
             Assert.Equal(2, vm.Pack.Mods.Count);
             Assert.DoesNotContain(vm.Pack.Mods, r => r.Mod.Scale == 2 && ModPacker.LowerScales(r.Mod.Scale).Count > 0);
+
+            // The copy is there now: the button makes it again, keeping the copy's name and that it's on.
+            vm.Pack.Selected = vm.Pack.Mods.Single(r => r.Mod.Folder == mod);
+            Assert.True(vm.Pack.Rebuilds);
+            Assert.Equal("Rebuild copy", vm.Pack.RescaleAction);
+            Assert.True(vm.Pack.CanRescale);
+            Assert.Equal("Actors ×2", vm.Pack.RescaleName);
+            File.Delete(Path.Combine(mods, "Actors_2x", "rooms", "001_logo", "costumes", "akos_0", ModPack.FileName));
+            vm.Pack.TurnOffOriginal = false;
+
+            await vm.Pack.RescaleAsync();
+
+            Assert.StartsWith("Rebuilt the copy of Actors at ×2", vm.Pack.Summary);
+            Assert.True(File.Exists(Path.Combine(mods, "Actors_2x", "rooms", "001_logo", "costumes", "akos_0", ModPack.FileName)));
+            Assert.True((bool)System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(mods, "Actors_2x", "mod.json")))!["enabled"]!);
+            Assert.Equal(2, vm.Pack.Mods.Count);
+            vm.Pack.RescaleFolder = "Taken"; // not a copy: still refused
+            Assert.False(vm.Pack.CanRescale);
+            Assert.Equal("Make copy", vm.Pack.RescaleAction);
         }
         finally { Directory.Delete(dir, true); }
     }
