@@ -68,6 +68,15 @@ public sealed class ScreenPalette
     /// </summary>
     public byte[] ShadowGains { get; } = new byte[ShadowSlots * 3];
 
+    /// <summary>
+    /// The colours each shadow table changes, a first and last for each (0, 255: all): a table leaves the others as
+    /// they are, so a shadow pixel over one of them doesn't shade it. Room 71's table 2 (231–255, the actors' colours)
+    /// darkens Guybrush outside the lantern's light through a big blob, and leaves the wall under the blob alone.
+    /// </summary>
+    public byte[] ShadowRanges => _shadowRanges ??= RangesOf(Shadows); // found from the tables for a save from before it
+
+    private byte[] _shadowRanges;
+
     /// <summary>Goes up each time a colour changes.</summary>
     public int Version { get; private set; }
 
@@ -219,6 +228,8 @@ public sealed class ScreenPalette
         ShadowGains[slot * 3] = Gain(redScale);
         ShadowGains[slot * 3 + 1] = Gain(greenScale);
         ShadowGains[slot * 3 + 2] = Gain(blueScale);
+        ShadowRanges[slot * 2] = (byte)start;
+        ShadowRanges[slot * 2 + 1] = (byte)end;
         for (int i = start; i <= end; i++)
             table[i] = (byte)Nearest(Current[i * 3] * redScale >> 8, Current[i * 3 + 1] * greenScale >> 8, Current[i * 3 + 2] * blueScale >> 8);
     }
@@ -233,6 +244,25 @@ public sealed class ScreenPalette
         Array.Clear(Shadows);
         Array.Clear(ShadowFactors);
         Array.Clear(ShadowGains);
+        _shadowRanges = null; // every colour to black: all of them changed
+    }
+
+    /// <summary>Each table's first and last colour it changes (not mapped to itself), or 0, 255 for a table that changes none.</summary>
+    private static byte[] RangesOf(byte[] shadows)
+    {
+        var ranges = new byte[ShadowSlots * 2];
+        for (int slot = 0; slot < ShadowSlots; slot++)
+        {
+            var table = shadows.AsSpan(slot * Colours, Colours);
+            int first = 0, last = Colours - 1;
+            while (first < Colours && table[first] == first) first++;
+            while (last > first && table[last] == last) last--;
+            // A cleared table maps 0 to itself (black), and one that changes nothing is as good as all.
+            if (first <= 1 || first == Colours) (first, last) = (0, Colours - 1);
+            ranges[slot * 2] = (byte)first;
+            ranges[slot * 2 + 1] = (byte)last;
+        }
+        return ranges;
     }
 
     /// <summary>A scale's colour-dodge amount (<see cref="ShadowGains"/>): 0 up to 256, as it doesn't brighten.</summary>
