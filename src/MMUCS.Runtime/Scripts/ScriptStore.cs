@@ -119,7 +119,7 @@ public sealed record ObjectPlace(int Slot, int Id, int Parent, int ParentState, 
     /// A copy for the engine's state, hotspots and all: a load puts saved places back into the live ones in place
     /// (<see cref="StateGraph.Restore{T}"/>), which mustn't reach the store's, shared by every visit to the room.
     /// </summary>
-    public ObjectPlace Own() => this with { Hotspots = Hotspots.ToArray() };
+    public ObjectPlace Own() => this with { Hotspots = [.. Hotspots] };
 }
 
 /// <summary>

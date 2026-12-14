@@ -134,7 +134,7 @@ public sealed class DebugConsole
         if (how == "scummvm")
         {
             // ScummVM's room command: the ego goes along, wherever it stood, then the scene starts.
-            if (ego != null) ego.Room = room;
+            ego?.Room = room;
             vm.StartScene(room);
             return $"Went to room {RoomLine(room)} with the ego where it stood (ScummVM's way).";
         }
@@ -159,7 +159,7 @@ public sealed class DebugConsole
 
         if (way == null || (way.WithEgo && ego == null))
         {
-            if (ego != null) ego.Room = room;
+            ego?.Room = room;
             vm.StartScene(room);
             return $"Went to room {RoomLine(room)} with the ego where it stood: no code enters it with constants.";
         }
@@ -207,7 +207,7 @@ public sealed class DebugConsole
         }
     }
 
-    private string EntranceLine(ScriptVm vm, RoomEntrance e)
+    private static string EntranceLine(ScriptVm vm, RoomEntrance e)
     {
         string walk = e.WalkX != -1 ? $", walking to {e.WalkX}, {e.WalkY}" : "";
         string what = e.Kind switch
