@@ -181,8 +181,7 @@ public static class RoomSceneBuilder
     /// </summary>
     /// <remarks>With <paramref name="hiRes"/> the picture leaves out what the frame's hi-res mod cels cover (<see cref="HiResFrame"/> draws them).</remarks>
     public static (RgbaImage Image, int OriginX, int OriginY)? CostumeFrame(AkosData data, ScummBlock akos, AkosFrame frame, int scale, bool mirrored,
-        byte[] screen = null, int[] remap = null, AkosShadow shadow = null, bool hiRes = false, CancellationToken token = default,
-        Func<int, byte[]> buffer = null)
+        byte[] screen = null, int[] remap = null, AkosShadow shadow = null, bool hiRes = false, Func<int, byte[]> buffer = null, CancellationToken token = default)
     {
         if (frame is not { IsEmpty: false }) return null;
         lock (data)
@@ -444,7 +443,7 @@ public static class RoomSceneBuilder
         var shadow = shadowFactors != null ? new AkosShadow(p.ShadowMode, shadowFactors, shadowGains) { Pooled = true } : null;
         try
         {
-            if (CostumeFrame(data, p.Costume.Block, p.Frame, scale, p.Mirrored, screen, screen == null ? null : p.Remap, shadow, hiRes, default, Rent) is not var (rgba, ox, oy))
+            if (CostumeFrame(data, p.Costume.Block, p.Frame, scale, p.Mirrored, screen, screen == null ? null : p.Remap, shadow, hiRes, Rent, default) is not var (rgba, ox, oy))
                 return null;
             var plan = hiRes ? HiResPlanFor(data, p.Frame, scale, p.Mirrored, p.Remap, shadow?.Mode == 3) : null;
             var hiResActor = plan == null ? null : HiResActor.Build(plan, rgba.Width, rgba.Height, ox, oy, p.Scale);

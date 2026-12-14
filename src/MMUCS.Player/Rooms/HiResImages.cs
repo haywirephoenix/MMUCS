@@ -221,7 +221,7 @@ public static class HiResImages
         return keys[level] ??= level == 0 ? cel.File + "#cel" : cel.File + "#cel/" + (1 << level);
     }
 
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<AkosHiResCel, string[]> CelKeys = new();
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<AkosHiResCel, string[]> CelKeys = [];
 
     /// <summary>
     /// How much larger the PNG is than <paramref name="image"/>, a cel's picture made smaller (<see cref="LevelFor"/>), across
@@ -230,7 +230,7 @@ public static class HiResImages
     public static (float X, float Y) Reduction(SKImage image) =>
         image != null && Reduced.TryGetValue(image, out var r) ? r.Value : (1f, 1f);
 
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<SKImage, System.Runtime.CompilerServices.StrongBox<(float, float)>> Reduced = new();
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<SKImage, System.Runtime.CompilerServices.StrongBox<(float, float)>> Reduced = [];
 
     /// <summary>
     /// A cel's picture over its own pixels: unpacked into an array on the pinned heap, uninitialised (every pixel is written),
