@@ -296,6 +296,61 @@ public class WalkTests
     }
 
     [Fact]
+    public void The_verb_coin_opens_beside_the_640_screen_in_the_wider_view_and_stays_inside_the_room()
+    {
+        if (Game == null) return;
+        var root = ScummProject.Load(ScummProject.FindRelatedFiles(Game), null);
+        using var game = new ScriptedGame { BootParam = 15 };
+        game.Load(root, Game);
+        game.Widescreen = true; // whatever the mods beside the game say
+        game.Play();
+        for (int i = 0; i < 150; i++) game.Tick();
+        var vm = game.Vm;
+        Assert.Equal(107, vm.ViewSides);
+        vm.CameraAt(1776, 240); // the view stops at the town's right end, 1669, the 640 screen's edge at 1989
+        Assert.Equal(1669, vm.CameraX);
+
+        // Held on the Barbery Coast sign (room x 1952-2032) beside the screen: the click script opens the coin there (it took
+        // only clicks on the screen), where it's held, not pushed back to 60 px inside the screen (1929).
+        game.Loop.Mouse = (661, 240);
+        for (int i = 0; i < 10; i++) game.Tick();
+        Assert.Equal(2010, vm.State[EngineVars.VirtMouseX]);
+        Assert.Equal(vm.Scripts.ObjectId("town-barbery-coast-sign"), vm.FindObject(2010, 240));
+        game.Loop.Press(MouseButton.Left);
+        for (int i = 0; i < 60; i++) game.Tick();
+        Assert.Equal(1, vm.Actors[50].Costume);
+        Assert.Equal((2010, vm.CurrentRoom), (vm.Actors[50].X, vm.Actors[50].Room));
+        game.Loop.Release(MouseButton.Left);
+        Assert.Equal(0, game.Faults);
+    }
+
+    [Fact]
+    public void An_exit_s_name_beside_the_640_screen_goes_up_by_its_arrow_not_at_the_screen_s_edge()
+    {
+        if (Game == null) return;
+        var root = ScummProject.Load(ScummProject.FindRelatedFiles(Game), null);
+        using var game = new ScriptedGame { BootParam = 53 };
+        game.Load(root, Game);
+        game.Widescreen = true; // whatever the mods beside the game say
+        game.Play();
+        for (int i = 0; i < 150; i++) game.Tick();
+        var vm = game.Vm;
+        Assert.Equal(53, vm.CurrentRoom);
+        vm.CameraAt(0, 240); // Blood Island's map at its left end: the view at 427, the 640 screen's edge at 107
+        Assert.Equal(427, vm.CameraX);
+
+        // Over the windmill's exit (room x 56-104, beside the screen) the cursor script (global 39) puts its name 3 px right
+        // of the pointer, kept 40 px inside the wider view (-67 on the screen), no longer pushed to 40.
+        int exit = vm.Scripts.ObjectId("blood-map-ext-windmill-door");
+        game.Loop.Mouse = (80 - 107, 240);
+        for (int i = 0; i < 10; i++) game.Tick();
+        Assert.Equal(exit, vm.FindObject(vm.State[EngineVars.VirtMouseX], vm.State[EngineVars.VirtMouseY]));
+        var name = Assert.Single(vm.ScreenTexts, t => !t.OverActor && t.Text.Length > 0);
+        Assert.Equal(80 - 107 + 3, name.X);
+        Assert.Equal(0, game.Faults);
+    }
+
+    [Fact]
     public void The_mouse_reaches_the_room_shown_beside_the_screen_so_the_town_s_end_exit_can_be_pointed_at()
     {
         if (Game == null) return;
