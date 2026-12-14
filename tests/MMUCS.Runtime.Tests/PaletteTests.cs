@@ -111,6 +111,27 @@ public class PaletteTests
     }
 
     [Fact]
+    public void A_shadow_table_keeps_the_colours_it_changes_and_a_save_from_before_finds_them_from_the_tables()
+    {
+        var p = new ScreenPalette();
+        Assert.Equal(new byte[] { 0, 255 }, p.ShadowRanges[4..6]); // a cleared table: every colour to black
+        p.SetShadow(2, 126, 156, 148, 231, 255); // room 71's blob: the actors' colours only
+        p.SetShadow(6, 190, 190, 190, 0, 229);
+        Assert.Equal(new byte[] { 231, 255 }, p.ShadowRanges[4..6]);
+        Assert.Equal(new byte[] { 0, 229 }, p.ShadowRanges[12..14]);
+        p.ClearShadows();
+        Assert.All(p.ShadowRanges.Chunk(2), r => Assert.Equal(new byte[] { 0, 255 }, r));
+
+        // A save from before the ranges were kept has only the tables: each one's first and last colour not left as it was.
+        var old = new ScreenPalette();
+        for (int t = 0; t < ScreenPalette.ShadowSlots; t++)
+            for (int i = 0; i < 256; i++) old.Shadows[t * 256 + i] = (byte)i;
+        for (int i = 231; i <= 255; i++) old.Shadows[2 * 256 + i] = 40;
+        Assert.Equal(new byte[] { 231, 255 }, old.ShadowRanges[4..6]);
+        Assert.Equal(new byte[] { 0, 255 }, old.ShadowRanges[6..8]); // one that changes nothing
+    }
+
+    [Fact]
     public void A_shadow_table_over_256_brightens_as_light()
     {
         var p = new ScreenPalette();
