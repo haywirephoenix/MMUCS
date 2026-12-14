@@ -63,7 +63,7 @@ internal static class MatchCommand
         if (positional.Count < 2) throw new UsageException("match needs TRACK (a number, 1100, or a name, Hold1), or all");
 
         var table = MusicTable.Load(gameFile);
-        var names = table == null ? new Dictionary<int, string>() :
+        var names = table == null ? [] :
             table.States.Concat(table.Sequences).Where(c => c.FileNumber != 0).GroupBy(c => c.FileNumber).ToDictionary(g => g.Key, g => g.First().File);
         if (positional[1] == "all")
         {
@@ -182,7 +182,7 @@ internal static class MatchCommand
                         existing.Add((t.Name, num, t.Value.GetRawText(), string.IsNullOrWhiteSpace(f) ? null : f));
                     }
                 else if (p.Name == "_comment" && p.Value.ValueKind == JsonValueKind.Array)
-                    comment = p.Value.EnumerateArray().Select(e => e.ToString()).ToList();
+                    comment = [.. p.Value.EnumerateArray().Select(e => e.ToString())];
                 else if (p.Name != "tracks") top.Add((p.Name, p.Value.GetRawText()));
             }
         }
@@ -259,7 +259,7 @@ internal static class MatchCommand
             if (written.Add(number)) lines.Add($"    {Json(names.TryGetValue(number, out var nm) ? nm : number.ToString("D4", CultureInfo.InvariantCulture))}: {v}");
 
         comment ??= ["Which game tracks this soundtrack stands in for."];
-        comment = comment.Where(c => !c.Contains("first guesses", StringComparison.OrdinalIgnoreCase) && !c.StartsWith("Matched by mprobe match all")).ToList();
+        comment = [.. comment.Where(c => !c.Contains("first guesses", StringComparison.OrdinalIgnoreCase) && !c.StartsWith("Matched by mprobe match all"))];
         comment.Add("Matched by mprobe match all: \"score\" is how much of the game's track was found in the file, by how well (0 to 1), " +
                     "\"mode\" whether plain or whitened correlation found more, \"notes\" what it couldn't place; a blank \"file\" wasn't found (\"best\" is the nearest).");
         var sb = new StringBuilder("{\n");
@@ -282,7 +282,7 @@ internal static class MatchCommand
     {
         if (int.TryParse(arg, out int number)) return number;
         var hits = names.Where(kv => kv.Value.Equals(arg, StringComparison.OrdinalIgnoreCase)).ToList();
-        if (hits.Count == 0) hits = names.Where(kv => kv.Value.Contains(arg, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (hits.Count == 0) hits = [.. names.Where(kv => kv.Value.Contains(arg, StringComparison.OrdinalIgnoreCase))];
         return hits.Count switch
         {
             1 => hits[0].Key,
@@ -342,7 +342,7 @@ internal static class MatchCommand
         });
         if (live) Console.Write("\r");
         Console.WriteLine($"decoded {files.Count} FLACs in {dir} ({sw.Elapsed.TotalSeconds:0.0} s)");
-        return entries.Where(e => e != null).ToList();
+        return [.. entries.Where(e => e != null)];
     }
 
     /// <summary>
@@ -369,20 +369,20 @@ internal static class MatchCommand
             double[] Scores(float[] audio, bool w)
             {
                 var spectrum = new Spectrum(audio);
-                return templates.Select((t, k) =>
+                return [.. templates.Select((t, k) =>
                 {
                     var tt = w ? t.White : t.Plain;
                     if (tt.Length < 2 || tt.Length > audio.Length) return 0;
                     var ts = cache.GetOrAdd((k, w, spectrum.Size), key => Spectrum.Transform(tt, key.N));
                     return Peaks(spectrum.Ncc(tt, ts), 1, rate / SearchDecimation).FirstOrDefault()?.Score ?? 0;
-                }).ToArray();
+                })];
             }
             var p = Scores(e.Plain, false);
             var wh = Scores(e.White, true);
             double mp = Median(p), mw = Median(wh);
             ranked[i] = new Ranked(e.File, mp, mw, mw > mp ? wh : p);
         });
-        return ranked.OrderByDescending(r => r.Score).ToList();
+        return [.. ranked.OrderByDescending(r => r.Score)];
     }
 
     /// <summary>The files the mod.jsons under <paramref name="dir"/> map game track <paramref name="number"/> to.</summary>
@@ -680,9 +680,37 @@ internal static class MatchCommand
         {
             long at = sound.ToFrame(loop.Offset), to = sound.ToFrame(loop.Destination);
             double? loopStart = Point(sig, to, false), loopEnd = Point(sig, at, true);
+            bool wrapped = false;
+            // The file's offset over most of the track: the longest run of found chunks at one offset.
+            double? main = chunks.Where(c => c.Kind == ChunkKind.Matched).GroupBy(c => Math.Round(c.Delta / 16))
+                .MaxBy(g => g.Count())?.Average(c => c.Delta);
+            if (loopStart is double lsA && loopEnd is double leA && leA <= lsA && main is double dm
+                && Math.Abs(leA * rate - at - dm) <= 8 && Math.Abs(lsA * rate - to - dm) > rate)
+            {
+                // The loop's end is where the rest of the track is, its start somewhere else (1288-Haggis: it's in a
+                // stretch not found, just before the file starts, and a like passage later was taken for it): the
+                // start is where the loop's end puts it, or the file's start when that's before it.
+                double from = (to + dm) / rate;
+                loopStart = Math.Max(0, from);
+                if (from < 0) notes.Add($"the loop's start is {Clock(-from)} before the file starts, so it loops from the file's start");
+            }
+            if (loopStart is double ls0 && loopEnd is double le0 && le0 <= ls0)
+            {
+                // The loop's end is past the file's end where the loop starts (1465-Monkey1: the file is the loop and
+                // stops 1.4 s short of the game's jump), so it was found where the game's audio there comes round
+                // again, at the file's start. The game's audio repeats a period on from there: a loop of that period
+                // ending at the file's end is the same loop.
+                double atMain = ls0 + (at - to) / (double)rate, period = atMain - le0, fileEnd = fileFrames / (double)rate;
+                if (atMain > fileEnd && fileEnd - period >= 0)
+                {
+                    (loopStart, loopEnd, wrapped) = (fileEnd - period, fileEnd, true);
+                    notes.Add($"the file stops {Clock(atMain - fileEnd)} short of the loop's end, where the game's audio comes round again a period of {Clock(period)} on, so it loops that period at the file's end");
+                }
+            }
             if (loopStart is double ls) fields.Add($"\"loopStart\": \"{Clock(ls)}\"");
             else notes.Add($"the loop's start ({Clock(to / (double)rate)} in the game) isn't found in the file");
-            if (loopEnd is double le)
+            if (loopEnd is double && wrapped) { } // at the file's end: no end to give
+            else if (loopEnd is double le)
             {
                 fields.Add($"\"loopEnd\": \"{Clock(le)}\"");
                 // The game's tail (after the loop's end) where it carries on from there in the file, as far as
