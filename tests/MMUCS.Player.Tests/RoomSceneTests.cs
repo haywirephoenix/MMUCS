@@ -63,6 +63,29 @@ public class RoomSceneTests
         finally { PaletteImages.ColourOnCpu = true; }
     }
 
+    [Fact]
+    public void A_shade_whose_table_changes_some_colours_leaves_the_rest_under_it_as_they_are()
+    {
+        // A 16×4 room in index 100 on the left and 240 on the right, an actor in 240 over the left's top half, and a shade
+        // over the whole room whose table changes 231–255 only (room 71's blob: Guybrush darkened, the wall left alone).
+        var bg = new IndexedSurface { Width = 16, Height = 4, Pitch = 16, Pixels = [.. Enumerable.Range(0, 64).Select(i => (byte)(i % 16 < 8 ? 100 : 240))] };
+        var room = new IndexedRoom { Width = 16, Height = 4, Background = bg };
+        var grey = new byte[768];
+        for (int i = 0; i < 256; i++) grey[i * 3] = grey[i * 3 + 1] = grey[i * 3 + 2] = (byte)i;
+        var under = new SceneActor(PaletteImages.Indices(new IndexedSurface { Width = 8, Height = 2, Pitch = 8, Pixels = [.. Enumerable.Repeat((byte)240, 16)] }), 0, 0, Depth: 1);
+        using var half = SKImage.FromBitmap(new SKBitmap(16, 4) { Pixels = [.. Enumerable.Repeat(new SKColor(128, 128, 128), 64)] });
+        var blank = PaletteImages.Indices(new IndexedSurface { Width = 16, Height = 4, Pitch = 16, Pixels = new byte[64] }, transparent: 0);
+        var blob = new SceneActor(blank, 0, 0, Depth: 2, Shadow: half) { ShadowRange = (231, 255) };
+        using var drawn = Draw(room.Paletted(grey).WithActors([under, blob]));
+        Assert.Equal(new SKColor(100, 100, 100), drawn.GetPixel(2, 3));             // the wall, outside the range: as it was
+        Assert.InRange(drawn.GetPixel(12, 1).Red, 119, 121);                        // in it: halved
+        Assert.InRange(drawn.GetPixel(2, 0).Red, 119, 121);                         // the actor drawn before it, in it too
+
+        // Every colour in range: the whole room shaded, as before.
+        using var all = Draw(room.Paletted(grey).WithActors([under, blob with { ShadowRange = null }]));
+        Assert.InRange(all.GetPixel(2, 3).Red, 49, 51);
+    }
+
     private static void PalettedRoom()
     {
         // A 16×8 room of indices 0–127, an object with a left-out index, and an actor frame in indices.

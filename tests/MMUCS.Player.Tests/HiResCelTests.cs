@@ -447,6 +447,30 @@ public class HiResCelTests
     }
 
     [Fact]
+    public void An_actor_whose_colours_make_its_hi_res_cel_a_shadow_is_shaded_in_game_pixels_not_drawn_from_the_PNG()
+    {
+        if (Game == null) return;
+        using var m = new Mods();
+        var costume = new ScriptStore(Root.Value) { CostumeMods = CostumeCelMods.Load(m.GameFile) }.Costume(140);
+        var frame = AkosFrames.CelInPlace(costume.Data, 48);
+        var shadows = new byte[8 * 3];
+        Array.Fill(shadows, (byte)128);
+        // Room 71's actor 18: Guybrush's costume with every colour made 3, his shadow on the wall. The PNG, tinted to
+        // colour 3, drew him in brown with his outlines.
+        var remap = Enumerable.Repeat(3, costume.Data.Palette.Length).ToArray();
+        var picture = new ActorPicture(18, costume, frame, false, 255, 0, 0, 1, false, 0, 0, remap, ShadowMode: 3);
+        var actor = Assert.Single(RoomSceneBuilder.SceneActors([picture], 1, shadowFactors: shadows, indexed: true));
+        Assert.Null(actor.HiRes);
+        using (var picture18 = SKBitmap.FromImage(actor.Image)) Assert.All(picture18.Pixels, c => Assert.Equal(0, c.Alpha)); // nothing painted
+        Assert.NotNull(actor.Shadow);
+        int shaded = 0;
+        foreach (byte v in m.Cel.Pixels) if (v != m.Game.TransparentIndex) shaded++;
+        using var layer = SKBitmap.FromImage(actor.Shadow);
+        Assert.Equal(shaded, layer.Pixels.Count(c => c.Alpha == 255 && c.Red == 128));
+        Assert.Null(AkosFrames.HiResPlan(costume.Data, frame, 255, false, remap, shadowLayer: true));
+    }
+
+    [Fact]
     public void The_game_view_draws_a_hi_res_cel_at_its_resolution_cut_by_its_plane_tinted_by_a_fade_and_shaded_by_the_game_s_shadow()
     {
         if (Game == null) return;
@@ -549,7 +573,7 @@ public class HiResCelTests
             var cel = new AkosHiResCel(file, 4, 2, 1, [true, false], [false, true]);
 
             using var loaded = new ManualResetEventSlim();
-            Action onLoaded = () => loaded.Set();
+            void onLoaded() => loaded.Set();
             HiResImages.Loaded += onLoaded;
             try
             {
