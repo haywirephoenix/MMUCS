@@ -89,6 +89,23 @@ public class SubtitleTests
     }
 
     [Fact]
+    public void With_room_shown_beside_the_screen_wrapped_text_stays_there_and_still_wraps_to_the_screen_s_width()
+    {
+        // The verb coin's label (blast-text, centred and wrapped) beside the 640 screen in the 16:9 view, 107 px each side.
+        var label = Line("abcd", 700, 100, SmushTextFlags.Center | SmushTextFlags.Wrap);
+        var screen = TextLayouter.Layout(label, new Fixed(), 640, 480);
+        var wide = TextLayouter.Layout(label, new Fixed(), 640, 480, sides: 107);
+        Assert.Equal(590f, screen.Chars[0].X); // pushed back inside the screen's margin (centred on 610)
+        Assert.Equal(680f, wide.Chars[0].X); // where it's put, centred on 700
+        Assert.Equal(new TextRect(-97, 10, 737, 470), wide.Clip);
+        // A long line wraps at the screen's width either way, so the game's line breaks don't change.
+        string text = string.Join(" ", Enumerable.Repeat("abcde", 100));
+        var rows = TextLayouter.Layout(Line(text, 320, 0, SmushTextFlags.Center | SmushTextFlags.Wrap), new Fixed(), 640, 480, sides: 107)
+            .Chars.GroupBy(c => c.Y).ToList();
+        Assert.Equal(50, rows[0].Count(c => c.Code != ' '));
+    }
+
+    [Fact]
     public void Glyph_values_are_coloured_as_COMI_colours_cutscene_text()
     {
         // ^c031: font 0's ink (225 = −31) becomes colour 255.
