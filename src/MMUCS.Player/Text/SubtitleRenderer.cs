@@ -219,15 +219,18 @@ public sealed class SubtitleRenderer
         {
             int color = layout.Chars[start].Color, end = start;
             while (end < layout.Chars.Count && layout.Chars[end].Color == color) end++;
-            var chars = new char[end - start];
-            var points = new SKPoint[end - start];
+            var chars = new List<char>(end - start);
+            var points = new List<SKPoint>(end - start);
             for (int i = start; i < end; i++)
             {
                 var c = layout.Chars[i];
-                chars[i - start] = c.Code;
-                points[i - start] = new SKPoint(c.X, c.Y + tf.Baseline);
+                // A control byte (COMI's "Wharf Rat" and "Dinghy Dog" end in 0x0F, blank in the
+                // NUT fonts) or a letter the typeface lacks would draw as its missing-glyph box.
+                if (!tf.Draws(c.Code)) continue;
+                chars.Add(c.Code);
+                points.Add(new SKPoint(c.X, c.Y + tf.Baseline));
             }
-            var blob = tf.Blob(chars, points);
+            var blob = chars.Count == 0 ? null : tf.Blob([.. chars], [.. points]);
             if (blob != null)
             {
                 uint fill = TextRasterizer.InkColor(gameFont, color, lut, mode);
@@ -289,6 +292,16 @@ public sealed class SubtitleRenderer
 
         public float CharWidth(char c) => c < 256 ? _widths[c] : _font.MeasureText(c.ToString());
         public float CharHeight(char c) => LineHeight;
+
+        /// <summary>Whether the character shows: not a control byte, and a glyph the typeface has.</summary>
+        public bool Draws(char c)
+        {
+            if (c < 32) return false;
+            lock (_font)
+            {
+                return _font.ContainsGlyph(c);
+            }
+        }
 
         public SKTextBlob Blob(char[] chars, SKPoint[] points)
         {
