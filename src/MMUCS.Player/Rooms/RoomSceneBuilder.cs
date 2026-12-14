@@ -322,9 +322,13 @@ public static class RoomSceneBuilder
             {
                 // A stand-in as it was drawn, which its picture was rendered for: not this frame's, whose costume can differ.
                 // One of the costume before stays where it was too, as the new costume's place can be another (a costume
-                // drawn from the room's middle); in the same costume it goes where the actor is now.
+                // drawn from the room's middle), and so does one put further than it slides: the scripts placed the actor
+                // for its new frame (room 51's swordfight puts each fighter 49-213 px over as a move starts, the frames
+                // drawn back from there, so the last pose jumped over and back as each new one's cels came in). In the
+                // same costume, a step or so away (walking), it goes where the actor is now.
                 (left, top, across, down) = (shownAt.Left, shownAt.Top, shownAt.Scale, shownAt.ScaleY);
-                if (shownAt.Costume != p.Costume.Number) (x, y) = (shownAt.X, shownAt.Y);
+                if (shownAt.Costume != p.Costume.Number || Math.Abs(x - shownAt.X) > MaxSlide || Math.Abs(y - shownAt.Y) > MaxSlide)
+                    (x, y) = (shownAt.X, shownAt.Y);
             }
             // Rendered at full size and scaled smoothly: over the engine's picture at this scale (about the origin as it slides),
             // not scaled about the origin, so an actor made of pieces (a boat in three costumes in room 10) meets as the engine's do.
@@ -369,7 +373,7 @@ public static class RoomSceneBuilder
         return -1 - levels; // below every scale an actor can have
     }
 
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<IReadOnlyDictionary<int, AkosModCel>, int[]> CelScales = new();
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<IReadOnlyDictionary<int, AkosModCel>, int[]> CelScales = [];
 
     /// <summary>Whether any of <paramref name="p"/>'s frame, where it's drawn now or was last frame (it slides between), is in <paramref name="view"/>.</summary>
     internal static bool InView(ActorPicture p, SKRect view)
@@ -429,8 +433,8 @@ public static class RoomSceneBuilder
             // the hi-res layer's size the frame's.
             bool empty = hiResActor != null && rgba.Data.AsSpan(0, rgba.Width * rgba.Height * 4).IndexOfAnyExcept((byte)0) < 0;
             (int X, int Y, int Width, int Height) shadowArea = default, lightArea = default;
-            var layer = shadow == null ? null : shadow.Cropped(false, out shadowArea);
-            var light = shadow == null ? null : shadow.Cropped(true, out lightArea);
+            var layer = shadow?.Cropped(false, out shadowArea);
+            var light = shadow?.Cropped(true, out lightArea);
             return new ActorImage(empty ? null : SkiaImages.Copy(rgba), layer == null ? null : SkiaImages.Copy(layer), ox, oy,
                 light == null ? null : SkiaImages.Copy(light), hiResActor)
             {
