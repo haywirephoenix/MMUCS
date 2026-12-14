@@ -51,6 +51,40 @@ public class MusicModTests
     }
 
     [Fact]
+    public void AModsTrackThatRunsOutGivesWayASecondEarlyAndTheNextCrossfadesOverIt()
+    {
+        // 4 s at 100 Hz, loud throughout; the state's track after it is silent, so what's heard is the mod's.
+        ImusSound Track(string source, byte level) => ImusSound.Build(100, 1, 400, [new(0, 400)], [], [], 400,
+            (bytes, at) => { for (int i = 0; i < 400; i++) bytes[at + i * 2 + 1] = level; }, source);
+        var sequence = new MusicCue(2, 2420, "seqEruption", 0, 0, 0, "2420-Eruption");
+        var state = new MusicCue(2, 1570, "stateVolcano", 0, 0, 0, "1570-Volcano");
+        foreach (bool mod in new[] { true, false })
+        {
+            var mixer = new Mixer(100);
+            var music = new MixerMusic(c => c == sequence ? Track(mod ? "/mods/music/53 - Lemonhead's Domain.flac" : null, 64) : Track(null, 0)) { Mixer = mixer };
+            music.Start(sequence, 0);
+            SpinWait.SpinUntil(() => { music.Update(); return music.IsLoaded; }, 5000);
+            var block = new float[20]; // 10 frames
+            int frames = 0;
+            while (music.Playing != 0 && frames < 500)
+            {
+                mixer.Read(block);
+                frames += 10;
+            }
+            // The game's own track plays to its end; a mod's counts as over with a second of it left (the player reads a little ahead of the mix).
+            Assert.InRange(frames, mod ? 250 : 350, mod ? 310 : 410);
+            if (!mod) continue;
+
+            music.Start(state, 0);
+            Assert.Equal(state.SoundId, music.Playing);
+            SpinWait.SpinUntil(() => { music.Update(); return music.IsLoaded; }, 5000);
+            Assert.Equal(state, music.Current);
+            mixer.Read(block);
+            Assert.Contains(block, s => s > 0.1f); // the mod's track fades out under the state's, not cut
+        }
+    }
+
+    [Fact]
     public void SwitchingModsOffReloadsThePlayingTrackAsTheGamesAndAReloadOfTheSameSoundCarriesOn()
     {
         var mod = ImusSound.Build(100, 1, 400, [new(0, 400)], [], [], 400, (_, _) => { }, "/mods/music/Album/01 - Theme.flac");
@@ -172,13 +206,24 @@ public class MusicModTests
     }
 
     [Fact]
+    public void OnlyAHookZeroJumpBackIsALoop()
+    {
+        static ImusSound With(params ImusSound.Jump[] jumps) => ImusSound.Build(100, 1, 10, [new(0, 2), new(2, 8)], jumps, [], 10, (_, _) => { });
+        Assert.False(With().LoopsBack);
+        Assert.False(With(new ImusSound.Jump(0, 2, 0, 500)).LoopsBack); // past the lead-in
+        Assert.False(With(new ImusSound.Jump(8, 2, 3, 500)).LoopsBack); // back, on a hook the scripts pick
+        Assert.True(With(new ImusSound.Jump(0, 2, 0, 500), new ImusSound.Jump(8, 2, 0, 500)).LoopsBack);
+    }
+
+    [Fact]
     public void ModTrackLoopsOnlyWhereTheGamesOwnDoes()
     {
         if (Game == null || MusicTable.Load(Game) is not { } table) return;
         var mods = MusicMods.Load(Game);
         var load = MixerMusic.WithMods(Game, MixerMusic.FromBundles(Game));
         // 2105-Interlude1 ends by running out, and the scripts' room music waits for that; 1100-Hold1 loops.
-        foreach (var (number, loops) in new[] { (2105, false), (1100, true) })
+        // 2420-Eruption and 2445-Skull Arrive jump only past their lead-ins, and run out as the scripts' sequences end.
+        foreach (var (number, loops) in new[] { (2105, false), (1100, true), (2420, false), (2445, false) })
         {
             if (!mods.Tracks.TryGetValue(number, out var track) || track.Loop != null) continue;
             var cue = table.States.Concat(table.Sequences).First(c => c.FileNumber == number);
