@@ -25,6 +25,9 @@ public sealed class AkosShadow
     /// </summary>
     public byte[] Gains { get; }
 
+    /// <summary>The tables the frame's shadow layer (<see cref="Image"/>) shades with, a bit for each (bit N: table N).</summary>
+    public int Tables { get; private set; }
+
     private byte[] _layer, _light;
     private int _width, _height;
     private bool _any, _anyLight;
@@ -55,14 +58,14 @@ public sealed class AkosShadow
     /// </summary>
     public RgbaImage Light => _anyLight ? new RgbaImage(_width, _height, _light) : null;
 
-    internal void Reset() => _any = _anyLight = false;
+    internal void Reset() => (_any, _anyLight, Tables) = (false, false, 0);
 
     internal void Start(int width, int height)
     {
         // The layers made when a pixel first goes in them: most frames shade little or nothing, and two frame-sized arrays
         // made for every frame rendered were most of what a settled room's animation allocated.
         Release();
-        (_width, _height, _any, _anyLight) = (width, height, false, false);
+        (_width, _height, _any, _anyLight, Tables) = (width, height, false, false, 0);
         _layerArea = _lightArea = (int.MaxValue, int.MaxValue, int.MinValue, int.MinValue);
     }
 
@@ -138,10 +141,11 @@ public sealed class AkosShadow
             // out, so the coin is gold over any colour; those go in the shadow layer as a darkening table's do.
             byte r = gains[f] != 0 ? (byte)255 : Factors[f], g = gains[f + 1] != 0 ? (byte)255 : Factors[f + 1],
                 b = gains[f + 2] != 0 ? (byte)255 : Factors[f + 2];
-            if (r != 255 || g != 255 || b != 255) Multiply(o, r, g, b);
+            if (r != 255 || g != 255 || b != 255) { Multiply(o, r, g, b); Tables |= 1 << table; }
             return;
         }
         Multiply(o, Factors[f], Factors[f + 1], Factors[f + 2]);
+        Tables |= 1 << table;
     }
 
     private void Multiply(int o, byte r, byte g, byte b)

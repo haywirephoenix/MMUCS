@@ -485,7 +485,7 @@ public static class AkosFrames
         {
             var surface = GetCel(d, c.Cel, token);
             if (surface == null) continue;
-            var holes = hiRes ? HiResOf(d, c.Cel) : null;
+            var holes = hiRes && !MadeShadow(surface, d, remap, shadow?.Mode == 3) ? HiResOf(d, c.Cel) : null;
             int x0 = c.X - l, y0 = c.Y - t;
             for (int y = 0; y < surface.Height; y++)
             {
@@ -498,8 +498,8 @@ public static class AkosFrames
                     byte local = surface.Pixels[y * surface.Pitch + x];
                     if (local == transparent) continue;
                     int o = (dy * w + dx) * 4;
-                    if (holes != null && holes.HiResCovers(x, y)) { Hole(rgba, o, shadow); continue; }
                     int global = Global(local, akpl, passthrough, remap);
+                    if (holes != null && holes.HiResCovers(x, y) && !ShadedOver(local, global, akpl, passthrough, shadow?.Mode == 3)) { Hole(rgba, o, shadow); continue; }
                     if (global > 0 && global < 8 && Shade(rgba, o, global, shadow)) continue;
                     Paint(rgba, o, global, colors, screen);
                     shadow?.Clear(o);
@@ -638,7 +638,7 @@ public static class AkosFrames
             var rows = ScaledRows(c.Y, surface.Height, scale);
             foreach (int x in cols) { l = Math.Min(l, x); r = Math.Max(r, x + 1); }
             foreach (int y in rows) if (y != int.MinValue) { t = Math.Min(t, y); b = Math.Max(b, y + 1); }
-            placed.Add((surface, cols, rows, hiRes ? HiResOf(d, c.Cel) : null));
+            placed.Add((surface, cols, rows, hiRes && !MadeShadow(surface, d, remap, shadow?.Mode == 3) ? HiResOf(d, c.Cel) : null));
         }
         int w = r - l, h = b - t;
         if (l == int.MaxValue || t == int.MaxValue || w <= 0 || h <= 0 || w > 4096 || h > 4096) return null;
@@ -663,8 +663,8 @@ public static class AkosFrames
                     byte local = surface.Pixels[y * surface.Pitch + x];
                     if (local == transparent) continue;
                     int o = ((rows[y] - t) * w + dx) * 4;
-                    if (holes != null && holes.HiResCovers(x, y)) { Hole(rgba, o, shadow); continue; }
                     int global = Global(local, akpl, passthrough, remap);
+                    if (holes != null && holes.HiResCovers(x, y) && !ShadedOver(local, global, akpl, passthrough, shadow?.Mode == 3)) { Hole(rgba, o, shadow); continue; }
                     if (global > 0 && global < 8 && (repeat && shadow?.Mode == 3 || Shade(rgba, o, global, shadow))) continue;
                     Paint(rgba, o, global, colors, screen);
                     shadow?.Clear(o);
@@ -707,6 +707,45 @@ public static class AkosFrames
     /// <summary>The mod cel <paramref name="cel"/> is when it's a hi-res one (<see cref="AkosModCel.HiRes"/>), else null.</summary>
     private static AkosModCel HiResOf(AkosData d, int cel) =>
         d.ModCels != null && d.ModCels.TryGetValue(cel, out var mod) && mod.HiRes != null ? mod : null;
+
+    /// <summary>
+    /// Whether a pixel a hi-res PNG covers is a shadow pixel all the same: the actor's own colours (<paramref name="global"/>
+    /// through its remap) made a painted colour a shadow colour, and its shadow pixels go into a <paramref name="shadowLayer"/>.
+    /// Room 71's actor 18 is Guybrush's shadow on the wall, his costume with every colour made 3: the PNG drawn there, tinted
+    /// to colour 3 (brown), showed him in brown with his outlines where the game shades the wall.
+    /// </summary>
+    private static bool ShadedOver(byte local, int global, ReadOnlySpan<byte> akpl, bool passthrough, bool shadowLayer) =>
+        shadowLayer && global is > 0 and < 8 && Global(local, akpl, passthrough) != global;
+
+    /// <summary>
+    /// Whether the actor's colours (<paramref name="remap"/>) make a cel more shade than picture, its shadow pixels going into
+    /// a <paramref name="shadowLayer"/>: then it's drawn in game pixels, not its hi-res PNG, whose soft edges past the game's
+    /// pixels would show round the shade (room 71's Guybrush on the wall, all but a few pixels in colour 3).
+    /// </summary>
+    private static bool MadeShadow(IndexedSurface cel, AkosData d, int[] remap, bool shadowLayer)
+    {
+        if (!shadowLayer || remap == null || d.ModCels == null) return false;
+        var akpl = d.Palette.Span;
+        bool passthrough = d.IsPassthroughPalette;
+        Span<sbyte> kind = stackalloc sbyte[256]; // each local colour: 1 shaded through the remap, -1 painted, 0 neither
+        bool any = false;
+        for (int i = 0; i < 256; i++)
+        {
+            int global = Global((byte)i, akpl, passthrough, remap);
+            bool shaded = ShadedOver((byte)i, global, akpl, passthrough, true);
+            kind[i] = (sbyte)(shaded ? 1 : global is > 0 and < 8 ? 0 : -1);
+            any |= shaded;
+        }
+        if (!any) return false;
+        kind[d.TransparentIndex] = 0;
+        int balance = 0;
+        for (int y = 0; y < cel.Height; y++)
+        {
+            var row = cel.Pixels.AsSpan(y * cel.Pitch, cel.Width);
+            for (int x = 0; x < row.Length; x++) balance += kind[row[x]];
+        }
+        return balance > 0;
+    }
 
     /// <summary>A pixel a hi-res PNG covers: nothing drawn there, nor the shadow of a cel under it (the PNG covers that too).</summary>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
@@ -800,7 +839,7 @@ public static class AkosFrames
             var rows = Rows(c.Y, surface.Height, scale);
             foreach (int x in cols) { l = Math.Min(l, x); r = Math.Max(r, x + 1); }
             foreach (int y in rows) if (y != int.MinValue) { t = Math.Min(t, y); b = Math.Max(b, y + 1); }
-            placed.Add((surface, cols, rows, HiResOf(d, c.Cel)));
+            placed.Add((surface, cols, rows, MadeShadow(surface, d, remap, shadowLayer) ? null : HiResOf(d, c.Cel)));
         }
         int w = r - l, h = b - t;
         if (l == int.MaxValue || t == int.MaxValue || w <= 0 || h <= 0 || w > 4096 || h > 4096) return null;
@@ -817,6 +856,7 @@ public static class AkosFrames
         int layerScale = 1;
         foreach (var (surface, cols, rows, mod) in placed)
         {
+            byte[] shaded = null; // the pixels its PNG covers that the actor's colours make shadow
             for (int x = 0; x < surface.Width; x++)
                 for (int y = 0; y < surface.Height; y++)
                 {
@@ -827,6 +867,12 @@ public static class AkosFrames
                     if (mod != null && mod.HiResCovers(x, y))
                     {
                         int shown = Global(local, akpl, passthrough, remap), own = Global(local, akpl, passthrough);
+                        if (ShadedOver(local, shown, akpl, passthrough, shadowLayer))
+                        {
+                            // Shaded in game pixels (RenderScaled leaves it in the picture's shade): cut out of this cel's PNG.
+                            (shaded ??= new byte[w * h])[at] = 255;
+                            continue;
+                        }
                         indices[at] = (byte)shown;
                         if (shown != own) (remapped ??= new bool[256])[shown & 0xFF] = true;
                         var col = own < colors.Length ? colors[own] : new ScummColor(1, 0, 1, 1);
@@ -850,6 +896,7 @@ public static class AkosFrames
             if (left == int.MaxValue || top == int.MaxValue) continue;
             steps.Add(new HiResStep(hi, left - l, top - t, right - l, bottom - t, mirror));
             layerScale = Math.Max(layerScale, hi.Scale);
+            if (shaded != null) steps.Add(new HiResStep(null, 0, 0, w, h, false, shaded));
         }
         if (punch != null) steps.Add(new HiResStep(null, 0, 0, w, h, false, punch));
         return steps.Any(s => s.Cel != null) ? new HiResFrame(w, h, -l, -t, layerScale, steps, indices, baseRgba) { Remapped = remapped } : null;
