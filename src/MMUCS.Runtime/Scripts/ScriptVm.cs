@@ -551,7 +551,7 @@ public sealed partial class ScriptVm
         switch (ins.Opcode)
         {
             // ── Stack and expressions ──
-            case 0x01: Push(ins.Operand); return;
+            case 0x01: Push(ins.Operand == ScreenWidth ? OnPushScreenWidth(s) : ins.Operand); return;
             case 0x02: Push(State.Read(ins.Operand)); return;
             case 0x03: b = Pop(); Push(ReadArray(ins.Operand, 0, b)); return;
             case 0x04: b = Pop(); a = Pop(); Push(ReadArray(ins.Operand, a, b)); return;
@@ -593,7 +593,7 @@ public sealed partial class ScriptVm
             case 0x6c: Sleep(s, (ushort)Pop() * 3600); return;
 
             // ── Variables and arrays ──
-            case 0x6d: State.Write(ins.Operand, Pop()); return;
+            case 0x6d: State.Write(ins.Operand, OnStore(s, ins.Operand, Pop())); return;
             case 0x6e: State.Write(ins.Operand, unchecked(State.Read(ins.Operand) + 1)); return;
             case 0x6f: State.Write(ins.Operand, unchecked(State.Read(ins.Operand) - 1)); return;
             case 0x70: // dim

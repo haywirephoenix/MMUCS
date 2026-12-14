@@ -1,3 +1,5 @@
+using System;
+
 namespace MMUCS.Runtime.Scripts;
 
 /// <summary>
@@ -78,6 +80,61 @@ public sealed partial class ScriptVm
         if (CurrentRoom != 86 || s.Kind != ScriptKind.Local || s.Number is not (2031 or 2034)) return x;
         return x + ScreenCameraX - State[EngineVars.CameraPosX];
     }
+
+    /// <summary>
+    /// Not one of ScummVM's (the 16:9 view's): the click script (global 34) opens the verb coin only for a click inside the
+    /// 640 screen around the camera (<c>click-x</c> within <c>camera-pos-x ± 640 / 2</c>, on the room and in the inventory;
+    /// the script's only 640s), so held beside it, in the wider view, nothing opened. There it's the view's width.
+    /// </summary>
+    private int OnPushScreenWidth(ScriptSlot s) =>
+        s.Kind == ScriptKind.Global && s.Number == 34 ? ScreenWidth + 2 * ViewSides : ScreenWidth;
+
+    /// <summary>
+    /// Not one of ScummVM's (the 16:9 view's): the verb coin (globals 42 and 43, as the button is held) is kept 60 px inside
+    /// the 640 screen around the camera (<c>local3 = camera-pos-x + 580 - 640 / 2</c>, then <c>+ 60</c>, the limits var318 is
+    /// clamped to), which in the wider view is an invisible box: clicked beside it, the coin opened short of the pointer. Those
+    /// two limits are moved out by the view's width past the screen each side (<see cref="ViewSides"/>), as far as the room
+    /// goes, never in from the game's own.
+    /// </summary>
+    private int OnStore(ScriptSlot s, int variable, int value)
+    {
+        if (s.Kind != ScriptKind.Global) return value;
+        if (variable == ExitLabelX && s.Number == 39) return OnExitLabelX(value);
+        if (variable != CoinLimit || s.Number is not (42 or 43)) return value;
+        int sides = ViewSides;
+        if (sides <= 0) return value;
+        int camera = State[EngineVars.CameraPosX], width = State[EngineVars.RoomWidth];
+        return value > camera
+            ? Math.Max(value, Math.Min(value + sides, width - CoinMargin))
+            : Math.Min(value, Math.Max(value - sides, CoinMargin));
+    }
+
+    /// <summary>The verb coin scripts' local3, which holds each limit across in turn, and how far in from the screen's edges they are.</summary>
+    private const int CoinLimit = unchecked((int)VmState.LocalFlag) | 3, CoinMargin = 60;
+
+    /// <summary>
+    /// Not one of ScummVM's (the 16:9 view's): the exit label, the name the cursor script (global 39) blasts beside an exit's
+    /// arrow, is kept 40 px inside the 640 screen (its x in local1: <c>if (local1 &lt; 40) local1 = 40</c>, and
+    /// <c>640 - 40</c> on the right, in each of its three places), so over an exit beside the screen (the town's map exit) it
+    /// stayed at the screen's edge, away from the arrow. The clamp is the store of 40 straight after a store of local1
+    /// below it, or of 600 straight after one above (its y's clamps are local2's): there, the x as it was, kept the same
+    /// 40 px inside the wider view (<see cref="ViewSides"/>).
+    /// </summary>
+    private int OnExitLabelX(int value)
+    {
+        int before = _exitLabelX;
+        _exitLabelX = value;
+        if (ViewSides is var sides && sides <= 0) return value;
+        if (value == ExitLabelMargin && before < value) return _exitLabelX = Math.Max(before, ExitLabelMargin - sides);
+        if (value == ScreenWidth - ExitLabelMargin && before > value) return _exitLabelX = Math.Min(before, ScreenWidth - ExitLabelMargin + sides);
+        return value;
+    }
+
+    /// <summary>What global 39 last stored in its local1 (the exit label's x on the screen).</summary>
+    private int _exitLabelX;
+
+    /// <summary>Global 39's local1, the exit label's x, and how far inside the screen it keeps it.</summary>
+    private const int ExitLabelX = unchecked((int)VmState.LocalFlag) | 1, ExitLabelMargin = 40;
 
     /// <summary>The state the frame's first animated inventory icon was drawn in, and bit323 then; none until one is.</summary>
     private (int State, bool Bit)? _iconStep;

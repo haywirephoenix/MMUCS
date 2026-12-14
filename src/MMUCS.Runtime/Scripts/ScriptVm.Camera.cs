@@ -50,6 +50,9 @@ public sealed partial class ScriptVm
     /// </summary>
     public bool IsPageOnly => ViewWidth <= ScreenWidth || PageOnlyRooms.Contains(CurrentRoom);
 
+    /// <summary>How much wider than the 640 screen the view is on each side (0 when the room is seen through the screen).</summary>
+    public int ViewSides => IsPageOnly ? 0 : (ViewWidth - ScreenWidth) / 2;
+
     private int ClampCameraX(int x)
     {
         x = Math.Clamp(x, State[EngineVars.CameraMinX], Math.Max(State[EngineVars.CameraMinX], State[EngineVars.CameraMaxX]));
