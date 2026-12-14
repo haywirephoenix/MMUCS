@@ -42,15 +42,22 @@ public static class TextLayouter
     /// <summary>COMI's margin around wrapped cutscene text.</summary>
     public const int WrapMargin = 10;
 
-    public static TextLayout Layout(SmushText text, IGlyphMetrics font, int screenWidth, int screenHeight)
+    /// <summary>
+    /// <paramref name="text"/> laid out on a screen of <paramref name="screenWidth"/>×<paramref name="screenHeight"/>. With
+    /// <paramref name="sides"/>, more of the picture shows beside the screen (the game window's 16:9 view): wrapped text
+    /// still wraps to the screen's width, but is kept inside the view, so text beside the screen stays where it's put.
+    /// </summary>
+    public static TextLayout Layout(SmushText text, IGlyphMetrics font, int screenWidth, int screenHeight, int sides = 0)
     {
         bool wrap = (text.Flags & SmushTextFlags.Wrap) != 0;
         var clip = wrap
             ? Rect(WrapMargin, WrapMargin, screenWidth - 2 * WrapMargin, screenHeight - 2 * WrapMargin, screenWidth, screenHeight)
             : new TextRect(0, 0, screenWidth, screenHeight);
+        int wrapWidth = clip.Width;
+        if (sides > 0) clip = clip with { Left = clip.Left - sides, Right = clip.Right + sides };
         var layout = new TextLayout { Clip = clip, Font = text.Font };
         var align = text.Flags & (SmushTextFlags.Center | SmushTextFlags.Right);
-        if (wrap) LayoutWrapped(layout, text.Text, font, text.X, text.Y, align, text.Color);
+        if (wrap) LayoutWrapped(layout, text.Text, font, text.X, text.Y, align, text.Color, wrapWidth);
         else LayoutLines(layout, text.Text, font, text.X, text.Y, align, text.Color);
         return layout;
     }
@@ -76,7 +83,7 @@ public static class TextLayouter
         }
     }
 
-    private static void LayoutWrapped(TextLayout layout, string s, IGlyphMetrics font, float x, float y, SmushTextFlags align, int color)
+    private static void LayoutWrapped(TextLayout layout, string s, IGlyphMetrics font, float x, float y, SmushTextFlags align, int color, int wrapWidth)
     {
         static bool Space(char c) => c == ' ';
         static bool Break(char c) => c is ' ' or '\n';
@@ -97,7 +104,7 @@ public static class TextLayouter
             float word = Width(s, wordStart, next - wordStart, font);
             float width = lineWidth + gap + word;
 
-            if (lineWidth > 0 && width > clip.Width)
+            if (lineWidth > 0 && width > wrapWidth)
             {
                 lines.Add((lineStart, cur - lineStart, lineWidth));
                 width = word;
