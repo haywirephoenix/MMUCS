@@ -509,6 +509,34 @@ public class RoomSceneTests
     }
 
     [Fact]
+    public void A_stand_in_for_an_actor_the_scripts_put_further_than_it_slides_stays_where_it_was_shown()
+    {
+        if (Game == null) return;
+        var root = ScummProject.Load(ScummProject.FindRelatedFiles(Game), null);
+        var store = new Runtime.Scripts.ScriptStore(root);
+        var costume = store.Costume(38);
+        Runtime.Scripts.ActorPicture At(int position, int x, int fromX) =>
+            new(6, costume, AkosFrames.ComposeAt(costume.Data, [position]), false, 255, x, 238, 0, false, fromX, 238);
+        // Room 51's swordfight puts a fighter over as each move starts (put-actor at its place less the move's offset), its
+        // new frame drawn back from there: while that frame renders, the last one stays just where it was.
+        var frames = new ActorFrames();
+        var shown = RoomSceneBuilder.SceneActors([At(248, 300, 300)], 0, indexed: true, frames: frames)[0];
+        var put = RoomSceneBuilder.SceneActors([At(256, 411, 300)], 0, indexed: true, frames: frames)[0];
+        Assert.Equal(1, frames.TakeStandIns());
+        Assert.Same(shown.Image, put.Image);
+        Assert.Equal((shown.X, shown.Y), (put.X, put.Y));
+        // And still there in the engine's next frame, its last place now where it was put, if the new frame isn't in yet.
+        var still = RoomSceneBuilder.SceneActors([At(264, 411, 411)], 0, indexed: true, frames: frames)[0];
+        Assert.Equal(1, frames.TakeStandIns());
+        Assert.Equal((shown.X, shown.Y), (still.X, still.Y));
+        // A step away (walking), it goes where the actor is now.
+        var walked = RoomSceneBuilder.SceneActors([At(272, 304, 300)], 0, indexed: true, frames: frames)[0];
+        Assert.Equal(1, frames.TakeStandIns());
+        Assert.Same(shown.Image, walked.Image);
+        Assert.Equal((shown.X + 4, shown.Y), (walked.X, walked.Y));
+    }
+
+    [Fact]
     public void A_costume_first_met_in_a_speck_of_a_frame_is_still_drawn_where_the_engine_draws_its_others()
     {
         if (Game == null) return;
