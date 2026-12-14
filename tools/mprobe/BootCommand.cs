@@ -507,11 +507,12 @@ static class BootCommand
             Console.WriteLine($"hi-res background from {hiRes.Background(model).Mod} ({hb.Image.Width}×{hb.Image.Height}), {(hb.Tinted == null ? "in the colours it was made in" : "tinted: the screen's colours differ from the room's")}");
         foreach (var o in scene.Objects.Where(o => o.HiRes != null))
             Console.WriteLine($"hi-res object {ScummExporters.ObjectFrameFile(o.Object, 0)[..^7]} ({o.HiRes.Image.Width}×{o.HiRes.Image.Height}){(o.HiRes.Tinted == null ? "" : ", tinted")}");
-        var pictures = leaveOut is { Count: > 0 } ? vm.Actors.Pictures.Where(p => !leaveOut.Contains(p.Costume.Number)).ToList() : vm.Actors.Pictures;
+        var pictures = leaveOut is { Count: > 0 } ? [.. vm.Actors.Pictures.Where(p => !leaveOut.Contains(p.Costume.Number))] : vm.Actors.Pictures;
         scene = scene.WithActors(hiResActors is int min
             ? MMUCS.Player.Rooms.RoomSceneBuilder.SceneActors(pictures, scene.ZMasks.Count, screen: screen, shadowFactors: vm.Palette.ShadowFactors, indexed: true,
-                shadowGains: vm.Palette.ShadowGains, hiResMinScale: min, fullSize: true)
-            : MMUCS.Player.Rooms.RoomSceneBuilder.SceneActors(pictures, scene.ZMasks.Count, screen: screen, shadowFactors: vm.Palette.ShadowFactors, shadowGains: vm.Palette.ShadowGains));
+                shadowGains: vm.Palette.ShadowGains, hiResMinScale: min, fullSize: true, shadowRanges: vm.Palette.ShadowRanges)
+            : MMUCS.Player.Rooms.RoomSceneBuilder.SceneActors(pictures, scene.ZMasks.Count, screen: screen, shadowFactors: vm.Palette.ShadowFactors, shadowGains: vm.Palette.ShadowGains,
+                shadowRanges: vm.Palette.ShadowRanges));
         foreach (var sa in scene.Actors.Where(sa => sa?.HiRes != null))
             Console.WriteLine($"hi-res actor {sa.Actor} at {sa.X:0},{sa.Y:0} {sa.Width * sa.Scale:0}×{sa.Height * sa.Down:0}, z-plane {sa.ZPlane}");
         using var surface = SkiaSharp.SKSurface.Create(new SkiaSharp.SKImageInfo(Math.Max(1, scene.Width), Math.Max(1, scene.Height)));
