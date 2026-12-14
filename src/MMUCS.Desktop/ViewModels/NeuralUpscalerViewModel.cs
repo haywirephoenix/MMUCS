@@ -84,7 +84,7 @@ public sealed partial class NeuralUpscalerViewModel : ObservableObject
         Program = Upscaler.Find(_savedProgram());
         Models = Program == null ? [] : Upscaler.Models(Program);
         MissingModels = Program == null ? [] : [.. Upscaler.ExtraModels.Where(m => !Upscaler.HasModel(Program, m))];
-        SelectedMissing = MissingModels.FirstOrDefault();
+        SelectedMissing = Utils.SelectByPriority(MissingModels);
     }
 
     /// <summary>Uses a program the user picked (its models beside it).</summary>

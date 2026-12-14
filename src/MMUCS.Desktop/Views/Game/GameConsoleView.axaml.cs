@@ -42,9 +42,9 @@ public partial class GameConsoleView : UserControl
     protected override void OnDataContextChanged(EventArgs e)
     {
         base.OnDataContextChanged(e);
-        if (_vm != null) _vm.Appended -= OnAppended;
+        _vm?.Appended -= OnAppended;
         _vm = DataContext as GameConsoleViewModel;
-        if (_vm != null) _vm.Appended += OnAppended;
+        _vm?.Appended += OnAppended;
     }
 
     private void OnAppended() => Dispatcher.UIThread.Post(ScrollToEnd, DispatcherPriority.Background);

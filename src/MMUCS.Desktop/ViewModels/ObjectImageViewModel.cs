@@ -25,13 +25,11 @@ public sealed class ObjectStateItem
 /// The Object viewer: an object image (OBIM) and its states. Picking a state previews its image here
 /// and draws the object in that state in the Room viewer.
 /// </summary>
-public sealed partial class ObjectImageViewModel : ObservableObject
+public sealed partial class ObjectImageViewModel(RoomViewModel room) : ObservableObject
 {
-    private readonly RoomViewModel _room;
+    private readonly RoomViewModel _room = room;
     private CancellationTokenSource _cts;
     private bool _loading;
-
-    public ObjectImageViewModel(RoomViewModel room) => _room = room;
 
     [ObservableProperty] public partial RoomObject Object { get; set; }
     [ObservableProperty] public partial string Title { get; set; } = "No object selected";

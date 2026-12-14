@@ -34,7 +34,7 @@ public sealed partial class GameConsoleViewModel : ObservableObject, IDisposable
         _game = game;
         _post = post ?? (a => Dispatcher.UIThread.Post(a));
         Log.Message += OnLog;
-        if (game != null) game.Faulted += OnFault;
+        game?.Faulted += OnFault;
         Append("MMUCS debug console. Type help for the commands; F12 or Esc closes it.");
     }
 
@@ -123,6 +123,6 @@ public sealed partial class GameConsoleViewModel : ObservableObject, IDisposable
         if (_disposed) return;
         _disposed = true;
         Log.Message -= OnLog;
-        if (_game != null) _game.Faulted -= OnFault;
+        _game?.Faulted -= OnFault;
     }
 }

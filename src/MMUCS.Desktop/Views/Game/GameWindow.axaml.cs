@@ -40,7 +40,7 @@ public partial class GameWindow : Window
         Canvas.PointerExited += OnCanvasExited;
         Canvas.PointerReleased += OnCanvasReleased;
         Canvas.Uploaded += () => _vm?.Recapture();
-        ConsoleView.CloseRequested += () => { if (_vm != null) _vm.ShowConsole = false; };
+        ConsoleView.CloseRequested += () => { _vm?.ShowConsole = false; };
         // Game time runs in jiffies (1/60 s), counted from a clock so a late timer doesn't slow the game down. The
         // window's animation frames run it and draw, so each picture shows the game at the moment it's drawn; the
         // timer keeps it going when there are none (a hidden window).

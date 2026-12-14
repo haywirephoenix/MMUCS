@@ -164,12 +164,15 @@ public sealed partial class ModelUpscaleViewModel : ObservableObject
 
     private void OnUpscalerPropertyChanged(object sender, PropertyChangedEventArgs e)
     {
-        if (sender != Upscaler || e.PropertyName is not (nameof(NeuralUpscalerViewModel.Models) or nameof(NeuralUpscalerViewModel.Program))) return;
-        // Installed, a program chosen, or a model fetched: its models again, keeping the one picked where it's still there.
+        if (sender != Upscaler || e.PropertyName is not (nameof(NeuralUpscalerViewModel.Models) or nameof(NeuralUpscalerViewModel.Program)))
+            return;
+
+        // Installed, a program chosen, or a model fetched: refresh models, keeping the current selection if still there.
         string name = Model?.Name;
         OnPropertyChanged(nameof(Models));
-        Model = Models.FirstOrDefault(m => m.Name == name) ?? Models.FirstOrDefault(m => m.Name == Upscaler.Upscaler.DefaultModel) ?? Models.FirstOrDefault();
-        // The model may be equal to the one before (a record) and so not notify: pick it again in the new list either way.
+        Model = Utils.SelectByPriority(Models,m => m.Name == name,m => m.Name == Upscaler.Upscaler.DefaultModel);
+
+        // The model may be equal to the one before (a record) and so not notify: re-raise dependent notifications either way.
         OnPropertyChanged(nameof(SelectedModel));
         OnPropertyChanged(nameof(Scales));
         OnPropertyChanged(nameof(SelectedScale));
@@ -202,10 +205,17 @@ public sealed partial class ModelUpscaleViewModel : ObservableObject
     {
         _restoring = true;
         string[] parts = (saved ?? "").Split('|');
-        Upscaler = Upscalers.FirstOrDefault(u => u.Title == parts[0]) ?? Upscalers.FirstOrDefault(u => u.HasProgram) ?? Upscalers.FirstOrDefault();
-        Model = Models.FirstOrDefault(m => parts.Length > 1 && m.Name == parts[1])
-                ?? Models.FirstOrDefault(m => m.Name == Upscaler?.Upscaler.DefaultModel) ?? Models.FirstOrDefault();
-        Scale = parts.Length > 2 && int.TryParse(parts[2], out int s) && Model?.Scales.Contains(s) == true ? s : Model?.PreferredScale ?? 4;
+
+        Upscaler = Utils.SelectByPriority(Upscalers,u => u.Title == parts[0],u => u.HasProgram);
+
+        Model = Utils.SelectByPriority(Models,
+            m => parts.Length > 1 && m.Name == parts[1],
+            m => m.Name == Upscaler?.Upscaler.DefaultModel);
+
+        Scale = parts.Length > 2 && int.TryParse(parts[2], out int s) && Model?.Scales.Contains(s) == true
+            ? s
+            : Model?.PreferredScale ?? 4;
+
         _restoring = false;
     }
 
