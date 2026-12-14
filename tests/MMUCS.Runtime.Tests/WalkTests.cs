@@ -269,6 +269,33 @@ public class WalkTests
     }
 
     [Fact]
+    public void At_a_room_s_edge_the_640_screen_is_where_ScummVM_shows_it_so_the_snow_cone_close_up_lines_up_with_the_stand()
+    {
+        if (Game == null) return;
+        var root = ScummProject.Load(ScummProject.FindRelatedFiles(Game), null);
+        using var game = new ScriptedGame { BootParam = 86 };
+        game.Load(root, Game);
+        game.Widescreen = true; // whatever the mods beside the game say
+        game.Play();
+        for (int i = 0; i < 150; i++) game.Tick();
+        var vm = game.Vm;
+        Assert.Equal(1376, vm.State[EngineVars.RoomWidth]);
+        // By the snow cone stand the view stops short of the carnival's right end; ScummVM's 640 screen is at the end
+        // (where local 2031 puts Guybrush's close-up, costume 435, at camera-pos-x - 320 + 350 to line up with the stand).
+        vm.CameraAt(1100, 240);
+        Assert.Equal((1376 - 427, 1376 - 320), (vm.CameraX, vm.ScreenCameraX));
+        // At the left end, the same the other way; in between, the camera's own.
+        vm.CameraAt(0, 240);
+        Assert.Equal((427, 320), (vm.CameraX, vm.ScreenCameraX));
+        vm.CameraAt(700, 240);
+        Assert.Equal((700, 700), (vm.CameraX, vm.ScreenCameraX));
+        // Without widescreen the camera is ScummVM's already.
+        game.Widescreen = false;
+        vm.CameraAt(1100, 240);
+        Assert.Equal((1056, 1056), (vm.CameraX, vm.ScreenCameraX));
+    }
+
+    [Fact]
     public void The_mouse_reaches_the_room_shown_beside_the_screen_so_the_town_s_end_exit_can_be_pointed_at()
     {
         if (Game == null) return;
