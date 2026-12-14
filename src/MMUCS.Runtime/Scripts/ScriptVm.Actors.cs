@@ -131,7 +131,7 @@ public sealed partial class ScriptVm
                 var a = Actors[Pop()];
                 if (room is 0xFF or 0x7FFFFFFF) room = a.Room;
                 else if (room != 0) a.Room = room;
-                Actors.Put(a, x, y, room);
+                Actors.Put(a, OnPutActor(s, x), y, room);
                 return true;
             }
             case 0xa2: // put-actor at-object

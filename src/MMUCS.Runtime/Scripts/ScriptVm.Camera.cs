@@ -58,6 +58,24 @@ public sealed partial class ScriptVm
         int half = ViewWidth / 2;
         return Math.Clamp(x, Math.Min(half, width / 2), Math.Max(width - half, width / 2));
     }
+    /// <summary>
+    /// Where ScummVM's camera would be, seeing the room through the 640 screen: the camera, unless the wider view is held
+    /// in from the room's edge, when it's the 640 screen at that edge (as far as the scripts' camera limits let it go), as
+    /// ScummVM shows it there. For a script that places something on the 640 screen to line up with the room.
+    /// </summary>
+    public int ScreenCameraX
+    {
+        get
+        {
+            int width = State[EngineVars.RoomWidth], half = ViewWidth / 2;
+            if (IsPageOnly || CurrentRoom == 0 || width <= 2 * half) return _cameraX;
+            int min = State[EngineVars.CameraMinX], max = Math.Max(min, State[EngineVars.CameraMaxX]);
+            if (_cameraX >= width - half) return Math.Max(_cameraX, max);
+            if (_cameraX <= half) return Math.Min(_cameraX, min);
+            return _cameraX;
+        }
+    }
+
     private int ClampCameraY(int y) => Math.Clamp(y, State[EngineVars.CameraMinY], Math.Max(State[EngineVars.CameraMinY], State[EngineVars.CameraMaxY]));
 
     /// <summary>

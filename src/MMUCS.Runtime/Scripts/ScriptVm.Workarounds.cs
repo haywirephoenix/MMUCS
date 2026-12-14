@@ -66,6 +66,19 @@ public sealed partial class ScriptVm
         return step.State;
     }
 
+    /// <summary>
+    /// Not one of ScummVM's (the 16:9 view's): room 86's snow cone stand puts Guybrush, in his close-up costume 435, 350 px
+    /// into the 640 screen (local 2031 as he's handed a snow cone, and 2034: <c>put-actor 1 at camera-pos-x - 320 + 350,444</c>),
+    /// drawn to line up with the stand at the carnival's right end, where ScummVM's camera stops at the room's edge less
+    /// half the screen (1056). The wider view stops further in (949), so he was put 107 px left of the stand. Those puts
+    /// are made from the 640 screen at the edge the view is held at (<see cref="ScreenCameraX"/>) instead.
+    /// </summary>
+    private int OnPutActor(ScriptSlot s, int x)
+    {
+        if (CurrentRoom != 86 || s.Kind != ScriptKind.Local || s.Number is not (2031 or 2034)) return x;
+        return x + ScreenCameraX - State[EngineVars.CameraPosX];
+    }
+
     /// <summary>The state the frame's first animated inventory icon was drawn in, and bit323 then; none until one is.</summary>
     private (int State, bool Bit)? _iconStep;
 
