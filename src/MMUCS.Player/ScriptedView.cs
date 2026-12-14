@@ -841,7 +841,7 @@ public sealed class ScriptedView
             {
                 var flags = (t.Center ? Core.Smush.SmushTextFlags.Center : 0) | (t.Wrap ? Core.Smush.SmushTextFlags.Wrap : 0);
                 overlay = Text.BuildText(new Core.Smush.SmushText { X = t.X, Y = t.Y, Flags = flags, Font = t.Charset, Color = t.Color, Text = t.Text },
-                    _screen, (int)GameState.PageSize.Width, (int)GameState.PageSize.Height);
+                    _screen, (int)GameState.PageSize.Width, (int)GameState.PageSize.Height, Game.Vm.ViewSides);
                 _texts[t] = overlay;
             }
             if (overlay == null) continue;

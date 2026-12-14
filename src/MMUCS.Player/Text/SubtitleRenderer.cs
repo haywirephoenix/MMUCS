@@ -162,24 +162,24 @@ public sealed class SubtitleRenderer
     /// One line of text the scripts draw in a room (blast-text), coloured as room text is
     /// (<see cref="TextColorMode.Room"/>) against <paramref name="palette"/> (256 RGB triplets); null when nothing shows.
     /// </summary>
-    public SubtitleOverlay BuildText(SmushText text, byte[] palette, int width, int height)
+    public SubtitleOverlay BuildText(SmushText text, byte[] palette, int width, int height, int sides = 0)
     {
         if (text == null || string.IsNullOrEmpty(text.Text) || palette == null) return null;
         var overlay = new SubtitleOverlay();
         Span<uint> lut = stackalloc uint[256];
         for (int i = 0; i < 256; i++)
             lut[i] = i * 3 + 2 < palette.Length ? 0xFF000000u | ((uint)palette[i * 3] << 16) | ((uint)palette[i * 3 + 1] << 8) | palette[i * 3 + 2] : 0xFF000000u;
-        AddText(overlay, text, palette, lut, width, height, TextColorMode.Room);
+        AddText(overlay, text, palette, lut, width, height, TextColorMode.Room, sides);
         if (overlay.IsEmpty) { overlay.Dispose(); return null; }
         return overlay;
     }
 
-    private void AddText(SubtitleOverlay overlay, SmushText text, byte[] palette, ReadOnlySpan<uint> lut, int width, int height, TextColorMode mode)
+    private void AddText(SubtitleOverlay overlay, SmushText text, byte[] palette, ReadOnlySpan<uint> lut, int width, int height, TextColorMode mode, int sides = 0)
     {
         var font = Font(_fonts, text.Font);
         if (font == null) return;
-        if (_typeface != null) AddTypefaceText(overlay, text, font, width, height, lut, mode);
-        else AddBitmapText(overlay, text, font, palette, width, height, mode);
+        if (_typeface != null) AddTypefaceText(overlay, text, font, width, height, lut, mode, sides);
+        else AddBitmapText(overlay, text, font, palette, width, height, mode, sides);
     }
 
     private static GlyphFont Font(GlyphFont[] fonts, int n)
@@ -187,9 +187,9 @@ public sealed class SubtitleRenderer
         return n >= 0 && n < fonts.Length && fonts[n] != null ? fonts[n] : Array.Find(fonts, f => f != null);
     }
 
-    private static void AddBitmapText(SubtitleOverlay overlay, SmushText text, GlyphFont font, byte[] palette, int width, int height, TextColorMode mode)
+    private static void AddBitmapText(SubtitleOverlay overlay, SmushText text, GlyphFont font, byte[] palette, int width, int height, TextColorMode mode, int sides = 0)
     {
-        var layout = TextLayouter.Layout(text, font, width, height);
+        var layout = TextLayouter.Layout(text, font, width, height, sides);
         var image = TextRasterizer.Draw(layout, font, palette, mode);
         if (image == null) return;
         var info = new SKImageInfo(image.Width, image.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
@@ -202,7 +202,7 @@ public sealed class SubtitleRenderer
         finally { handle.Free(); }
     }
 
-    private void AddTypefaceText(SubtitleOverlay overlay, SmushText text, GlyphFont gameFont, int width, int height, ReadOnlySpan<uint> lut, TextColorMode mode)
+    private void AddTypefaceText(SubtitleOverlay overlay, SmushText text, GlyphFont gameFont, int width, int height, ReadOnlySpan<uint> lut, TextColorMode mode, int sides = 0)
     {
         TypefaceFont tf;
         lock (_typefaceFonts)
@@ -210,7 +210,7 @@ public sealed class SubtitleRenderer
             if (!_typefaceFonts.TryGetValue(text.Font, out tf))
                 _typefaceFonts[text.Font] = tf = new TypefaceFont(_typeface, gameFont, Scale);
         }
-        var layout = TextLayouter.Layout(text, tf, width, height);
+        var layout = TextLayouter.Layout(text, tf, width, height, sides);
         if (layout.Chars.Count == 0) return;
 
         // One blob per colour run (a ^c code mid-line starts another).
