@@ -83,6 +83,12 @@ public sealed class ImusSound
         return (offset - DataOffset) / BytesPerFrame;
     }
 
+    /// <summary>
+    /// Whether the track loops on its own: it has a hook-0 jump back. A forward hook-0 jump (past a lead-in at its
+    /// start, as 2420-Eruption's) or a jump the scripts' hooks pick isn't a loop.
+    /// </summary>
+    public bool LoopsBack => Jumps.Exists(j => j.Hook == 0 && j.Destination < j.Offset);
+
     /// <summary>The track's own name, the first TEXT that isn't a row of asterisks.</summary>
     public string Title
     {

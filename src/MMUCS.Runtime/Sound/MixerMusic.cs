@@ -86,6 +86,7 @@ public sealed class MixerMusic(Func<MusicCue, ImusSound> load) : IMusicOutput
             var s = _current;
             if (s == null || s.Failed) return 0;
             if (s.Started && s.Voice is { Finished: true }) return 0;
+            if (RunningOut(s)) return 0;
             return s.Cue.SoundId;
         }
     }
@@ -125,6 +126,12 @@ public sealed class MixerMusic(Func<MusicCue, ImusSound> load) : IMusicOutput
 
     public void Start(MusicCue cue, int hook)
     {
+        if (RunningOut(_current))
+        {
+            // A mod's track in its last moments: the music after it crossfades in over them.
+            Switch(cue, RunOutFadeMs, samePlace: false, hook);
+            return;
+        }
         Stop(_current, 0);
         _current = New(cue, hook);
         _atExit = null;
@@ -189,6 +196,18 @@ public sealed class MixerMusic(Func<MusicCue, ImusSound> load) : IMusicOutput
         var cue = s.Cue;
         _current = new Stream { Cue = cue, ForHook = hook, TakesOverFrom = s, Load = Task.Run(() => own(cue)) };
     }
+
+    /// <summary>
+    /// How long before a mod's track that doesn't loop runs out it counts as over (<see cref="Playing"/> is 0), so
+    /// the music after it crossfades in over its last moments (iMUSE's default 1 s fade). The game's tracks ring out
+    /// before they end; a mod's stretch of an album track (2420-Eruption's) is cut where the game's music is lost.
+    /// </summary>
+    public const int RunOutFadeMs = 1000;
+
+    /// <summary>Whether <paramref name="s"/> is a mod's track without a loop, in its last <see cref="RunOutFadeMs"/>.</summary>
+    private static bool RunningOut(Stream s) =>
+        s is { Started: true, Failed: false, Player: { } p } && p.Sound.Source != null && p.Sound.Jumps.Count == 0 && s.Voice is not { Finished: true }
+        && p.Sound.FrameCount - p.Frame <= (long)RunOutFadeMs * p.SampleRate / 1000;
 
     /// <summary>Whether a hook is one the game's track may jump on that a mod's can't (not none, nor leaving a loop, which a mod's does too).</summary>
     private static bool TakesHook(int hook) => hook is not (0 or ImusPlayer.ExitLoopHook);
@@ -370,12 +389,13 @@ public sealed class MixerMusic(Func<MusicCue, ImusSound> load) : IMusicOutput
     }
 
     /// <summary>
-    /// Whether the game's own track for <paramref name="cue"/> loops (has a jump); when it won't load, a state's
-    /// music does (1000s) and a sequence's doesn't.
+    /// Whether the game's own track for <paramref name="cue"/> loops (<see cref="ImusSound.LoopsBack"/>: only
+    /// skipping its lead-in, 2420-Eruption and 2445-Skull Arrive run out, and the state's music comes back); when it
+    /// won't load, a state's music does (1000s) and a sequence's doesn't.
     /// </summary>
     private static bool GameLoops(MusicCue cue, Func<MusicCue, ImusSound> load)
     {
-        try { if (load(cue) is { } own) return own.Jumps.Count > 0; }
+        try { if (load(cue) is { } own) return own.LoopsBack; }
         catch (Exception ex) when (ex is IOException or InvalidDataException) { }
         return cue.SoundId < 2000;
     }
