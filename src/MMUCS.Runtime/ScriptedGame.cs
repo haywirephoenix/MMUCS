@@ -493,7 +493,7 @@ public sealed class ScriptedGame : IDisposable
             _engine.Park();
             return _messageAnswer;
         };
-        Loop = new FrameLoop(Vm);
+        Loop = new FrameLoop(Vm) { StopsFastWalk = () => IsVideoPlaying || SystemMessage != null || _quitRequested };
         _booted = false;
         _quitRequested = false;
         _viewRoom = -1;

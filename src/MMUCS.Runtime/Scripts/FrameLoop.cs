@@ -191,6 +191,16 @@ public sealed class FrameLoop
     /// <summary>One jiffy. Runs a frame when the wait is over, and says whether it did.</summary>
     public bool Tick()
     {
+        if (KeepFastWalking())
+        {
+            // Fast-forwarding a walk: several whole frames a jiffy, each as long as the scripts ask for.
+            Jiffies++;
+            _elapsed = 0;
+            for (int i = 0; i < FastWalkFramesPerJiffy && KeepFastWalking(); i++, _fastFrames--)
+                RunFrame(Wait = Math.Max(1, Vm.State[EngineVars.TimerNext]));
+            Wait = 0;
+            return true;
+        }
         if (_elapsed == 0) Wait = Math.Max(1, Vm.State[EngineVars.TimerNext]);
         Jiffies++;
         if (++_elapsed < Wait) return false;
@@ -314,6 +324,52 @@ public sealed class FrameLoop
         }
     }
 
+    /// <summary>
+    /// Not the engine's: Esc that doesn't skip a cutscene fast-forwards the ego's walk, so a walk to something
+    /// before using it needn't be waited out. Whole frames run (the scripts too), so whatever watches where he
+    /// walks still fires. Input recordings replay it, so keep it the same for both.
+    /// </summary>
+    public bool EscapeSkipsWalk { get; set; } = true;
+
+    /// <summary>How many frames a fast-forwarded walk runs each jiffy.</summary>
+    public int FastWalkFramesPerJiffy { get; set; } = 8;
+
+    /// <summary>The most frames one fast-forward runs, in case the walk never ends.</summary>
+    public const int MaxFastWalkFrames = 2000;
+
+    /// <summary>The host's reasons to stop fast-forwarding now (a video started, a message waits for an answer).</summary>
+    public Func<bool> StopsFastWalk { get; set; }
+
+    /// <summary>Whether a walk is being fast-forwarded (<see cref="EscapeSkipsWalk"/>).</summary>
+    public bool FastWalking => _fastFrames > 0;
+
+    private int _fastFrames, _fastRoom, _fastDepth, _fastMessage;
+
+    private void StartFastWalk()
+    {
+        if (Vm.Actors.Find(Vm.State[EngineVars.Ego]) is not { Number: > 0, IsMoving: true } ego || (ego.Moving & Actor.Frozen) != 0) return;
+        _fastFrames = MaxFastWalkFrames;
+        _fastRoom = Vm.CurrentRoom;
+        _fastDepth = Vm.CutsceneDepth;
+        _fastMessage = Vm.State[EngineVars.HaveMessage];
+    }
+
+    /// <summary>
+    /// Whether the fast-forward goes on: the ego still walks in the room it set off in, and nothing began that
+    /// should play at its own pace (a cutscene, a line said, or the host's <see cref="StopsFastWalk"/>).
+    /// </summary>
+    private bool KeepFastWalking()
+    {
+        if (_fastFrames <= 0) return false;
+        var ego = Vm.Actors.Find(Vm.State[EngineVars.Ego]);
+        bool keep = ego is { Number: > 0, IsMoving: true } && (ego.Moving & Actor.Frozen) == 0
+            && Vm.CurrentRoom == _fastRoom && Vm.CutsceneDepth <= _fastDepth
+            && (Vm.State[EngineVars.HaveMessage] == 0 || _fastMessage != 0)
+            && Vm.PendingSaveLoad == SaveLoadRequest.None && StopsFastWalk?.Invoke() != true;
+        if (!keep) _fastFrames = 0;
+        return keep;
+    }
+
     /// <summary>ScummVM <c>processInput</c>: the mouse and button variables, then the key. Returns the click or key for the verb script.</summary>
     private int ProcessInput()
     {
@@ -356,7 +412,11 @@ public sealed class FrameLoop
             Vm.RunScript(Vm.KeyScript);
             return input;
         }
-        if (key == EscapeKey && state[EngineVars.CutsceneExitKey] != 0) Vm.AbortCutscene();
+        if (key == EscapeKey)
+        {
+            bool skipped = state[EngineVars.CutsceneExitKey] != 0 && Vm.AbortCutscene();
+            if (!skipped && EscapeSkipsWalk) StartFastWalk();
+        }
         // The talk-stop key (COMI sets it to '.', and to 0 in the F1 menu) ends the line up now instead of reaching the scripts.
         else if (key == state[EngineVars.TalkStopKey])
         {

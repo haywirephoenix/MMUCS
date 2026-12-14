@@ -87,6 +87,42 @@ public class WalkTests
     }
 
     [Fact]
+    public void Esc_outside_a_cutscene_fast_forwards_the_ego_s_walk_through_every_step()
+    {
+        // global 10 walks actor 1 to 150,50; global 11 counts the frames it runs in var101.
+        var walk = new Asm().Push(1).Push(150).Push(50).Op(0xa0).End().Global(10);
+        var watch = new Asm().Label("top").Op(0x6e, 101).Break().Jump(0x66, "top").Global(11);
+        var vm = Machine(walk, watch);
+        var loop = new FrameLoop(vm);
+        vm.State[EngineVars.Ego] = 1;
+        vm.State[EngineVars.CutsceneExitKey] = FrameLoop.EscapeKey;
+        vm.State[EngineVars.TimerNext] = 4;
+        var a = vm.Actors[1];
+        vm.Actors.Put(a, 50, 50, 5);
+        vm.RunScript(10);
+        vm.RunScript(11);
+
+        loop.EscapeSkipsWalk = false;
+        loop.PressKey(FrameLoop.EscapeKey);
+        for (int i = 0; i < 4; i++) loop.Tick();
+        Assert.False(loop.FastWalking); // off: it walks at its pace
+        Assert.True(a.IsMoving);
+
+        loop.EscapeSkipsWalk = true;
+        loop.PressKey(FrameLoop.EscapeKey);
+        for (int i = 0; i < 4; i++) loop.Tick(); // the frame that sees Esc
+        Assert.True(loop.FastWalking);
+        long frames = loop.Frames;
+        int counted = vm.State[101];
+        Assert.True(loop.Tick());
+        Assert.Equal(frames + loop.FastWalkFramesPerJiffy, loop.Frames); // whole frames, scripts and all
+        for (int i = 0; i < 20 && a.IsMoving; i++) loop.Tick();
+        Assert.Equal((150, 50, 0), (a.X, a.Y, a.Moving));
+        Assert.Equal(loop.Frames - frames, vm.State[101] - counted); // the watcher ran every frame of it
+        Assert.False(loop.FastWalking);
+    }
+
+    [Fact]
     public void A_walk_to_a_box_out_of_reach_does_not_set_off()
     {
         var vm = Machine();
