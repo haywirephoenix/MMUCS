@@ -903,7 +903,8 @@ public sealed class ScriptedView
         if (_holdActorFrames) pictures = [.. pictures.Select(Held)];
         return RoomSceneBuilder.SceneActors(pictures, scene.ZMasks.Count, _actorImages, Game.ActorSlide, _screen, Game.Vm.Palette.ShadowFactors, indexed: true,
             shadowGains: Game.Vm.Palette.ShadowGains, fullSize: FullSizeActors, loading: loading, frames: RenderActorsOnWorkers ? _actorFrames : null,
-            trace: Trace == null ? null : (actor, what) => _traced.Add($"actor {actor} {what}"), renderMissing: showing, view: CameraView(), hiResMinScale: HiResMinScale);
+            trace: Trace == null ? null : (actor, what) => _traced.Add($"actor {actor} {what}"), renderMissing: showing, view: CameraView(), hiResMinScale: HiResMinScale,
+            shadowRanges: Game.Vm.Palette.ShadowRanges);
     }
 
     /// <summary>How far past the screen's edges an actor still counts as on it: its frames made before it walks in.</summary>

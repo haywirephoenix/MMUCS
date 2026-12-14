@@ -225,7 +225,7 @@ public static class RoomSceneBuilder
     public static List<SceneActor> SceneActors(IReadOnlyList<ActorPicture> pictures, int planes,
         Dictionary<string, ActorImage> cache = null, double slide = 1, byte[] screen = null, byte[] shadowFactors = null, bool indexed = false, byte[] shadowGains = null,
         bool fullSize = false, System.Runtime.CompilerServices.StrongBox<int> loading = null, ActorFrames frames = null, Action<int, string> trace = null,
-        bool renderMissing = true, SKRect? view = null, int hiResMinScale = 0)
+        bool renderMissing = true, SKRect? view = null, int hiResMinScale = 0, byte[] shadowRanges = null)
     {
         if (indexed) screen = PaletteImages.IndexScreen;
         var list = new List<SceneActor>(pictures.Count);
@@ -340,7 +340,7 @@ public static class RoomSceneBuilder
                 (left, top, across, down) = ((ax * fl + bx) * slid, (ay * ft + by) * slid, ax * slid, ay * slid);
             frames?.Shown(p.Actor, p.Costume.Number, image, standIn, x, y, left, top, across, down);
             list.Add(new SceneActor(image.Image, x + left, y + top, across, plane, i, p.Actor, image.Shadow, image.Light, image.HiRes, down,
-                image.ShadowArea, image.LightArea));
+                image.ShadowArea, image.LightArea) { ShadowRange = image.Shadow == null ? null : ShadowRange(image.ShadowTables, shadowRanges) });
         }
         return list;
 
@@ -349,6 +349,25 @@ public static class RoomSceneBuilder
             image = null;
             return frames != null ? frames.TryGet(key, out image) : cache != null && cache.TryGetValue(key, out image);
         }
+    }
+
+    /// <summary>
+    /// The colours under it that a shade in <paramref name="tables"/> changes (<see cref="SceneActor.ShadowRange"/>), from the
+    /// tables' <paramref name="ranges"/> (<see cref="ScreenPalette.ShadowRanges"/>): null for all of them, or when the tables
+    /// change different ones (none of the game's shades mix those).
+    /// </summary>
+    internal static (int Start, int End)? ShadowRange(int tables, byte[] ranges)
+    {
+        if (tables == 0 || ranges == null) return null;
+        (int Start, int End)? range = null;
+        for (int t = 0; t < 8 && t * 2 + 1 < ranges.Length; t++)
+        {
+            if ((tables & 1 << t) == 0) continue;
+            var r = (ranges[t * 2], ranges[t * 2 + 1]);
+            if (range != null && range != r) return null;
+            range = r;
+        }
+        return range is (0, 255) ? null : range;
     }
 
     /// <summary>
@@ -440,6 +459,7 @@ public static class RoomSceneBuilder
             {
                 ShadowArea = layer == null ? default : SKRectI.Create(shadowArea.X, shadowArea.Y, shadowArea.Width, shadowArea.Height),
                 LightArea = light == null ? default : SKRectI.Create(lightArea.X, lightArea.Y, lightArea.Width, lightArea.Height),
+                ShadowTables = layer == null ? 0 : shadow.Tables,
             };
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -492,6 +512,9 @@ public static class RoomSceneBuilder
 
         /// <summary>Where <see cref="Light"/> goes in the frame, as <see cref="ShadowArea"/>.</summary>
         public SKRectI LightArea { get; init; }
+
+        /// <summary>The shadow tables <see cref="Shadow"/> shades with (<see cref="AkosShadow.Tables"/>).</summary>
+        public int ShadowTables { get; init; }
 
         /// <summary>
         /// Whether every picture it draws is on the GPU (<see cref="GpuUploads.IsUp"/>, asking for those that aren't; always

@@ -123,7 +123,8 @@ public sealed class IndexedRoom
             {
                 var tint = o.Tint.Value;
                 objects.Add(new SceneObject(o.Object, null, o.X, o.Y,
-                    HiRes(o.HiRes, o.X, o.Y, o.HiRes.Width / (float)o.Scale, o.HiRes.Height / (float)o.Scale, tint, o.Palette, palette, intensity, fade, ref screen, o.Transparent)));
+                    HiRes(o.HiRes, o.X, o.Y, o.HiRes.Width / (float)o.Scale, o.HiRes.Height / (float)o.Scale, tint, o.Palette, palette, intensity, fade, ref screen, o.Transparent))
+                { Indices = o.Indices });
                 continue;
             }
             if (indexed)
@@ -134,7 +135,8 @@ public sealed class IndexedRoom
             var rgba = ScummImageUtils.CreateImage(o.Surface.Pixels, o.Surface.Width, o.Surface.Height, o.Surface.Pitch, palette, o.Transparent);
             if (rgba != null) objects.Add(new SceneObject(o.Object, SkiaImages.Of(rgba), o.X, o.Y));
         }
-        return new RoomScene { Width = Width, Height = Height, Background = background, HiResBackground = hiRes, Objects = objects, ZMasks = ZMasks,
+        return new RoomScene { Width = Width, Height = Height, Background = background, HiResBackground = hiRes, BackgroundIndices = _backgroundTint?.Indices,
+            Objects = objects, ZMasks = ZMasks,
             Palette = indexed ? PaletteImages.Strip(palette) : null, Fade = fade, Light = light };
     }
 

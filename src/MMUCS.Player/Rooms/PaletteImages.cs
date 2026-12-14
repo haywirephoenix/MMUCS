@@ -144,7 +144,59 @@ half4 main(float2 p) {
         public readonly SKPaint Fill = new();
     }
 
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<SKImage, Kept> Shaders = new();
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<SKImage, Kept> Shaders = [];
+
+    private const string RangeSksl = @"
+uniform shader indices;
+uniform float alphaIndices;
+uniform float zeroDrawn;
+uniform float2 range;
+
+half4 main(float2 p) {
+    half4 c = indices.eval(floor(p) + 0.5);
+    float i;
+    half a;
+    if (alphaIndices > 0.5) {
+        i = floor(c.a * 255.0 + 0.5);
+        a = (i > 0.5 || zeroDrawn > 0.5) ? 1.0 : 0.0;
+    } else {
+        a = c.a;
+        i = floor(c.r / max(c.a, 0.0001) * 255.0 + 0.5);
+    }
+    half v = (i < range.x || i > range.y) ? a : 0.0;
+    return half4(v, v, v, a);
+}";
+
+    private static readonly Lazy<SKRuntimeEffect> RangeEffect = new(() =>
+    {
+        var effect = SKRuntimeEffect.CreateShader(RangeSksl, out var errors);
+        if (effect == null) Log.Error($"Palette range SkSL compile failed: {errors}");
+        return effect;
+    });
+
+    /// <summary>
+    /// Draws <paramref name="indices"/> over <paramref name="dest"/> as which of its pixels are outside colours
+    /// <paramref name="start"/> to <paramref name="end"/>: white, and black for those in it (what a shadow table with that
+    /// range shades). <paramref name="alpha"/>: an alpha image, index ÷ 255 (<see cref="HiResTint.Indices"/>, a
+    /// <see cref="HiResActor.Indices"/>), where index 0 is drawn only with <paramref name="zeroDrawn"/> (a whole background).
+    /// </summary>
+    public static void DrawRange(SKCanvas canvas, SKImage indices, SKRect dest, int start, int end, bool alpha = false, bool zeroDrawn = false)
+    {
+        if (indices == null || RangeEffect.Value is not { } effect) return;
+        var builder = new SKRuntimeShaderBuilder(effect); // not disposed: that disposes the shared effect
+        using var indexShader = indices.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, Nearest);
+        builder.Children["indices"] = indexShader;
+        builder.Uniforms["alphaIndices"] = alpha ? 1f : 0f;
+        builder.Uniforms["zeroDrawn"] = zeroDrawn ? 1f : 0f;
+        builder.Uniforms["range"] = new[] { (float)start, end };
+        using var shader = builder.Build();
+        using var fill = new SKPaint { Shader = shader };
+        canvas.Save();
+        canvas.Translate(dest.Left, dest.Top);
+        canvas.Scale(dest.Width / indices.Width, dest.Height / indices.Height);
+        canvas.DrawRect(new SKRect(0, 0, indices.Width, indices.Height), fill);
+        canvas.Restore();
+    }
 
     private static SKShader Make(SKRuntimeEffect effect, SKImage indices, SKImage palette, bool smooth)
     {

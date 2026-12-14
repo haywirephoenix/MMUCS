@@ -7,7 +7,11 @@ using SkiaSharp;
 namespace MMUCS.Player.Rooms;
 
 /// <summary>An object image placed in the room (its top left in room pixels), or a hi-res mod's picture drawn in its place.</summary>
-public sealed record SceneObject(RoomObject Object, SKImage Image, int X, int Y, HiResImage HiRes = null);
+public sealed record SceneObject(RoomObject Object, SKImage Image, int X, int Y, HiResImage HiRes = null)
+{
+    /// <summary>The game's image of a hi-res object as an index image (<see cref="PaletteImages.Indices"/>), made when a shade needs what's under it; or null.</summary>
+    public Lazy<SKImage> Indices { get; init; }
+}
 
 /// <summary>
 /// An actor's frame placed in the room: its top left in room pixels, drawn <paramref name="Scale"/> times its
@@ -25,6 +29,12 @@ public sealed record SceneActor(SKImage Image, float X, float Y, float Scale = 1
     public int Width => Image?.Width ?? HiRes?.Indices.Width ?? 0;
 
     public int Height => Image?.Height ?? HiRes?.Indices.Height ?? 0;
+
+    /// <summary>
+    /// The colours under it that <see cref="Shadow"/> shades, first to last (its tables leave the others alone,
+    /// <c>ScreenPalette.ShadowRanges</c>), or null for all of them.
+    /// </summary>
+    public (int Start, int End)? ShadowRange { get; init; }
 
     /// <summary>Where a layer cut to <paramref name="area"/> of the frame (empty: the whole frame) goes in its <paramref name="bounds"/>.</summary>
     public SKRect Place(SKRect bounds, SKRectI area) => area.IsEmpty ? bounds
@@ -54,6 +64,9 @@ public sealed class RoomScene
 
     /// <summary>A hi-res mod's background, drawn in place of <see cref="Background"/>, or null.</summary>
     public HiResImage HiResBackground { get; init; }
+
+    /// <summary>The game's background under <see cref="HiResBackground"/>, an alpha image of its indices (<see cref="HiResTint.Indices"/>), or null.</summary>
+    public SKImage BackgroundIndices { get; init; }
 
     /// <summary>
     /// Where the background covers, in room pixels: the hi-res background's place, else the background image's,
@@ -98,7 +111,7 @@ public sealed class RoomScene
     public RoomScene WithActors(IReadOnlyList<SceneActor> actors) => new()
     {
         Width = Width, Height = Height,
-        Background = Background, BackgroundX = BackgroundX, BackgroundY = BackgroundY, HiResBackground = HiResBackground,
+        Background = Background, BackgroundX = BackgroundX, BackgroundY = BackgroundY, HiResBackground = HiResBackground, BackgroundIndices = BackgroundIndices,
         Objects = Objects, Actors = actors ?? [], ZMasks = ZMasks, Palette = Palette, Fade = Fade, Light = Light,
     };
 
@@ -117,7 +130,7 @@ public sealed class RoomScene
             else if (o.Image != null) DrawImage(canvas, o.Image, SKRect.Create(o.X, o.Y, o.Image.Width, o.Image.Height), sampling, Palette);
         beforeActors?.Invoke(canvas);
         // In draw order, sorted into this thread's list (drawn every frame: Ordered's sort made a few objects each time).
-        var ordered = _ordered ??= new List<SceneActor>();
+        var ordered = _ordered ??= [];
         ordered.Clear();
         for (int i = 0; i < Actors.Count; i++)
         {
@@ -128,8 +141,68 @@ public sealed class RoomScene
             while (at > 0 && (ordered[at - 1].Depth > a.Depth || ordered[at - 1].Depth == a.Depth && ordered[at - 1].Actor > a.Actor)) at--;
             ordered.Insert(at, a);
         }
-        foreach (var a in ordered) DrawActor(canvas, a, Mask(a.ZPlane), sampling, cutColor, Palette, Fade, Light);
+        for (int i = 0; i < ordered.Count; i++)
+        {
+            var a = ordered[i];
+            // A shade whose tables change some colours only, over what's drawn in indices: kept off the rest of what's under it.
+            var outOfRange = a.Shadow != null && a.ShadowRange != null && Palette != null ? OutOfRange(ordered, i, a.ShadowRange.Value) : null;
+            DrawActor(canvas, a, Mask(a.ZPlane), sampling, cutColor, Palette, Fade, Light, outOfRange);
+        }
         ordered.Clear(); // lets go of the frame's actors
+    }
+
+    /// <summary>
+    /// What's under <paramref name="place"/> before actor <paramref name="before"/> of <paramref name="ordered"/> is drawn, as
+    /// its game colours outside <paramref name="start"/> to <paramref name="end"/>: white there, black in it
+    /// (<see cref="PaletteImages.DrawRange"/>): the background, the objects, then the actors drawn before it, each cut by its plane.
+    /// </summary>
+    private Action<SKCanvas, SKRect> OutOfRange(List<SceneActor> ordered, int before, (int Start, int End) range) =>
+        (canvas, place) => OutOfRange(canvas, place, ordered, before, range.Start, range.End);
+
+    private void OutOfRange(SKCanvas canvas, SKRect place, List<SceneActor> ordered, int before, int start, int end)
+    {
+        canvas.Save();
+        canvas.ClipRect(place);
+        if (BackgroundIndices is { } under)
+            PaletteImages.DrawRange(canvas, under, SKRect.Create(BackgroundX, BackgroundY, under.Width, under.Height), start, end, alpha: true, zeroDrawn: true);
+        else if (Background is { } background)
+            PaletteImages.DrawRange(canvas, background, SKRect.Create(BackgroundX, BackgroundY, background.Width, background.Height), start, end);
+        foreach (var o in Objects)
+            if ((o.HiRes == null ? o.Image : o.Indices?.Value) is { } image)
+            {
+                var at = SKRect.Create(o.X, o.Y, image.Width, image.Height);
+                if (at.IntersectsWith(place)) PaletteImages.DrawRange(canvas, image, at, start, end);
+            }
+        for (int k = 0; k < before; k++)
+        {
+            var b = ordered[k];
+            var bounds = SKRect.Create(b.X, b.Y, b.Width * b.Scale, b.Height * b.Down);
+            if (!bounds.IntersectsWith(place)) continue;
+            var mask = Mask(b.ZPlane);
+            if (mask != null) canvas.SaveLayer(SKRect.Intersect(bounds, place), null);
+            if (b.Image != null) PaletteImages.DrawRange(canvas, b.Image, bounds, start, end);
+            if (b.HiRes != null) PaletteImages.DrawRange(canvas, b.HiRes.Indices, bounds, start, end, alpha: true);
+            if (mask == null) continue;
+            canvas.DrawImage(mask, 0, 0, MaskOut);
+            canvas.Restore();
+        }
+        canvas.Restore();
+    }
+
+    private static readonly SKPaint Lighten = new() { BlendMode = SKBlendMode.Lighten }, KeepIn = new() { BlendMode = SKBlendMode.DstIn };
+
+    /// <summary>
+    /// Draws a shade <paramref name="layer"/> over <paramref name="place"/> (into a layer that blends it), lightened to white
+    /// where <paramref name="outOfRange"/> draws white (colours its tables leave alone), kept to the layer's own pixels.
+    /// </summary>
+    private static void ShadeLayer(SKCanvas canvas, SKImage layer, SKRect place, SKSamplingOptions sampling, Action<SKCanvas, SKRect> outOfRange)
+    {
+        canvas.DrawImage(layer, place, sampling);
+        if (outOfRange == null) return;
+        canvas.SaveLayer(place, Lighten);
+        outOfRange(canvas, place);
+        canvas.Restore();
+        canvas.DrawImage(layer, place, sampling, KeepIn);
     }
 
     [ThreadStatic] private static List<SceneActor> _ordered;
@@ -154,7 +227,7 @@ public sealed class RoomScene
     /// the frame is an index image, drawn in its colours; its hi-res cels follow <paramref name="fade"/> (<see cref="Fade"/>) where they can't follow those.
     /// </summary>
     public static void DrawActor(SKCanvas canvas, SceneActor a, SKImage mask, SKSamplingOptions sampling, SKColor? cutColor = null, SKImage palette = null,
-        SKImage fade = null, short[] light = null)
+        SKImage fade = null, short[] light = null, Action<SKCanvas, SKRect> outOfRange = null)
     {
         var bounds = SKRect.Create(a.X, a.Y, a.Width * a.Scale, a.Height * a.Down);
         // The frame's picture (none when its hi-res cels cover it whole), then its hi-res cels over it (tinted to the screen's colours).
@@ -166,7 +239,14 @@ public sealed class RoomScene
         if (mask == null)
         {
             Frame(null);
-            if (a.Shadow != null) canvas.DrawImage(a.Shadow, a.Place(bounds, a.ShadowArea), sampling, Multiply);
+            if (a.Shadow != null && outOfRange != null)
+            {
+                var place = a.Place(bounds, a.ShadowArea);
+                canvas.SaveLayer(place, Multiply);
+                ShadeLayer(canvas, a.Shadow, place, sampling, outOfRange);
+                canvas.Restore();
+            }
+            else if (a.Shadow != null) canvas.DrawImage(a.Shadow, a.Place(bounds, a.ShadowArea), sampling, Multiply);
             a.HiRes?.DrawShadow(canvas, bounds, Multiply);
             if (a.Light != null) canvas.DrawImage(a.Light, a.Place(bounds, a.LightArea), sampling, Dodge);
             return;
@@ -181,7 +261,7 @@ public sealed class RoomScene
                 canvas.DrawImage(mask, 0, 0, keep);
             canvas.Restore();
         }
-        else if (a.Scale == 1 && a.Down == 1 && a.HiRes == null && a.Image != null)
+        else if (a.Scale == 1 && a.Down == 1 && a.HiRes == null && a.Image != null && outOfRange == null)
         {
             // The frame and its shade cut by the plane once for where they stand (on the CPU, in room pixels),
             // and drawn as they are: no offscreen layers, and nothing cut where the plane has nothing under them.
@@ -200,7 +280,7 @@ public sealed class RoomScene
         canvas.Restore();
         // The shade (the hi-res cels' own with it), cut by the same plane, multiplied onto what's under it (the actor
         // included); then the light.
-        Cut(canvas, a.Shadow, a.Place(bounds, a.ShadowArea), Multiply, a.HiRes is { HasShadow: true } ? a.HiRes : null, bounds, mask, sampling);
+        Cut(canvas, a.Shadow, a.Place(bounds, a.ShadowArea), Multiply, a.HiRes is { HasShadow: true } ? a.HiRes : null, bounds, mask, sampling, outOfRange);
         Cut(canvas, a.Light, a.Place(bounds, a.LightArea), Dodge, null, bounds, mask, sampling);
     }
 
@@ -208,11 +288,12 @@ public sealed class RoomScene
     /// A shade or light <paramref name="layer"/> over <paramref name="place"/> (and <paramref name="hiRes"/>'s own shadows, over
     /// <paramref name="bounds"/>) cut by <paramref name="mask"/>, blended with <paramref name="blend"/>.
     /// </summary>
-    private static void Cut(SKCanvas canvas, SKImage layer, SKRect place, SKPaint blend, HiResActor hiRes, SKRect bounds, SKImage mask, SKSamplingOptions sampling)
+    private static void Cut(SKCanvas canvas, SKImage layer, SKRect place, SKPaint blend, HiResActor hiRes, SKRect bounds, SKImage mask, SKSamplingOptions sampling,
+        Action<SKCanvas, SKRect> outOfRange = null)
     {
         if (layer == null && hiRes == null) return;
         canvas.SaveLayer(bounds, blend);
-        if (layer != null) canvas.DrawImage(layer, place, sampling);
+        if (layer != null) ShadeLayer(canvas, layer, place, sampling, outOfRange);
         hiRes?.DrawShadow(canvas, bounds, null);
         canvas.DrawImage(mask, 0, 0, MaskOut);
         canvas.Restore();
