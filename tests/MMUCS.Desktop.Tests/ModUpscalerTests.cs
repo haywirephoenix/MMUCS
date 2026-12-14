@@ -13,7 +13,7 @@ namespace MMUCS.Desktop.Tests;
 /// background at the mod's scale, sprite sheets the game reads as they are), and a second run skipping what's there.
 /// Needs MMUCS_GAME.
 /// </summary>
-public class ModUpscalerTests
+public partial class ModUpscalerTests
 {
     private static string Game => Environment.GetEnvironmentVariable("MMUCS_GAME") is { } g && File.Exists(g) ? g : null;
 
@@ -182,7 +182,7 @@ public class ModUpscalerTests
             var sheets = ModSheets.In(folder);
             Assert.Empty(sheets.Problems);
             // A sheet's stem: the icons fill more than one page (icons.png, icons_p1.png…).
-            string Of(string file) => System.Text.RegularExpressions.Regex.Replace(Path.GetFileNameWithoutExtension(sheets.Frames[file].Picture), "_p\\d+$", "");
+            string Of(string file) => SheetStemRegex().Replace(Path.GetFileNameWithoutExtension(sheets.Frames[file].Picture), "");
             foreach (var obj in backdrop.Room.Objects.Where(o => o.ImageCount > 0))
                 Assert.Equal(ModUpscaler.IsIcon(obj) ? "icons" : "sheet", Of(ScummExporters.ObjectFrameFile(obj, 0)));
             var bg = backdrop.Room.Objects.Single(o => o.Name == "inventory-bg-object");
@@ -194,6 +194,9 @@ public class ModUpscalerTests
             if (Directory.Exists(mod)) Directory.Delete(mod, true);
         }
     }
+
+    [System.Text.RegularExpressions.GeneratedRegex("_p\\d+$")]
+    private static partial System.Text.RegularExpressions.Regex SheetStemRegex();
 
     [Fact]
     public void Backgrounds_and_Actors_upscale_with_a_model_by_default_into_their_own_mods()

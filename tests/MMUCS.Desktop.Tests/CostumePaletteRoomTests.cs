@@ -68,7 +68,7 @@ public class CostumePaletteRoomTests
     }
 
     [Fact]
-    public void A_local_colour_that_is_the_palette_s_black_is_exported_opaque()
+    public async Task A_local_colour_that_is_the_palette_s_black_is_exported_opaque()
     {
         // Costume 318 (Goodsoup hungover, room 61) draws its outlines in local 1, which its AKPL makes global 0: black. Global
         // 0 was made see-through as the colours were resolved (meant for local 0, the see-through one), so every export of
@@ -79,7 +79,7 @@ public class CostumePaletteRoomTests
         Assert.False(d.IsPassthroughPalette);
         Assert.Equal(0, d.Palette.Span[1]);
         Assert.Equal(1f, d.ResolvedColors[0].A);
-        var cel = AkosCelCache.GetCachedCelAsync(d, 0, bakeImages: true, cacheDisabled: true, default).GetAwaiter().GetResult();
+        var cel = await AkosCelCache.GetCachedCelAsync(d, 0, bakeImages: true, cacheDisabled: true, default);
         var image = IndexedRenderer.RenderWithConfig(cel.ShaderDataImage, d.ResolvedColors, new CelExportConfig());
         var surface = AkosDecoders.DecodeCel(d, 0, default);
         var rgba = image.GetData();

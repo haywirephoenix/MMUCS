@@ -1,5 +1,7 @@
 using MMUCS.Desktop.ViewModels;
 using Xunit;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace MMUCS.Desktop.Tests;
 
@@ -85,6 +87,8 @@ public class PanelLayoutTests
         Assert.False(layout.Script.IsUpdated);
     }
 
+    private static readonly JsonSerializerOptions serializerOptions = new(){ NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals };
+
     [Fact]
     public void Saved_layout_comes_back_and_reset_restores_the_default()
     {
@@ -93,10 +97,8 @@ public class PanelLayoutTests
         layout.Activate(PanelLayout.ScriptId);
         layout.LeftWidth = 222;
         layout.Sizes["CostumeLists"] = 0.3;
-        var json = System.Text.Json.JsonSerializer.Serialize(layout.Capture(new WindowPlacement { Width = 1000, Height = 700 }),
-            new System.Text.Json.JsonSerializerOptions { NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals });
-        var file = System.Text.Json.JsonSerializer.Deserialize<PanelLayout.LayoutFile>(json,
-            new System.Text.Json.JsonSerializerOptions { NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals });
+        var json = System.Text.Json.JsonSerializer.Serialize(layout.Capture(new WindowPlacement { Width = 1000, Height = 700 }),serializerOptions);
+        var file = System.Text.Json.JsonSerializer.Deserialize<PanelLayout.LayoutFile>(json,serializerOptions);
 
         var restored = new PanelLayout();
         restored.Apply(file);
