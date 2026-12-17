@@ -901,18 +901,30 @@ public sealed class ScriptedGame : IDisposable
     /// <summary>Whether <paramref name="code"/> is the game's pause key now (space, but not where the scripts turned it off, as under water).</summary>
     public bool IsPauseKey(int code) => Vm != null && code > 0 && code == Vm.State[EngineVars.PauseKey];
 
+    /// <summary>How lines are given now: 0 speech only, 1 speech and subtitles, 2 subtitles only; -1 before the game is running.</summary>
+    public int VoiceMode => Vm == null || !_booted ? -1 : Math.Clamp(Vm.State[EngineVars.VoiceMode], 0, 2);
+
     /// <summary>
-    /// The next voice mode (ScummVM's Ctrl+T): speech only, speech and subtitles, subtitles only, round again. Kept in
-    /// the registry as the F1 menu keeps it. Returns the new mode, or -1 before the game is running.
+    /// Sets the voice mode (<see cref="VoiceMode"/>'s numbers), kept in the registry as the F1 menu keeps it. Returns
+    /// whether it was set: not before the game is running, or with a mode out of range.
     /// </summary>
-    public int CycleVoiceMode()
+    public bool SetVoiceMode(int mode)
     {
-        if (Vm == null || !_booted) return -1;
-        int mode = (Math.Clamp(Vm.State[EngineVars.VoiceMode], 0, 2) + 1) % 3;
+        if (Vm == null || !_booted || mode is < 0 or > 2) return false;
         Vm.State[EngineVars.VoiceMode] = mode;
         Vm.WriteRegistry?.Invoke("Text Status", mode);
         Changed?.Invoke();
-        return mode;
+        return true;
+    }
+
+    /// <summary>
+    /// The next voice mode (ScummVM's Ctrl+T): speech only, speech and subtitles, subtitles only, round again. Returns
+    /// the new mode, or -1 before the game is running.
+    /// </summary>
+    public int CycleVoiceMode()
+    {
+        int mode = (VoiceMode + 1) % 3;
+        return VoiceMode >= 0 && SetVoiceMode(mode) ? mode : -1;
     }
 
     /// <summary>A script moved the mouse (<c>cursor put</c>; the cannon keeps it in the middle): the host puts the system pointer at <see cref="CursorPosition"/>.</summary>
