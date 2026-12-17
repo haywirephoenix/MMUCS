@@ -240,7 +240,7 @@ public sealed partial class GameViewModel : ObservableObject, IDisposable
     public string TextLanguageHelp => "The language the text is in, from the next line shown on; it can differ from the speech's. A line it has no text for shows the game's. " + LanguageHelp;
 
     private string LanguageHelp => $"Other languages go in {GameLanguages.Folder(_gameFile) ?? "_languages beside the game"}: a folder named after each " +
-                                   "(Spanish, German, …) holding that release's resource/language.tab (its text), voxdisk1.bun and voxdisk2.bun (its speech) and .san videos (their sound; mprobe san --sound-only strips their pictures, which aren't used).";
+                                   "(Spanish, German, …) holding that release's resource/language.tab (its text), voxdisk1.bun and voxdisk2.bun (its speech) and .san videos (their sound; mprobe san --sound-only strips their pictures, which aren't used), or all of it packed by mprobe language-pack into <Language>.mpak there.";
 
     private bool _listingLanguages;
 
