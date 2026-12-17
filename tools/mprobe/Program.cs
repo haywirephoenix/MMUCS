@@ -74,6 +74,14 @@ usage: mprobe [--game FILE] COMMAND ...
                        (within 2%), and its picture, with how alike. --out makes MOD a hi-res mod at that scale
                        and cuts each matched sheet into the cels and object images it holds, under the mod's
                        names; a picture without alpha takes the exported sheet's. Needs no game.
+  san FILE [--compare OTHER] [--lines N]
+                       A SMUSH video's chunks by tag (how many, how many bytes); with --compare, what another
+                       copy (another language's release) does differently: per tag the chunks that differ
+                       frame by frame, and the TEXT lines that differ side by side. Needs no game.
+  bun FILE… [--compare OTHER…] [--lines N]
+                       Digital iMUSE bundles' entries (voxdisk, musdisk); with --compare, how another set
+                       (another language's release) differs: entries only in one, and those in both that
+                       differ. Each side's files are one set. Needs no game.
   match TRACK [FILE] [--in DIR] [--chunks]
   match all --out FILE [--in DIR] [--only T,T…]
                        Where game music track TRACK (1100, or a name: Hold1) is in a FLAC, to the sample: its
@@ -154,6 +162,18 @@ if (argv.Count == 0 || argv[0] is "-h" or "--help")
 if (argv[0] is "sheets")
 {
     try { return SheetsCommand.Run(argv, TakeOption); }
+    catch (UsageException ex) { return Fail(ex.Message); }
+}
+// san works on a video file, another release's copy too.
+if (argv[0] is "san")
+{
+    try { return SanCommand.Run(argv, TakeOption); }
+    catch (UsageException ex) { return Fail(ex.Message); }
+}
+// bun works on bundle files, another release's too.
+if (argv[0] is "bun")
+{
+    try { return BunCommand.Run(argv, int.TryParse(TakeOption(argv, "--lines"), out int bunLines) ? bunLines : 40); }
     catch (UsageException ex) { return Fail(ex.Message); }
 }
 if (string.IsNullOrEmpty(game) || !File.Exists(game))
@@ -432,16 +452,16 @@ async Task<int> DrawZPlanes(List<string> a)
         if (planes[k] == null) continue;
         var img = Copy(bg);
         int set = 0;
-        var c = colors[k % colors.Length];
+        var (R, G, B) = colors[k % colors.Length];
         for (int y = 0; y < img.Height; y++)
             for (int x = 0; x < img.Width; x++)
             {
                 if (!planes[k].IsSet(x, y)) continue;
                 set++;
                 int i = (y * img.Width + x) * 4;
-                img.Data[i] = (byte)((img.Data[i] + c.R) / 2);
-                img.Data[i + 1] = (byte)((img.Data[i + 1] + c.G) / 2);
-                img.Data[i + 2] = (byte)((img.Data[i + 2] + c.B) / 2);
+                img.Data[i] = (byte)((img.Data[i] + R) / 2);
+                img.Data[i + 1] = (byte)((img.Data[i + 1] + G) / 2);
+                img.Data[i + 2] = (byte)((img.Data[i + 2] + B) / 2);
             }
         string file = Path.Combine(outDir, $"room{room.RoomNo}_plane{k + 1}.png");
         img.SavePng(file);
