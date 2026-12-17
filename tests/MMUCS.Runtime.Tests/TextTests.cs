@@ -228,6 +228,29 @@ public class TextTests
     }
 
     [Fact]
+    public void A_line_being_spoken_goes_on_in_the_new_audio_language_as_far_through()
+    {
+        // 600 Hz: a jiffy is 10 sample frames. The English line is 200 frames, the Spanish 400.
+        static MMUCS.Core.Audio.ImusSound Line(long frames) =>
+            MMUCS.Core.Audio.ImusSound.Build(600, 1, frames, [new(0, frames)], [], [], frames, (_, _) => { });
+        bool spanish = false;
+        var voice = new MMUCS.Runtime.Sound.VoicePlayer(name => name == "GDBL303.IMX" ? Line(spanish ? 400 : 200) : null);
+        voice.Start("GDBL303", 33);
+        voice.Update(10);
+        Assert.Equal(100, voice.Place?.Frame);
+        voice.Frequency = 300;
+
+        spanish = true;
+        voice.Reload();
+        Assert.Equal(("GDBL303", 200L), (voice.Place?.Tag, voice.Place?.Frame));
+        Assert.Equal(300, voice.Frequency);
+
+        voice.Stop();
+        voice.Reload(); // nothing playing: nothing starts
+        Assert.False(voice.IsPlaying);
+    }
+
+    [Fact]
     public void Labels_are_placed_from_the_room_objects_images()
     {
         // The F1 menu puts each label by its button's image: image-x/y/width/height of the room's slot.
