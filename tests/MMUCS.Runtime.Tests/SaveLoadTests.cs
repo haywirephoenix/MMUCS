@@ -79,6 +79,30 @@ public class SaveLoadTests
     }
 
     [Fact]
+    public void A_load_keeps_the_host_s_settings_the_text_language_and_the_pirate_song_mod()
+    {
+        // A save made in English, before the pirate-song mod's flag existed (or with the mod off), loaded into a game in
+        // Spanish with the mod on: the language and the flag stay, else global 319 would see Spanish without the mod and
+        // leave the song out. The window's view width and debug mode are the host's too.
+        var store = ScriptStore.Of([], [], new Dictionary<int, (int, int)> { [5] = (640, 480) });
+        var old = new ScriptVm(store, new VmState(GameLimits.Comi));
+        old.StartScene(5);
+        old.State[100] = 42;
+        using var file = new MemoryStream();
+        StateFile.Write(file, old.SaveState());
+
+        var vm = new ScriptVm(store, new VmState(GameLimits.Comi)) { Language = 5, SongInEveryLanguage = true, ViewWidth = 854, DebugMode = true };
+        file.Position = 0;
+        vm.LoadState((ScriptVm)StateFile.Read(file, vm));
+        Assert.Equal(42, vm.State[100]);
+        Assert.Equal((5, true, 854, true), (vm.Language, vm.SongInEveryLanguage, vm.ViewWidth, vm.DebugMode));
+
+        // The temporary save (the F1 menu's) keeps them too.
+        vm.LoadState(old.SaveState());
+        Assert.Equal((5, true, 854, true), (vm.Language, vm.SongInEveryLanguage, vm.ViewWidth, vm.DebugMode));
+    }
+
+    [Fact]
     public void A_load_keeps_the_host_s_music_even_from_a_save_written_without_it()
     {
         // A save written while the engine had no music (loaded from one older than the hook) mustn't take the
