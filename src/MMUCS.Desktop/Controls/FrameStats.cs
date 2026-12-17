@@ -9,7 +9,8 @@ namespace MMUCS.Desktop.Controls;
 /// The game window's frame timing, logged every two seconds while <see cref="Enabled"/> (Ctrl+F, or <c>--frame-stats</c>):
 /// how evenly the window's animation frames come (the UI thread, where the game runs) and the frames are drawn
 /// (the render thread, nearest to what reaches the screen), what each costs, and how evenly the camera drawn moves:
-/// a step much shorter or longer than the ones either side of it is a hitch the eye sees as a stutter.
+/// a step much shorter or longer than the ones either side of it is a hitch the eye sees as a stutter. The last
+/// <see cref="HistoryLength"/> frames are kept for the window's frame graph (<see cref="FrameGraph"/>).
 /// </summary>
 public static class FrameStats
 {
@@ -27,6 +28,11 @@ public static class FrameStats
     private static double _pauseMax;
     private static long _gcIndex;
 
+    /// <summary>How many of the latest frames <see cref="CopyHistory"/> gives.</summary>
+    public const int HistoryLength = 120;
+    private static readonly double[] Intervals = new double[HistoryLength], Updates = new double[HistoryLength], DrawTimes = new double[HistoryLength];
+    private static int _ticksKept, _drawsKept;
+
     /// <summary>An animation frame on the UI thread: Avalonia's frame time, and how long running and capturing the game took.</summary>
     public static void Ticked(TimeSpan frameTime, double ms, long jiffy)
     {
@@ -34,7 +40,14 @@ public static class FrameStats
         lock (Gate)
         {
             // A long wait since the last frame is logged as it happens, at the game's time (as --verbose and mprobe boot show it).
-            if (Ticks.Since(frameTime.TotalMilliseconds) is var gap and > 40) Log.Info($"Frame stats: {gap:0} ms without a frame before jiffy {jiffy}");
+            double gap = Ticks.Since(frameTime.TotalMilliseconds);
+            if (gap > 40) Log.Info($"Frame stats: {gap:0} ms without a frame before jiffy {jiffy}");
+            if (gap > 0)
+            {
+                Intervals[_ticksKept % HistoryLength] = gap;
+                Updates[_ticksKept % HistoryLength] = ms;
+                _ticksKept++;
+            }
             Ticks.Add(frameTime.TotalMilliseconds, ms);
             var info = GC.GetGCMemoryInfo(GCKind.Any);
             if (info.Index != _gcIndex)
@@ -54,6 +67,7 @@ public static class FrameStats
         {
             if (flushMs + ms > 20) Log.Info($"Frame stats: a frame took {ms:0} ms to draw and {flushMs:0} ms to flush to the GPU");
             Draws.Add(Clock.Elapsed.TotalMilliseconds, ms);
+            DrawTimes[_drawsKept++ % HistoryLength] = ms + flushMs;
             if (_camera is { } before)
             {
                 double step = Math.Sqrt((camera.X - before.X) * (camera.X - before.X) + (camera.Y - before.Y) * (camera.Y - before.Y));
@@ -67,6 +81,32 @@ public static class FrameStats
             }
             _camera = camera;
         }
+    }
+
+    /// <summary>
+    /// Copies the latest frames, oldest first, into arrays <see cref="HistoryLength"/> long: the time between the window's
+    /// animation frames, what running the game took in each, and what drawing it took. Returns how many of each there are.
+    /// </summary>
+    public static (int Ticks, int Draws) CopyHistory(double[] intervals, double[] updates, double[] draws)
+    {
+        lock (Gate)
+        {
+            Copy(Updates, _ticksKept, updates);
+            return (Copy(Intervals, _ticksKept, intervals), Copy(DrawTimes, _drawsKept, draws));
+        }
+
+        static int Copy(double[] ring, int kept, double[] to)
+        {
+            int count = Math.Min(kept, HistoryLength);
+            for (int i = 0; i < count; i++) to[i] = ring[(kept - count + i) % HistoryLength];
+            return count;
+        }
+    }
+
+    /// <summary>Forgets the kept frames (the graph starts afresh when it's shown again).</summary>
+    public static void ClearHistory()
+    {
+        lock (Gate) _ticksKept = _drawsKept = 0;
     }
 
     private static void Report()

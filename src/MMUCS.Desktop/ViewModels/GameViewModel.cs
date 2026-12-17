@@ -150,9 +150,16 @@ public sealed partial class GameViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     public partial bool SmoothCamera { get; set; }
 
-    /// <summary>Whether the window shows the status line under its toolbar (kept in the settings).</summary>
+    /// <summary>Whether the status line shows, in its debug box over the game's top left (kept in the settings).</summary>
     [ObservableProperty]
     public partial bool ShowInfo { get; set; }
+
+    /// <summary>
+    /// Whether the frame graph (<see cref="Controls.FrameGraph"/>) shows, in its debug box under the status line's, and the frame timing is logged every
+    /// two seconds (<see cref="Controls.FrameStats"/>; the Options' Frame graph, Ctrl+F). The window applies it.
+    /// </summary>
+    [ObservableProperty]
+    public partial bool ShowFrameInfo { get; set; }
 
     /// <summary>Whether the window fills the screen, borderless and without its toolbar (the Full screen button, F11).</summary>
     [ObservableProperty]
@@ -423,12 +430,25 @@ public sealed partial class GameViewModel : ObservableObject, IDisposable
     /// <summary>A script moved the mouse (<c>cursor put</c>): the window puts the system pointer on <see cref="CursorPosition"/>.</summary>
     public event Action MouseWarped;
 
+    /// <summary>The voice modes, in <see cref="ScriptedGame.VoiceMode"/>'s order, for the Options' list.</summary>
+    public string[] VoiceModes { get; } = ["Speech only", "Speech and subtitles", "Subtitles only"];
+
+    public string VoiceModeHelp => "How the lines are given: spoken, spoken with their text, or as text alone (Ctrl+T; the game's own menu sets it too, and keeps it). Once the game is running.";
+
+    /// <summary>How lines are given (<see cref="VoiceModes"/>' index), as the game has it; -1 before it's running.</summary>
+    [ObservableProperty] public partial int VoiceMode { get; set; } = -1;
+
+    partial void OnVoiceModeChanged(int value)
+    {
+        if (value >= 0 && value != Scripted.VoiceMode) Scripted.SetVoiceMode(value);
+    }
+
     /// <summary>Ctrl+T: the next voice mode (speech only, speech and subtitles, subtitles only), said in the toast.</summary>
     public void CycleSubtitles()
     {
         if (!RunScripts) return;
         int mode = Scripted.CycleVoiceMode();
-        if (mode >= 0) ShowToast(mode switch { 0 => "Speech only", 1 => "Speech and subtitles", _ => "Subtitles only" });
+        if (mode >= 0) ShowToast(VoiceModes[mode]);
     }
 
     /// <summary>Ends the game, as its own Quit does: its state is cleared and Play boots it afresh. The stand-ins just stop.</summary>
@@ -627,6 +647,7 @@ public sealed partial class GameViewModel : ObservableObject, IDisposable
         Status = RunScripts ? Scripted.Status : Game.Status;
         Frame = RunScripts ? ScriptedView.Capture() : View.Capture();
         SystemMessage = RunScripts ? Scripted.SystemMessage : null;
+        VoiceMode = RunScripts ? Scripted.VoiceMode : -1; // the game's menu or a loaded save may have changed it
         if (IsVideoPlaying != _wasVideo)
         {
             _wasVideo = IsVideoPlaying;

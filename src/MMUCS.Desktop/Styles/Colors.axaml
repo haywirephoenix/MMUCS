@@ -29,6 +29,14 @@
       <SolidColorBrush x:Key="TabModifiedDotBrush" Color="#FFFFFF" />
       <!-- Info boxes drawn over an image (Costume and Object viewers). -->
       <SolidColorBrush x:Key="OverlayBackgroundBrush" Color="#80000000" />
+      <!-- The game window's panels over the game: the Options flyout and the debug boxes (status line, frame graph). -->
+      <SolidColorBrush x:Key="GamePanelBrush" Color="#92000000" />
+      <SolidColorBrush x:Key="GamePanelTextBrush" Color="#D9FFFFFF" />
+      <!-- The frame graph's bars: a frame on time (60 fps), one late, one very late; and its line, what drawing took. -->
+      <SolidColorBrush x:Key="FrameGraphGoodBrush" Color="#9963D68B" />
+      <SolidColorBrush x:Key="FrameGraphLateBrush" Color="#CCE8C07D" />
+      <SolidColorBrush x:Key="FrameGraphSlowBrush" Color="#E6E8817D" />
+      <SolidColorBrush x:Key="FrameGraphDrawBrush" Color="#7DCFE8" />
       <!-- Behind the state thumbnails in the Object viewer. -->
       <SolidColorBrush x:Key="ThumbnailBackgroundBrush" Color="#20000000" />
       <!-- The ⚑ on objects marked for review. -->

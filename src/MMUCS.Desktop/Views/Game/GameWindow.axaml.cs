@@ -92,12 +92,22 @@ public partial class GameWindow : Window
         // Stop (or anything else) ending the capture puts the system cursor back.
         if (e.PropertyName == nameof(GameViewModel.IsFullScreen)) ApplyFullScreen();
         if (e.PropertyName == nameof(GameViewModel.ShowConsole)) ShowOrHideConsole();
+        if (e.PropertyName == nameof(GameViewModel.ShowFrameInfo)) ApplyFrameInfo();
         if (e.PropertyName is nameof(GameViewModel.IsMouseCaptured) or nameof(GameViewModel.IsPlaying)
             && _vm is { IsMouseCaptured: false })
         {
             _confinement.Release();
             Canvas.Cursor = null;
         }
+    }
+
+    /// <summary>The frame timing kept for the debug box's frame graph and logged, as the view model's ShowFrameInfo says.</summary>
+    private void ApplyFrameInfo()
+    {
+        if (_vm == null) return;
+        Controls.FrameStats.ClearHistory();
+        Controls.FrameStats.Enabled = _vm.ShowFrameInfo;
+        Log.Info($"Game window: frame graph and frame stats {(_vm.ShowFrameInfo ? "on" : "off")}");
     }
 
     /// <summary>
@@ -211,6 +221,7 @@ public partial class GameWindow : Window
         long start = System.Diagnostics.Stopwatch.GetTimestamp();
         Advance();
         Controls.FrameStats.Ticked(frameTime, System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds, _vm?.Scripted.Loop?.Jiffies ?? 0);
+        FrameGraph.Refresh();
         RequestAnimationFrame(OnAnimationFrame);
     }
 
@@ -244,7 +255,7 @@ public partial class GameWindow : Window
     /// Ctrl+Alt lets the mouse go (pressed together, in either order). Esc skips a playing video, otherwise it
     /// goes to the scripts like any other key, where it skips the cutscene on (the THX screen, the intro). Ctrl+T
     /// goes through the voice modes; the game's pause key (space) pauses it, keeping no hold on the mouse, and space
-    /// carries on, taking the mouse back if the pause let it go. Debug keys: Ctrl+F shows the frame overlay and logs frame
+    /// carries on, taking the mouse back if the pause let it go. Debug keys: Ctrl+F shows the frame graph and logs frame
     /// stats, Ctrl+H holds the actors' animation frames; Ctrl+U switches Smooth scaling; F12 opens and closes the debug console,
     /// which has the keys while it's open.
     /// </summary>
@@ -289,13 +300,9 @@ public partial class GameWindow : Window
             _vm.CycleHiResMinScale(); // the scale below which actors leave out a mod's hi-res cels
             e.Handled = true;
         }
-        else if (e.Key == Key.F && e.KeyModifiers == KeyModifiers.Control)
+        else if (e.Key == Key.F && e.KeyModifiers == KeyModifiers.Control && _vm != null)
         {
-            // Avalonia's frame rate and render time graph over the window, to see what drawing a room costs.
-            const Avalonia.Rendering.RendererDebugOverlays frames = Avalonia.Rendering.RendererDebugOverlays.Fps | Avalonia.Rendering.RendererDebugOverlays.RenderTimeGraph;
-            RendererDiagnostics.DebugOverlays ^= frames;
-            Controls.FrameStats.Enabled = (RendererDiagnostics.DebugOverlays & frames) != 0;
-            Log.Info($"Game window: frame overlay and frame stats {(Controls.FrameStats.Enabled ? "on" : "off")} (Ctrl+F)");
+            _vm.ShowFrameInfo = !_vm.ShowFrameInfo; // the options' Frame graph
             e.Handled = true;
         }
         else if (e.Key == Key.Space && e.KeyModifiers == KeyModifiers.None && _vm != null && _vm.IsPauseKey(' '))

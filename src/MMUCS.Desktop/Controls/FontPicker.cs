@@ -12,7 +12,7 @@ namespace MMUCS.Desktop.Controls;
 /// The font controls the viewers' toolbars share (media player, game window): a list of the fonts the
 /// game's text can be drawn in, and Folder… / Font file… to add one. Acts on its <see cref="Chooser"/>.
 /// </summary>
-public sealed class FontPicker : StackPanel
+public sealed class FontPicker : Grid
 {
     public static readonly StyledProperty<FontChooser> ChooserProperty =
         AvaloniaProperty.Register<FontPicker, FontChooser>(nameof(Chooser));
@@ -21,12 +21,27 @@ public sealed class FontPicker : StackPanel
 
     public FontPicker()
     {
+        ColumnDefinitions.Add(new ColumnDefinition(1, GridUnitType.Star));
+        HorizontalAlignment = HorizontalAlignment.Stretch;
+
+        var list = new ComboBox
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        list.Bind(ItemsControl.ItemsSourceProperty, new Binding($"{nameof(Chooser)}.{nameof(FontChooser.Choices)}") { Source = this });
+        ToolTip.SetTip(list, "The font the game's text is drawn in: its NUT fonts or a TrueType/OpenType file");
+        list.Bind(SelectingItemsControl.SelectedItemProperty, new Binding($"{nameof(Chooser)}.{nameof(FontChooser.Selected)}") { Source = this, Mode = BindingMode.TwoWay });
+
+        Grid.SetColumn(list, 0);
+        Children.Add(list);
+        /*
         Orientation = Orientation.Horizontal;
-        HorizontalAlignment = HorizontalAlignment.Center;
+        HorizontalAlignment = HorizontalAlignment.Stretch;
     
         var list = new ComboBox
         {
-            Width = 160,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            // Width = 160,
             // Margin = new Thickness(0, 0, 4, 0),
         };
         list.Bind(ItemsControl.ItemsSourceProperty, new Binding($"{nameof(Chooser)}.{nameof(FontChooser.Choices)}") { Source = this });
@@ -34,7 +49,6 @@ public sealed class FontPicker : StackPanel
         // ToolTip.SetTip(list, "The font the game's text is drawn in: its NUT fonts, an unpacked font folder (Export ▸ Fonts, edited or not) or a TrueType/OpenType file");
         list.Bind(SelectingItemsControl.SelectedItemProperty, new Binding($"{nameof(Chooser)}.{nameof(FontChooser.Selected)}") { Source = this, Mode = BindingMode.TwoWay });
 
-        /*
         var folder = new Button { Content = "Folder…", Margin = new Thickness(0, 0, 4, 0) };
         ToolTip.SetTip(folder, "Use a font folder: an export's font/NNNN folders (or the export root), with edited or replaced glyph PNGs");
         folder.Click += async (_, _) =>
@@ -56,10 +70,10 @@ public sealed class FontPicker : StackPanel
             });
             if (files.Count > 0 && files[0].TryGetLocalPath() is { } path) Chooser?.UseTypeface(path);
         };
-        */
 
         Children.Add(list);
-        // Children.Add(folder);
-        // Children.Add(file);
+        Children.Add(folder);
+        Children.Add(file);
+        */
     }
 }

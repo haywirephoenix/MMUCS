@@ -92,7 +92,7 @@ public sealed partial class FontChooser : ObservableObject
         new(SubtitleFontKind.Folder, path, $"Folder: {Path.GetFileName(Path.TrimEndingDirectorySeparator(path))}");
 
     private static FontChoice TypefaceChoice(string path) =>
-        new(SubtitleFontKind.Typeface, path, $"Font: {Path.GetFileNameWithoutExtension(path)}");
+        new(SubtitleFontKind.Typeface, path, $"{Path.GetFileNameWithoutExtension(path)}");
 
     private FontChoice AddChoice(FontChoice choice)
     {
