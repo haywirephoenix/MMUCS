@@ -37,15 +37,19 @@ public class GameLanguagesTests : IDisposable
         Write("_languages/Spanish/resource/voxdisk1.bun");
         Write("_languages/de/language.tab", "GDBL303\tEin Kampf!\r\n");
         Write("_languages/Empty/readme.txt");
+        Write("_languages/Italian/OPENING.SAN");
 
         var languages = GameLanguages.Find(game);
 
-        Assert.Equal(["English (the game's)", "de", "Spanish"], languages.Select(l => l.Name));
+        Assert.Equal(["English (the game's)", "de", "Italian", "Spanish"], languages.Select(l => l.Name));
         Assert.True(languages[0].IsOwn);
-        Assert.Equal([0, 1, 5], languages.Select(l => l.Number));
+        Assert.Equal([0, 1, 3, 5], languages.Select(l => l.Number));
+        Assert.True(languages[2].HasAudio && !languages[2].HasVoice && !languages[2].HasText);
+        Assert.Equal("OPENING.SAN", Path.GetFileName(languages[2].Video("opening.san")));
+        Assert.Null(languages[3].Video("opening.san"));
         Assert.Equal(["voxdisk1.bun"], languages[0].VoiceFiles.Select(Path.GetFileName));
         Assert.False(languages[1].HasVoice);
-        Assert.True(languages[2].HasText && languages[2].HasVoice);
+        Assert.True(languages[3].HasText && languages[3].HasVoice);
     }
 
     [Fact]
