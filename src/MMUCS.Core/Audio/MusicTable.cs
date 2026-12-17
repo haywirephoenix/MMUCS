@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.Json;
+using MMUCS.Core.Diagnostics;
 
 namespace MMUCS.Core.Audio;
 
@@ -30,7 +32,8 @@ public sealed record MusicCue(int Transition, int SoundId, string Name, int Attr
 /// <summary>
 /// COMI's music states (1000 and up: the music a place plays) and sequences (2000 and up: music for an
 /// event, played over the state's), as the game's own program holds them: the engine has them built in,
-/// not in the data files. Each row is 76 bytes: the track's file name (32), the transition, the sound id
+/// not in the data files. Releases that ship without the program (GOG's and Steam's, which bring ScummVM) use
+/// MMUCS's copy, Names/music.json (embedded; written from the 1997 CD's comi.exe by <c>mprobe music-table</c>). Each row is 76 bytes: the track's file name (32), the transition, the sound id
 /// (u32 each), the name (24), the attribute position, the hook and the fade-out delay (u32 each); each table
 /// starts with its null entry (STATE_NULL, 1000; SEQ_NULL, 2000).
 /// </summary>
@@ -49,12 +52,76 @@ public sealed class MusicTable
         return states.Count == 0 || sequences.Count == 0 ? null : new MusicTable { States = states, Sequences = sequences };
     }
 
-    /// <summary>The tables from the program beside <paramref name="gameFile"/> (comi.exe there or in its install folder), or null.</summary>
+    /// <summary>
+    /// The tables from the program beside <paramref name="gameFile"/> (comi.exe there or in its install folder), or MMUCS's
+    /// copy (<see cref="BuiltIn"/>) when there's none or it has none; null without a game file.
+    /// </summary>
     public static MusicTable Load(string gameFile)
     {
-        if (FindProgram(gameFile) is not { } exe) return null;
-        try { return Read(File.ReadAllBytes(exe)); }
-        catch (IOException) { return null; }
+        if (string.IsNullOrEmpty(gameFile)) return null;
+        if (FindProgram(gameFile) is { } exe)
+            try
+            {
+                if (Read(File.ReadAllBytes(exe)) is { } table) return table;
+                Log.Warn($"{exe} has no music tables: using MMUCS's");
+            }
+            catch (IOException ex) { Log.Warn($"{exe}: {ex.Message}: using MMUCS's music tables"); }
+        return BuiltIn;
+    }
+
+    /// <summary>MMUCS's copy of the tables (Names/music.json, from the 1997 CD's comi.exe), or null if it can't be read.</summary>
+    public static MusicTable BuiltIn => _builtIn.Value;
+
+    private static readonly Lazy<MusicTable> _builtIn = new(() =>
+    {
+        try
+        {
+            using var stream = typeof(MusicTable).Assembly.GetManifestResourceStream("music.json");
+            return stream == null ? null : FromJson(new StreamReader(stream).ReadToEnd());
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException)
+        {
+            Log.Warn($"Built-in music.json ignored: {ex.Message}");
+            return null;
+        }
+    });
+
+    /// <summary>
+    /// The tables as Names/music.json holds them: "states" and "sequences", a row to a line, each
+    /// <c>[file, transition, sound id, name, attribute position, hook, fade-out delay]</c>.
+    /// </summary>
+    public string ToJson()
+    {
+        var text = new StringBuilder("{\n  \"note\": \"COMI's music states and sequences, as its program (comi.exe) holds them. " +
+                                     "Each row: file, transition, sound id, name, attribute position, hook, fade-out delay. Written by mprobe music-table.\",\n");
+        Table("states", States, ",");
+        Table("sequences", Sequences, "");
+        return text.Append("}\n").ToString();
+
+        void Table(string name, IReadOnlyList<MusicCue> rows, string after)
+        {
+            text.Append($"  \"{name}\": [\n");
+            for (int i = 0; i < rows.Count; i++)
+            {
+                var r = rows[i];
+                text.Append($"    [{JsonSerializer.Serialize(r.File)}, {r.Transition}, {r.SoundId}, {JsonSerializer.Serialize(r.Name)}, " +
+                            $"{r.AttribPos}, {r.HookId}, {r.FadeOutDelay}]{(i + 1 < rows.Count ? "," : "")}\n");
+            }
+            text.Append($"  ]{after}\n");
+        }
+    }
+
+    /// <summary>Tables written by <see cref="ToJson"/>.</summary>
+    public static MusicTable FromJson(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        return new MusicTable { States = Rows(doc.RootElement.GetProperty("states")), Sequences = Rows(doc.RootElement.GetProperty("sequences")) };
+
+        static List<MusicCue> Rows(JsonElement table) =>
+        [
+            .. table.EnumerateArray().Select(r => new MusicCue(r[1].GetInt32(), r[2].GetInt32(), r[3].GetString(), r[4].GetInt32(),
+                r[5].GetInt32(), r[6].GetInt32(), r[0].GetString())),
+        ];
     }
 
     /// <summary>The game's program: comi.exe beside the game file, in its install folder, or a folder up.</summary>

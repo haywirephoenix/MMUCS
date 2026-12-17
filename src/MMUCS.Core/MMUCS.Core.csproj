@@ -26,6 +26,8 @@
     <EmbeddedResource Include="Names\cutscenes.json" LogicalName="cutscenes.json" />
     <!-- Names for the scene and speaker parts of speech codes (see Media/VoiceLines.cs). -->
     <EmbeddedResource Include="Names\voice.json" LogicalName="voice.json" />
+    <!-- COMI's music tables, for releases without its program (see Audio/MusicTable.cs). -->
+    <EmbeddedResource Include="Names\music.json" LogicalName="music.json" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="K4os.Compression.LZ4" Version="1.3.10" />
