@@ -14,6 +14,8 @@ namespace MMUCS.Core;
 /// _languages/Spanish/voxdisk1.bun     the speech (any voice bundles; voxdisk1.bun and voxdisk2.bun in COMI)
 /// _languages/Spanish/opening.san      a video's sound (the release's copy: only its sound differs, so the game's
 ///                                     own pictures play with it)
+///                                     (a copy of just its sound does as well, a quarter of the size: see
+///                                     <see cref="Smush.SmushSoundOnly"/> and <c>mprobe san FILE… --sound-only OUT</c>)
 /// </code>
 /// A folder can have any of them (a "resource" folder inside it is looked in too). Its name says the language,
 /// in English or its own (Spanish, Español), or as a code (es).
