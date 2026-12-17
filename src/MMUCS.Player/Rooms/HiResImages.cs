@@ -135,8 +135,11 @@ public static class HiResImages
     public static SKImage Get(string file) => Get(file, file, () =>
     {
         if (!File.Exists(file)) return FromSheet(file);
-        using var encoded = SKImage.FromEncodedData(file);
-        return encoded?.ToRasterImage(ensurePixelData: true);
+        // Decoded premultiplied (Premultiplied says why).
+        using var codec = SKCodec.Create(file);
+        if (codec == null) return null;
+        using var bitmap = SKBitmap.Decode(codec, codec.Info.WithAlphaType(codec.Info.AlphaType == SKAlphaType.Opaque ? SKAlphaType.Opaque : SKAlphaType.Premul));
+        return bitmap == null ? null : SKImage.FromBitmap(bitmap);
     });
 
     /// <summary>
@@ -190,12 +193,10 @@ public static class HiResImages
             return Over(pixels, entry.Width, entry.Height);
         }
         var png = ModSheets.Load(file);
-        var argb = png.ToArgb();
-        var bytes = new byte[argb.Length * 4];
-        // 0xAARRGGBB little-endian is B, G, R, A.
-        Buffer.BlockCopy(argb, 0, bytes, 0, bytes.Length);
         if (!BitConverter.IsLittleEndian) throw new PlatformNotSupportedException("big-endian");
-        return SKImage.FromPixelCopy(new SKImageInfo(png.Width, png.Height, SKColorType.Bgra8888, SKAlphaType.Unpremul), bytes, png.Width * 4);
+        var argb = GC.AllocateUninitializedArray<uint>(png.Width * png.Height, pinned: true);
+        png.ToArgb().CopyTo(argb, 0);
+        return Over(argb, png.Width, png.Height);
     }
 
     /// <summary>
@@ -291,12 +292,37 @@ public static class HiResImages
         }
     }
 
-    /// <summary>A picture drawn from <paramref name="pixels"/> as they are (BGRA, unpremultiplied; an array on the pinned heap), which it holds while it lives.</summary>
+    /// <summary>
+    /// A picture drawn from <paramref name="pixels"/> (BGRA, unpremultiplied; an array on the pinned heap), which it holds
+    /// while it lives: premultiplied in place first (<see cref="Premultiply"/>), and kept opaque when every pixel is.
+    /// </summary>
     private static SKImage Over(uint[] pixels, int width, int height)
     {
-        var info = new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Unpremul);
+        bool opaque = Premultiply(pixels.AsSpan(0, width * height));
+        var info = new SKImageInfo(width, height, SKColorType.Bgra8888, opaque ? SKAlphaType.Opaque : SKAlphaType.Premul);
         using var pixmap = new SKPixmap(info, System.Runtime.InteropServices.Marshal.UnsafeAddrOfPinnedArrayElement(pixels, 0), width * 4);
         return SKImage.FromPixels(pixmap, (_, _) => GC.KeepAlive(pixels));
+    }
+
+    /// <summary>
+    /// Premultiplies 0xAARRGGBB pixels in place; returns whether every one is opaque. A hi-res picture is kept premultiplied
+    /// because Skia filters an unpremultiplied picture's pixels before it premultiplies them: smooth sampling blended the
+    /// colour under a see-through pixel (black, as a pack keeps it: ModPacker.Clean) into the picture's edge, a dark line
+    /// round every object and cel drawn at another size than its own (room 14's statue), and a seam where two cels meet.
+    /// </summary>
+    public static bool Premultiply(Span<uint> argb)
+    {
+        bool opaque = true;
+        for (int i = 0; i < argb.Length; i++)
+        {
+            uint c = argb[i], a = c >> 24;
+            if (a == 255) continue;
+            opaque = false;
+            if (a == 0) { argb[i] = 0; continue; }
+            uint r = ((c >> 16) & 0xFF) * a + 128, g = ((c >> 8) & 0xFF) * a + 128, b = (c & 0xFF) * a + 128;
+            argb[i] = a << 24 | (r + (r >> 8)) >> 8 << 16 | (g + (g >> 8)) >> 8 << 8 | (b + (b >> 8)) >> 8;
+        }
+        return opaque;
     }
 
     /// <summary>
