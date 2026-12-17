@@ -53,6 +53,42 @@ public class GameLanguagesTests : IDisposable
     }
 
     [Fact]
+    public void A_language_with_the_games_text_is_the_games_own()
+    {
+        const string spanish = "GDBL303\t¡Fue una batalla emocionante, capitán!\r\n";
+        string game = Write("comi.la0");
+        Write("resource/language.tab", spanish);
+        Write("resource/voxdisk1.bun", "speech");
+        Write("_languages/Spanish/language.tab", spanish);
+        Write("_languages/Spanish/voxdisk1.bun", "speech");
+        LanguagePack.Write(Path.Combine(_dir, "_languages/es.mpak"), LanguagePack.Gather(Path.Combine(_dir, "_languages/Spanish")));
+        Write("_languages/English/language.tab", "GDBL303\tIt was a rousing battle, Cap'n!\r\n");
+
+        var languages = GameLanguages.Find(game);
+
+        // Both copies of the game's own are left out; it takes the first one's name and number.
+        Assert.Equal(["Spanish (the game's)", "English"], languages.Select(l => l.Name));
+        Assert.Equal([5, 0], languages.Select(l => l.Number));
+        Assert.True(languages[0].IsOwn);
+    }
+
+    [Fact]
+    public void A_language_with_the_games_text_and_other_speech_stays()
+    {
+        const string english = "GDBL303\tIt was a rousing battle, Cap'n!\r\n";
+        string game = Write("comi.la0");
+        Write("resource/language.tab", english);
+        Write("resource/voxdisk1.bun", "speech");
+        Write("_languages/English/language.tab", english);
+        Write("_languages/English/voxdisk1.bun", "another recording");
+
+        var languages = GameLanguages.Find(game);
+
+        Assert.Equal(["English (the game's)", "English"], languages.Select(l => l.Name));
+        Assert.True(languages[1].HasVoice);
+    }
+
+    [Fact]
     public void A_language_tab_is_read_by_tag()
     {
         string file = Write("language.tab", "gdbl303\tIt was a rousing battle!\r\nBT__017 Saving '%s'\r\nTWO\tOne\\nTwo\r\n\r\nNOTEXT\r\n");
