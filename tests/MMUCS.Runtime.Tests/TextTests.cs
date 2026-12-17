@@ -165,6 +165,42 @@ public class TextTests
     }
 
     [Fact]
+    public void A_tagged_line_is_shown_in_the_text_language()
+    {
+        // ScummVM translateText: a tagged line with text is the table's; an untagged line, one the table hasn't,
+        // one with no text and one putting a value in (the table has a placeholder there) keep the script's.
+        var (vm, _, _) = Machine();
+        var table = new Dictionary<string, byte[]> { ["AB12"] = System.Text.Encoding.Latin1.GetBytes("¡Hola!"), ["PU_M001"] = "usar"u8.ToArray() };
+        vm.Translate = tag => table.GetValueOrDefault(tag);
+        vm.State[300] = 42;
+        byte[] message = [.. "/ab12/Got "u8, 0xFF, 4, .. BitConverter.GetBytes(300), .. " coins"u8, 0];
+        Assert.Equal("Got 42 coins", vm.ConvertMessage(message, out string tag));
+        Assert.Equal("AB12", tag);
+        Assert.Equal("¡Hola!", vm.ConvertMessage([.. "/ab12/Got"u8, 0xFF, 1, .. "coins"u8, 0], out _));
+        Assert.Equal("Hello", vm.ConvertMessage("/CD34/Hello"u8, out _));
+        Assert.Equal("", vm.ConvertMessage("/AB12/"u8, out _));
+        Assert.Equal("use it", vm.ConvertMessage([.. "/PU_M001/use"u8, 0xFF, 6, .. BitConverter.GetBytes(300), .. " it"u8, 0], out _));
+        Assert.Equal("No tag", vm.ConvertMessage("No tag"u8, out _));
+    }
+
+    [Fact]
+    public void The_pirate_song_mod_has_global_319_see_English()
+    {
+        // Room 52's global 319 sings the song only if (language == 0); the mod has 319 alone read 0.
+        var song = new Asm().PushVar(EngineVars.Language).Write(300).End().Global(319);
+        var other = new Asm().PushVar(EngineVars.Language).Write(301).End().Global(10);
+        var (vm, _, _) = Machine(song, other);
+        vm.State[EngineVars.Language] = 5;
+        vm.RunScript(319);
+        Assert.Equal(5, vm.State[300]);
+        vm.SongInEveryLanguage = true;
+        vm.RunScript(319);
+        vm.RunScript(10);
+        Assert.Equal(0, vm.State[300]);
+        Assert.Equal(5, vm.State[301]);
+    }
+
+    [Fact]
     public void Labels_are_placed_from_the_room_objects_images()
     {
         // The F1 menu puts each label by its button's image: image-x/y/width/height of the room's slot.

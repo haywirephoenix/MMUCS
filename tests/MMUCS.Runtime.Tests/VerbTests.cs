@@ -166,7 +166,8 @@ public class VerbTests
         Seconds(0.1);
         loop.Release(MouseButton.Left);
         for (int i = 0; i < 60 * 5 && !vm.Subtitles.Any(t => t.Text.StartsWith("Hello.")); i++) game.Tick();
-        Assert.Contains(vm.Subtitles, t => t.Text == "Hello.  Please don't kill me.");
+        // language.tab's line (WGSO003), as the game shows it: the script's has two spaces after "Hello.".
+        Assert.Contains(vm.Subtitles, t => t.Text == "Hello. Please don't kill me.");
         Assert.Equal("WGSO003", game.Voice.Playing); // spoken as the choice's own tag, not the say-line's /M1GT001/
         Assert.Equal(0, game.Faults);
     }
