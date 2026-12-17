@@ -41,7 +41,8 @@ public sealed class ScreenPalette
     /// The room's light on each colour, an RGB triple for each (255: none, above it brighter): the last <c>palette-intensity</c>
     /// (or <c>palette-saturation</c>'s lightness) over it when that took in <see cref="LightRange"/> colours or more, not clamped.
     /// One over fewer (Bill's glow, slot 224 alone, in room 21) is a colour's own effect, not light: 255 here, as is a colour
-    /// set since. A host can light a picture made in the room's colours evenly by this (a hi-res actor partly in a lit range,
+    /// set since; unless the colours beside it are lit the same way and make a run that long with it (room 9's lamp, lit in
+    /// pieces). A host can light a picture made in the room's colours evenly by this (a hi-res actor partly in a lit range,
     /// Lafoot at night in room 78) and keep the effects colour by colour.
     /// </summary>
     public short[] Light => _light ??= FilledShort(Colours * 3, 255); // made again for a save from before it
@@ -130,8 +131,58 @@ public sealed class ScreenPalette
             SetIntensity(o, redScale, greenScale, blueScale, light);
             Write(o, Scale(Base[o], redScale), Scale(Base[o + 1], greenScale), Scale(Base[o + 2], blueScale));
         }
+        if (!light) JoinLight(start, end, redScale, greenScale, blueScale);
 
         static byte Scale(byte c, int scale) => (byte)Math.Clamp(c * scale / 0xFF, 0, 255);
+    }
+
+    /// <summary>
+    /// A <c>palette-intensity</c> over fewer than <see cref="LightRange"/> colours, <paramref name="start"/> to
+    /// <paramref name="end"/> at <paramref name="r"/>,<paramref name="g"/>,<paramref name="b"/>, that the colours either side
+    /// of it share (the same proportions, <see cref="LitAlike"/>) is part of their light: when the run reaches
+    /// <see cref="LightRange"/> colours, each of them takes its intensity as its <see cref="Light"/>. Room 9 lights its lamp's
+    /// colours in pieces (197–199, 200 a little brighter, 201–207, from global 130; 197–207 then 200 from its local 2014), and
+    /// 200, Wally's skin, isn't an effect of its own: kept as one, his hi-res art was lit apart from the rest of him in blotches.
+    /// Bill's glow (slot 224, blue alone, in room 21) has other proportions from the colours beside it and stays an effect.
+    /// </summary>
+    private void JoinLight(int start, int end, int r, int g, int b)
+    {
+        int first = start, last = end;
+        while (first > 0 && LitAlike(first - 1, r, g, b)) first--;
+        while (last < Colours - 1 && LitAlike(last + 1, r, g, b)) last++;
+        if (last - first + 1 < LightRange) return;
+        var lit = Light;
+        for (int i = first; i <= last; i++)
+        {
+            int o = i * 3;
+            bool own = i >= start && i <= end;
+            // A neighbour lit as light keeps it; one marked an effect takes its intensity (not clamped only for this run's own).
+            if (!own && (lit[o] != 255 || lit[o + 1] != 255 || lit[o + 2] != 255)) continue;
+            short lr = (short)Math.Clamp(own ? r : Intensity[o], 0, 4095), lg = (short)Math.Clamp(own ? g : Intensity[o + 1], 0, 4095),
+                lb = (short)Math.Clamp(own ? b : Intensity[o + 2], 0, 4095);
+            if (lit[o] == lr && lit[o + 1] == lg && lit[o + 2] == lb) continue;
+            (lit[o], lit[o + 1], lit[o + 2]) = (lr, lg, lb);
+            Changed();
+        }
+    }
+
+    /// <summary>
+    /// Whether colour <paramref name="i"/>'s <see cref="Intensity"/> is <paramref name="r"/>,<paramref name="g"/>,<paramref name="b"/>
+    /// (clamped) in the same proportions, within a few steps: a colour the scripts lit (not left at 255, nor black) the same way,
+    /// brighter or dimmer.
+    /// </summary>
+    private bool LitAlike(int i, int r, int g, int b)
+    {
+        int o = i * 3;
+        int ir = Intensity[o], ig = Intensity[o + 1], ib = Intensity[o + 2];
+        if (ir == 255 && ig == 255 && ib == 255) return false; // never lit, or lit full: says nothing
+        (r, g, b) = (Math.Clamp(r, 0, 255), Math.Clamp(g, 0, 255), Math.Clamp(b, 0, 255));
+        int own = ir + ig + ib, theirs = r + g + b;
+        if (own == 0 || theirs == 0) return false;
+        double k = own / (double)theirs;
+        return Close(ir, r * k) && Close(ig, g * k) && Close(ib, b * k);
+
+        static bool Close(int a, double b) => Math.Abs(a - b) <= Math.Max(3, a * 0.04);
     }
 
     /// <summary>
