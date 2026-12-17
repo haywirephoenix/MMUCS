@@ -1294,7 +1294,8 @@ public sealed class ScriptedGame : IDisposable
                 return;
             }
             var (video, sound) = load.Result;
-            Video = new SmushPlayer(video);
+            // Its lines in the text language, by their codes (the field, so a change shows from the next line on).
+            Video = new SmushPlayer(video) { Translate = code => _translate?.Invoke(code) is { } text ? System.Text.Encoding.Latin1.GetString(text) : null };
             if (_mixer != null && _output != null)
             {
                 _videoClock = new MediaClock(_output);
