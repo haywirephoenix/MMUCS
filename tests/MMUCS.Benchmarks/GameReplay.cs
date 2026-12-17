@@ -17,7 +17,7 @@ namespace MMUCS.Benchmarks;
 /// (memory still held then is kept by something; memory freed only then was garbage waiting on the GC).
 /// <para>Options after the game: <c>--file F</c> (default: the latest recording), <c>--presents N</c> per jiffy
 /// (default 2, a 120 Hz display), <c>--no-smooth</c>, <c>--every S</c> seconds for a memory line within a room
-/// (default 10), <c>--collect</c> (a full collection at each line, to show what's held), <c>--seconds S</c> (run on past the recording's end, the game left idle), <c>--draw</c>, <c>--gpu</c> (drawn on the GPU, a surfaceless GL context, each frame waited for: slow first draws of new pictures show as they happen; pictures go up ahead as the window sends them, unless <c>--no-uploads</c>), <c>--trace</c> (each room's time from the change to its first frame, ticks over 8 ms, what the view holds a room for, the time a save's thumbnail takes, and a draw over 30 ms on the GPU split into Render and the GPU, then drawn again), <c>--allocations</c> (what each room allocated, by type, from the runtime's allocation samples), <c>--fast</c> (as fast as it goes, not in real time: scenes built in the
+/// (default 10), <c>--collect</c> (a full collection at each line, to show what's held), <c>--seconds S</c> (run on past the recording's end, the game left idle), <c>--draw</c>, <c>--gpu</c> (drawn on the GPU, a surfaceless GL context, each frame waited for: slow first draws of new pictures show as they happen; pictures go up ahead as the window sends them, unless <c>--no-uploads</c>), <c>--trace</c> (each room's time from the change to its first frame, ticks over 8 ms, what the view holds a room for, the time a save's thumbnail takes, and a draw over 30 ms on the GPU split into Render and the GPU, then drawn again), <c>--allocations</c> (what each room allocated, by type, from the runtime's allocation samples), <c>--png FILE</c> (the last frame as drawn, with <c>--draw</c> or <c>--gpu</c>), <c>--actor N</c> (what actor N is drawn from, each time that changes: its game-pixel picture, hi-res layer and shadow), <c>--actor-mods-at S</c> (the costumes' mods off from the start, switched on S seconds in as the mods dialog does), <c>--fast</c> (as fast as it goes, not in real time: scenes built in the
 /// background may not arrive). Set up as the game window is: costumes' mods read on workers, rooms' costumes preloaded. Hi-res mods are on when the game's mods folder enables them, as in the window. No sound.</para>
 /// </summary>
 public static class GameReplay
@@ -67,6 +67,12 @@ public static class GameReplay
             png.ContinueWith(_ => Console.WriteLine($"         thumbnail drawn on a worker in {Stopwatch.GetElapsedTime(t).TotalMilliseconds:0} ms"));
             return png;
         };
+        // --actor-mods-at S: the costumes' mods off from the start and switched on S seconds in, as the window's mods dialog does.
+        double modsAt = double.TryParse(Opt("--actor-mods-at"), System.Globalization.CultureInfo.InvariantCulture, out var ma) ? ma : -1;
+        if (modsAt >= 0) game.Scripts.ReplaceCostumeMods(null);
+        // --actor N: what actor N is drawn from each time it changes (its game-pixel picture, hi-res layer and shadow).
+        int watched = int.TryParse(Opt("--actor"), out var wa) ? wa : -1;
+        string watchedLast = null;
         game.StartReplay(events);
         long traceJiffy = 0;
         string lastTrace = null;
@@ -95,6 +101,12 @@ public static class GameReplay
         for (long j = 0; j < endJiffy && game.IsPlaying; j++)
         {
             traceJiffy = j;
+            if (modsAt >= 0 && j == (long)(modsAt * 60))
+            {
+                game.ReloadMods();
+                view.ReloadMods();
+                Console.WriteLine($"         jiffy {j}: costume mods switched on");
+            }
             long ticked = Stopwatch.GetTimestamp();
             game.Tick();
             double tick = Stopwatch.GetElapsedTime(ticked).TotalMilliseconds;
@@ -158,6 +170,14 @@ public static class GameReplay
                 }
                 // A slow frame on the GPU, as it happens: new pictures uploaded (and their mipmaps made) the first time they're drawn.
                 if (gpu && draw > 8) Console.WriteLine($"         jiffy {j}: drew in {draw:0.0} ms (capture {capture:0.0} ms)");
+                if (watched >= 0 && frame.Room?.Actors is { } actors)
+                {
+                    string drawnAs = "not drawn";
+                    foreach (var a in actors)
+                        if (a.Actor == watched) drawnAs = Described(a);
+                    if (drawnAs != watchedLast) Console.WriteLine($"         jiffy {j}: actor {watched}: {drawnAs}");
+                    watchedLast = drawnAs;
+                }
                 if (!ReferenceEquals(last, frame)) last?.Release();
                 last = frame;
                 seg.Add(capture, draw, frame, game.Camera);
@@ -171,6 +191,17 @@ public static class GameReplay
         }
         seg.Print(proc, "");
         sampler?.Print($"in room {seg.Room}");
+        // --png FILE: the last frame as drawn, 1920×1080 (with --draw or --gpu).
+        if (Opt("--png") is { } png && drawing && last != null)
+        {
+            surface.Canvas.Clear(SKColors.Black);
+            last.Render(surface.Canvas, viewport);
+            gpuSurface?.Finish();
+            using var shot = surface.Snapshot();
+            using var data = shot.Encode(SKEncodedImageFormat.Png, 100);
+            File.WriteAllBytes(png, data.ToArray());
+            Console.WriteLine($"last frame saved to {png}");
+        }
         last?.Release();
         Console.WriteLine($"last scene build: {view.Building.Status} {view.Building.Exception?.GetBaseException().Message}");
 
@@ -183,6 +214,28 @@ public static class GameReplay
         proc.Refresh();
         Console.WriteLine($"after a full collection: managed {GC.GetTotalMemory(false) >> 20} MB, working set {proc.WorkingSet64 >> 20} MB, " +
                           $"private {proc.PrivateMemorySize64 >> 20} MB (was {before >> 20} MB); {game.Faults} script faults");
+    }
+
+    /// <summary>
+    /// What a scene actor is drawn from (<c>--actor</c>): its game-pixel picture (size and opaque pixels: with a hi-res layer
+    /// it should be holes where the hi-res cels go), its hi-res layer (steps, and the screen colours it draws in) and its shadow layer.
+    /// </summary>
+    private static string Described(SceneActor a)
+    {
+        string image = a.Image == null ? "no picture" : $"picture {a.Image.Width}×{a.Image.Height} ({Opaque(a.Image)} opaque)";
+        string hiRes = a.HiRes == null ? "no hi-res" : $"hi-res {a.HiRes.Steps.Count} steps over {a.HiRes.Indices.Width}×{a.HiRes.Indices.Height} ({Opaque(a.HiRes.Base)} game pixels)";
+        string shadow = a.Shadow == null ? "no shadow" : $"shadow {a.Shadow.Width}×{a.Shadow.Height} at {a.ShadowArea} ({Opaque(a.Shadow)} pixels){(a.ShadowRange is { } r ? $" on colours {r.Start}–{r.End}" : "")}";
+        return $"{image}; {hiRes}; {shadow}";
+
+        static int Opaque(SKImage image)
+        {
+            using var bitmap = new SKBitmap(new SKImageInfo(image.Width, image.Height, SKColorType.Rgba8888, SKAlphaType.Unpremul));
+            if (!image.ReadPixels(bitmap.Info, bitmap.GetPixels(), bitmap.RowBytes, 0, 0)) return -1;
+            int n = 0;
+            var span = bitmap.GetPixelSpan();
+            for (int i = 3; i < span.Length; i += 4) if (span[i] != 0) n++;
+            return n;
+        }
     }
 
     /// <summary>A stretch of one room: frame costs and memory from its start.</summary>
