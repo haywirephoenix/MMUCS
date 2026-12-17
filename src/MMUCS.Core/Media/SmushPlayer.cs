@@ -28,6 +28,14 @@ public sealed class SmushPlayer
     }
 
     public SmushVideo Video { get; }
+
+    /// <summary>
+    /// A line's text in the language the text is shown in, by its code (language.tab's), or null to keep the video's
+    /// own (English); none keeps them all. As ScummVM's SMUSH player does for COMI, the line keeps its place, font and
+    /// colour, and only its text is the table's. Read as each frame is decoded, so a change shows from the next line on.
+    /// </summary>
+    public Func<string, string> Translate { get; init; }
+
     public int FrameCount => Video.Frames.Count;
     public double FrameRate => Video.Header.FrameRate;
     public TimeSpan Duration => TimeSpan.FromSeconds(FrameCount / FrameRate);
@@ -53,6 +61,7 @@ public sealed class SmushPlayer
             token.ThrowIfCancellationRequested();
             if (!_frames.MoveNext()) break;
             Current = _frames.Current;
+            if (Translate != null) Translated(Current.Texts);
             if (Current.ImageChanged || Current.PaletteChanged) PictureChanged = true;
             if (Current.PaletteChanged) _paletteDirty = true;
         }
@@ -91,6 +100,13 @@ public sealed class SmushPlayer
         var px = f.Pixels;
         int n = Math.Min(px.Length, pixels.Length);
         for (int i = 0; i < n; i++) pixels[i] = lut[px[i]];
+    }
+
+    private void Translated(List<SmushText> texts)
+    {
+        for (int i = 0; i < texts.Count; i++)
+            if (texts[i].Code is { Length: > 0 } code && Translate(code.ToUpperInvariant()) is { Length: > 0 } text)
+                texts[i] = texts[i] with { Text = text };
     }
 
     private void Restart()
