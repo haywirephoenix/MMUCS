@@ -91,6 +91,37 @@ public sealed partial class ScriptVm
     private int OnPushVariable(ScriptSlot s, int variable) =>
         SongInEveryLanguage && variable == EngineVars.Language && s.Kind == ScriptKind.Global && s.Number == 319 ? 0 : State.Read(variable);
 
+    private const int ForeignPlacard = 1367, ForeignPlacardText = 2006, ChapterTitle = 121;
+
+    /// <summary>
+    /// Not one of ScummVM's (MMUCS's text language can change as the game plays): the scripts check <c>language</c> as a
+    /// room opens, so a change shows from the next room on. In the rooms where that check changes what's on screen, it's
+    /// done again now:
+    /// <list type="bullet">
+    /// <item>Room 87 (easyhard, the difficulty choice): local 2002 puts foreign-placard-object (1367) in state 1, a blank
+    /// card over the background's English, and starts local 2006, which blasts the text over it.</item>
+    /// <item>The chapter title cards (rooms 4–8 and 88): their local 2002 starts global 121, which blasts the chapter's title
+    /// (the card's own is in English).</item>
+    /// </list>
+    /// </summary>
+    public void LanguageChanged()
+    {
+        bool foreign = Language != 0;
+        if (CurrentRoom == 87)
+        {
+            State.Objects.SetState(ForeignPlacard, foreign ? 1 : 0);
+            DrawnOver(ForeignPlacard);
+            Toggle(ForeignPlacardText);
+        }
+        else if (CurrentRoom is >= 4 and <= 8 or 88) Toggle(ChapterTitle);
+
+        void Toggle(int script)
+        {
+            if (!foreign) StopScript(script);
+            else if (!IsScriptRunning(script)) RunScript(script);
+        }
+    }
+
     /// <summary>
     /// Not one of ScummVM's (the 16:9 view's): the click script (global 34) opens the verb coin only for a click inside the
     /// 640 screen around the camera (<c>click-x</c> within <c>camera-pos-x ± 640 / 2</c>, on the room and in the inventory;

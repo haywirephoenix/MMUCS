@@ -169,7 +169,13 @@ public sealed class ScriptedGame : IDisposable
             _translate = Translation(_textLanguage);
             if (Vm == null) return;
             Vm.Translate = _translate;
-            Vm.Language = LanguageNumber(_textLanguage);
+            int number = LanguageNumber(_textLanguage);
+            if (Vm.Language == number) return;
+            Vm.Language = number;
+            Vm.State[EngineVars.Language] = number;
+            // The rooms showing text by the language as they opened show it as they would have now (ScriptVm.LanguageChanged).
+            if (_booted && !IsVideoPlaying && !_engine.IsParked) Step(Vm.LanguageChanged);
+            Changed?.Invoke();
         }
     }
 
@@ -520,7 +526,9 @@ public sealed class ScriptedGame : IDisposable
         _ownVoice = VoicePlayer.FromBundles(gameFile);
         // The languages chosen before stay chosen where this game has them too (by name).
         AudioLanguage = Languages.FirstOrDefault(l => l.Name == _audioLanguage?.Name);
-        TextLanguage = Languages.FirstOrDefault(l => l.Name == _textLanguage?.Name);
+        // Not through TextLanguage: the engine there is the last game's, and NewEngine gives the new one these.
+        _textLanguage = Languages.FirstOrDefault(l => l.Name == _textLanguage?.Name) ?? Languages.FirstOrDefault();
+        _translate = Translation(_textLanguage);
         // Through the field, so the speech's language can change as the game plays.
         Voice = new VoicePlayer(name => _voice(name)) { Mixer = _mixer };
         // The game's fonts, for get-string-width (the scripts centre and fit text with it).
@@ -534,7 +542,7 @@ public sealed class ScriptedGame : IDisposable
             Music = new ComiMusic(table, MusicOutput);
             Music.Changed += what => Log.Info($"Game music: {what}");
         }
-        else if (gameFile != null) Log.Warn("Game: no comi.exe beside the game, so no music (its tables are in the program)");
+        else if (gameFile != null) Log.Warn("Game: no music tables (none in a comi.exe beside the game, and MMUCS's copy couldn't be read), so no music");
         NewEngine();
         Changed?.Invoke();
     }
