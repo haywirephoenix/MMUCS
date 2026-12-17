@@ -197,20 +197,27 @@ public sealed class ScriptedGame : IDisposable
         }
     }
 
-    /// <summary>A language's lines by tag, or null when it has no language.tab (or it can't be read: the scripts' own lines show).</summary>
-    private static Func<string, byte[]> Translation(GameLanguages.Language language)
+    /// <summary>
+    /// A language's lines by tag: the enabled mods' for it (<see cref="GameMods.Text"/>), then its language.tab's; null when it
+    /// has neither (or its table can't be read and no mod gives it lines: the scripts' own lines show).
+    /// </summary>
+    private Func<string, byte[]> Translation(GameLanguages.Language language)
     {
-        if (language is not { HasText: true }) return null;
-        try
-        {
-            var table = GameLanguages.ReadTable(language.TextFile);
-            return tag => table.GetValueOrDefault(tag);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            Log.Warn($"Game text {language.Name}: {ex.Message}");
-            return null;
-        }
+        var problems = new List<string>();
+        var mods = GameMods.Text(GameFile, language, problems);
+        foreach (string problem in problems) Log.Warn($"Game text: {problem}");
+        Dictionary<string, byte[]> table = null;
+        if (language is { HasText: true })
+            try
+            {
+                table = GameLanguages.ReadTable(language.TextFile);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Log.Warn($"Game text {language.Name}: {ex.Message}");
+            }
+        if (table == null && mods.Count == 0) return null;
+        return tag => mods.TryGetValue(tag, out var line) ? line : table?.GetValueOrDefault(tag);
     }
 
     /// <summary>The scripts' number for a language; English's (0) when it isn't one COMI has.</summary>
@@ -229,6 +236,9 @@ public sealed class ScriptedGame : IDisposable
         if (Vm != null && !IsVideoPlaying && !_engine.IsParked) Step(Vm.RedrawActors);
         if (GameFile != null) Widescreen = GameMods.AnyWidescreen(GameFile);
         Vm?.SongInEveryLanguage = GameFile != null && GameMods.AnyPirateSong(GameFile);
+        // A mod's lines for the text language show from the next line on.
+        _translate = Translation(_textLanguage);
+        Vm?.Translate = _translate;
         if (MusicOutput != null && _ownMusic != null)
         {
             _musicLoader = MixerMusic.WithMods(GameFile, _ownMusic);
