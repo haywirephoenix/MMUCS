@@ -43,10 +43,20 @@ static class BootCommand
         for (string f; (f = takeOption(a, "--save")) != null;) inputs.Add(Timed(f, "save"));
         string loadFile = takeOption(a, "--load");
         string savesDir = takeOption(a, "--saves");
+        string language = takeOption(a, "--language");
+        int languageNumber = language == null ? 0
+            : MMUCS.Core.GameLanguages.NumberOf(language) is >= 0 and var named ? named
+            : int.TryParse(language, out int numbered) && numbered >= 0 ? numbered
+            : throw new UsageException($"--language {language}: a language's name, code or number (Spanish, es, 5)");
 
         var limits = GameLimits.Read(root) ?? throw new InvalidOperationException("no MAXS block: not a v8 game index");
         var store = new ScriptStore(root) { CostumeMods = CostumeCelMods.Load(gameFile) };
-        var vm = new ScriptVm(store, new VmState(limits));
+        var vm = new ScriptVm(store, new VmState(limits))
+        {
+            // As the game window sets them: the text language's number, and the pirate-song mod's flag (not with --no-mods).
+            Language = languageNumber,
+            SongInEveryLanguage = !noMods && MMUCS.Core.GameMods.AnyPirateSong(gameFile),
+        };
         var loop = new FrameLoop(vm);
         var state = vm.State;
         int faults = 0, warnings = 0;
@@ -56,6 +66,8 @@ static class BootCommand
         Console.WriteLine($"limits: {limits.Variables} variables, {limits.BitVariables} bits, {limits.GlobalObjects} objects, " +
                           $"{limits.IndexArrays.Count} index arrays; {store.GlobalCount - 1} global script numbers, {store.RoomNumbers.Count()} rooms");
         Console.WriteLine();
+        if (vm.Language != 0 || vm.SongInEveryLanguage)
+            Console.WriteLine($"language {vm.Language}{(vm.SongInEveryLanguage ? ", the pirate song in every language (a mod)" : "")}");
         Console.WriteLine($"boot (global 1, boot param {bootParam}):");
 
         void Line(string text, int depth = 0)
@@ -374,6 +386,7 @@ static class BootCommand
             Console.WriteLine($"  slot {slot.Index,-2} {What(slot),-40} {status}, at {slot.Pc}");
         }
 
+        Console.WriteLine($"language {vm.Language}, the pirate song in every language {(vm.SongInEveryLanguage ? "on" : "off")}");
         Console.WriteLine("variables:");
         var shown = new List<int> { EngineVars.Room, EngineVars.TimerNext, EngineVars.CurrentDisk, EngineVars.Ego, EngineVars.SentenceScript, 55, 303, 304 };
         var bits = new List<int>();
