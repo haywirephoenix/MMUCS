@@ -136,7 +136,7 @@ public sealed class ScriptedGame : IDisposable
 
     /// <summary>
     /// The language the lines are spoken in: its voice bundles, a line none of them has spoken from the game's own (a
-    /// release may have left lines out). Taken from the next line on, so it can change as the game plays; null is the game's own.
+    /// release may have left lines out), and its videos' sound, a video it hasn't with the game's. Taken from the next line or video on, so it can change as the game plays; null is the game's own.
     /// </summary>
     public GameLanguages.Language AudioLanguage
     {
@@ -1251,9 +1251,22 @@ public sealed class ScriptedGame : IDisposable
             EndVideo(skipped: false);
             return;
         }
+        // The audio language's copy gives the sound (its pictures and text are the game's; only the sound differs).
+        string sound = _audioLanguage is { IsOwn: false } language ? language.Video(VideoName) : null;
         _videoLoad = Task.Run(() =>
         {
             var video = SmushVideo.Load(path);
+            if (sound != null)
+                try
+                {
+                    var dubbed = SmushVideo.Load(sound);
+                    if (dubbed.Frames.Count == video.Frames.Count) return (video, SmushAudio.Decode(dubbed));
+                    Log.Warn($"Game: video {VideoName}: {sound} has {dubbed.Frames.Count} frames, the game's {video.Frames.Count}; playing the game's sound");
+                }
+                catch (Exception ex) when (ex is IOException or InvalidDataException)
+                {
+                    Log.Warn($"Game: video {VideoName}: {sound}: {ex.Message}; playing the game's sound");
+                }
             return (video, SmushAudio.Decode(video));
         });
         Changed?.Invoke();
