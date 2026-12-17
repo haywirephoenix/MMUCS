@@ -183,6 +183,33 @@ public class HiResCelTests
     }
 
     [Fact]
+    public void A_few_colours_lit_as_the_colours_beside_them_are_part_of_their_light()
+    {
+        // Room 9 during global 130: the room at 252, the lamp's colours in pieces, 200 (Wally's skin) a little brighter.
+        var palette = new MMUCS.Runtime.Scripts.ScreenPalette();
+        palette.Set(Enumerable.Repeat((byte)100, 256 * 3).ToArray());
+        palette.Darken(252, 252, 252, 24, 229);
+        palette.Darken(180, 195, 180, 197, 199);
+        Assert.Equal((short)255, palette.Light[197 * 3]); // three colours, beside others lit otherwise: an effect so far
+        palette.Darken(180, 195, 180, 201, 207);
+        palette.Darken(215, 235, 215, 200, 200);
+        Assert.Equal(new short[] { 215, 235, 215 }, palette.Light.AsSpan(200 * 3, 3).ToArray());
+        Assert.Equal(new short[] { 180, 195, 180 }, palette.Light.AsSpan(197 * 3, 3).ToArray());
+        Assert.Equal(new short[] { 180, 195, 180 }, palette.Light.AsSpan(207 * 3, 3).ToArray());
+        Assert.Equal(new short[] { 252, 252, 252 }, palette.Light.AsSpan(208 * 3, 3).ToArray());
+
+        // Its local 2014: 197–207 as light, then 200 alone.
+        palette.Darken(180, 195, 180, 197, 207);
+        palette.Darken(215, 235, 215, 200, 200);
+        Assert.Equal(new short[] { 215, 235, 215 }, palette.Light.AsSpan(200 * 3, 3).ToArray());
+
+        // Bill's glow in room 21, the room dimmed round it: blue alone, an effect still.
+        palette.Darken(200, 200, 200, 24, 229);
+        palette.Darken(200, 200, 120, 224, 224);
+        Assert.Equal((short)255, palette.Light[224 * 3 + 2]);
+    }
+
+    [Fact]
     public void A_halved_cel_takes_no_colour_from_its_see_through_pixels()
     {
         // Opaque red beside see-through pixels that keep green (an upscale's leftovers), and an odd width's last column.
