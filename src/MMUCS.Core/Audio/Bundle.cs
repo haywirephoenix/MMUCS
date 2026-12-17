@@ -22,18 +22,20 @@ public sealed class Bundle : IDisposable
     private const uint LB83 = 0x4C423833;
     private const int EntrySize = 20;
     private readonly SafeFileHandle _file;
+    /// <summary>Where the bundle starts in <see cref="_file"/>: 0, or its place in a language pack.</summary>
+    private readonly long _start;
 
     public string Path { get; }
     public IReadOnlyList<BundleEntry> Entries { get; }
 
-    private Bundle(string path)
+    private Bundle(string path, SafeFileHandle file, long start, long length)
     {
         Path = path;
-        _file = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read, FileOptions.RandomAccess);
-        long length = RandomAccess.GetLength(_file);
+        _file = file;
+        _start = start;
 
         Span<byte> header = stackalloc byte[12];
-        if (RandomAccess.Read(_file, header, 0) < 12 || BinaryPrimitives.ReadUInt32BigEndian(header) != LB83)
+        if (RandomAccess.Read(_file, header, _start) < 12 || BinaryPrimitives.ReadUInt32BigEndian(header) != LB83)
         {
             _file.Dispose();
             throw new InvalidDataException($"{System.IO.Path.GetFileName(path)} is not an LB83 bundle");
@@ -47,7 +49,7 @@ public sealed class Bundle : IDisposable
         }
 
         var dir = new byte[count * EntrySize];
-        RandomAccess.Read(_file, dir, dirOffset);
+        RandomAccess.Read(_file, dir, _start + dirOffset);
         var entries = new List<BundleEntry>(count);
         for (int i = 0; i < count; i++)
         {
@@ -64,7 +66,14 @@ public sealed class Bundle : IDisposable
 
     public static Bundle Open(string path)
     {
-        return new(path);
+        var file = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read, FileOptions.RandomAccess);
+        return new(path, file, 0, RandomAccess.GetLength(file));
+    }
+
+    /// <summary>A bundle of a language's, its own file or in a pack.</summary>
+    public static Bundle Open(LanguageFile file)
+    {
+        return file.IsPacked ? new(file.ToString(), file.OpenHandle(), file.Offset, file.Length) : Open(file.Path);
     }
 
     /// <summary>The entry's stored (compressed) bytes.</summary>
@@ -74,7 +83,7 @@ public sealed class Bundle : IDisposable
         int read = 0;
         while (read < data.Length)
         {
-            int n = RandomAccess.Read(_file, data.AsSpan(read), entry.Offset + read);
+            int n = RandomAccess.Read(_file, data.AsSpan(read), _start + entry.Offset + read);
             if (n <= 0) break;
             read += n;
         }

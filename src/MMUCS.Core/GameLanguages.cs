@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using MMUCS.Core.Diagnostics;
 
 namespace MMUCS.Core;
 
@@ -17,18 +18,19 @@ namespace MMUCS.Core;
 ///                                     (a copy of just its sound does as well, a quarter of the size: see
 ///                                     <see cref="Smush.SmushSoundOnly"/> and <c>mprobe san FILE… --sound-only OUT</c>)
 /// </code>
-/// A folder can have any of them (a "resource" folder inside it is looked in too). Its name says the language,
+/// A folder can have any of them (a "resource" folder inside it is looked in too). They can be packed into one file instead,
+/// "_languages/Spanish.mpak" (<see cref="LanguagePack"/>); a folder of the same name comes first. Its name says the language,
 /// in English or its own (Spanish, Español), or as a code (es).
 /// </summary>
 public static class GameLanguages
 {
     /// <summary>
-    /// A language: its <see cref="Name"/>, its folder (null for the game's own), COMI's number for it (the scripts'
+    /// A language: its <see cref="Name"/>, its folder or pack (null for the game's own), COMI's number for it (the scripts'
     /// <c>language</c> variable: 0 English, 1 German, 2 French, 3 Italian, 4 Portuguese, 5 Spanish, 6 Japanese, 7
     /// Chinese, 8 Korean; -1 when the name isn't one), its text table, voice bundles and videos (empty when it has none).
     /// </summary>
-    public sealed record Language(string Name, string Folder, int Number, string TextFile, IReadOnlyList<string> VoiceFiles,
-        IReadOnlyList<string> VideoFiles)
+    public sealed record Language(string Name, string Folder, int Number, LanguageFile TextFile, IReadOnlyList<LanguageFile> VoiceFiles,
+        IReadOnlyList<LanguageFile> VideoFiles)
     {
         public bool IsOwn => Folder == null;
         public bool HasText => TextFile != null;
@@ -38,8 +40,8 @@ public static class GameLanguages
         public bool HasAudio => HasVoice || VideoFiles.Count > 0;
 
         /// <summary>Its copy of a video by file name (any case), or null.</summary>
-        public string Video(string name) =>
-            VideoFiles.FirstOrDefault(f => string.Equals(Path.GetFileName(f), name, StringComparison.OrdinalIgnoreCase));
+        public LanguageFile Video(string name) =>
+            VideoFiles.FirstOrDefault(f => string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase));
         public override string ToString() => Name;
     }
 
@@ -71,7 +73,7 @@ public static class GameLanguages
             ? null : Path.Combine(dir, "_languages");
 
     /// <summary>
-    /// The game's own language first, then each "_languages" folder with a language.tab, voice bundles or videos, by name.
+    /// The game's own language first, then each "_languages" folder or pack with a language.tab, voice bundles or videos, by name.
     /// The game's own is English when its language.tab is English's (or it has none), else just "Game's own".
     /// </summary>
     public static List<Language> Find(string gameFile)
@@ -80,32 +82,49 @@ public static class GameLanguages
         bool english = own == null || IsEnglish(own);
         var list = new List<Language>
         {
-            new(english ? "English (the game's)" : "The game's own", null, english ? 0 : -1, own, VoiceBundles(GameFiles.Find(gameFile, ".bun")),
-                GameFiles.Find(gameFile, ".san")),
+            Make(english ? "English (the game's)" : "The game's own", null, english ? 0 : -1,
+                [.. GameFiles.Find(gameFile, ".tab").Concat(GameFiles.Find(gameFile, ".bun")).Concat(GameFiles.Find(gameFile, ".san")).Select(LanguageFile.Loose)]),
         };
-        if (Folder(gameFile) is { } folder && Directory.Exists(folder))
-            foreach (var dir in Directory.GetDirectories(folder).OrderBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase))
+        if (Folder(gameFile) is not { } folder || !Directory.Exists(folder)) return list;
+        var found = new List<Language>();
+        foreach (var dir in Directory.GetDirectories(folder))
+        {
+            string name = Path.GetFileName(dir);
+            if (name.StartsWith('.')) continue;
+            if (Make(name, dir, NumberOf(name), [.. Files(dir).Select(LanguageFile.Loose)]) is { } language) found.Add(language);
+        }
+        foreach (var pack in Directory.GetFiles(folder, "*" + LanguagePack.Extension))
+        {
+            string name = Path.GetFileNameWithoutExtension(pack);
+            if (name.StartsWith('.') || found.Any(l => string.Equals(l.Name, name, StringComparison.OrdinalIgnoreCase))) continue;
+            try
             {
-                string name = Path.GetFileName(dir);
-                if (name.StartsWith('.')) continue;
-                var files = Files(dir);
-                string text = files.FirstOrDefault(f => string.Equals(Path.GetFileName(f), "language.tab", StringComparison.OrdinalIgnoreCase));
-                var voices = VoiceBundles(files.Where(f => string.Equals(Path.GetExtension(f), ".bun", StringComparison.OrdinalIgnoreCase)));
-                var videos = files.Where(f => string.Equals(Path.GetExtension(f), ".san", StringComparison.OrdinalIgnoreCase)).ToList();
-                if (text != null || voices.Count > 0 || videos.Count > 0) list.Add(new Language(name, dir, NumberOf(name), text, voices, videos));
+                if (Make(name, pack, NumberOf(name), LanguagePack.Open(pack)) is { } language) found.Add(language);
             }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+            {
+                Log.Warn($"Languages: {pack}: {ex.Message}");
+            }
+        }
+        list.AddRange(found.OrderBy(l => l.Name, StringComparer.OrdinalIgnoreCase));
         return list;
+    }
+
+    /// <summary>A language of these files (by <see cref="LanguagePack.Kind"/>), or null when it has none of them (the game's own is always made).</summary>
+    private static Language Make(string name, string folder, int number, List<LanguageFile> files)
+    {
+        var text = files.FirstOrDefault(f => LanguagePack.Kind(f.Name) == "text");
+        List<LanguageFile> voices = [.. files.Where(f => LanguagePack.Kind(f.Name) == "voice")];
+        List<LanguageFile> videos = [.. files.Where(f => LanguagePack.Kind(f.Name) == "video")];
+        return folder == null || text != null || voices.Count > 0 || videos.Count > 0 ? new Language(name, folder, number, text, voices, videos) : null;
     }
 
     /// <summary>The game's own language.tab, or null.</summary>
     private static string OwnText(string gameFile) =>
         GameFiles.Find(gameFile, ".tab").FirstOrDefault(f => string.Equals(Path.GetFileName(f), "language.tab", StringComparison.OrdinalIgnoreCase));
 
-    /// <summary>The voice bundles of these (COMI's music is in musdisk*.bun, the speech in voxdisk*.bun).</summary>
-    private static List<string> VoiceBundles(IEnumerable<string> bundles) =>
-        [.. bundles.Where(f => !Path.GetFileName(f).StartsWith("mus", StringComparison.OrdinalIgnoreCase))];
-
-    private static List<string> Files(string dir)
+    /// <summary>The files in a folder and in a "resource" folder inside it, by name.</summary>
+    internal static List<string> Files(string dir)
     {
         var folders = new List<string> { dir };
         folders.AddRange(Directory.GetDirectories(dir).Where(d => string.Equals(Path.GetFileName(d), "resource", StringComparison.OrdinalIgnoreCase)));
@@ -130,10 +149,14 @@ public static class GameLanguages
     /// characters up to a space or tab (upper-cased), then one space or tab, then the text, where "\n" is a new line.
     /// The text is Latin-1, as the game's fonts are indexed.
     /// </summary>
-    public static Dictionary<string, byte[]> ReadTable(string file)
+    public static Dictionary<string, byte[]> ReadTable(string file) => ReadTable(LanguageFile.Loose(file));
+
+    /// <inheritdoc cref="ReadTable(string)"/>
+    public static Dictionary<string, byte[]> ReadTable(LanguageFile file)
     {
         var table = new Dictionary<string, byte[]>(StringComparer.Ordinal);
-        foreach (var line in File.ReadLines(file, Encoding.Latin1))
+        using var reader = new StreamReader(file.OpenRead(), Encoding.Latin1);
+        for (string line; (line = reader.ReadLine()) != null;)
         {
             int j = 0;
             while (j < 8 && j < line.Length && !char.IsWhiteSpace(line[j])) j++;

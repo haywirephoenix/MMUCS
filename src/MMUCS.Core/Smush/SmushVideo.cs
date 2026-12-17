@@ -91,6 +91,18 @@ public sealed class SmushVideo
         return new(path, File.ReadAllBytes(path));
     }
 
+    /// <summary>A video from its bytes; <paramref name="path"/> names it (its file name is its <see cref="Name"/>).</summary>
+    public static SmushVideo FromBytes(string path, byte[] data)
+    {
+        return new(path, data);
+    }
+
+    /// <summary>A language's video, from its own file or a pack.</summary>
+    public static SmushVideo Load(LanguageFile file)
+    {
+        return new(file.IsPacked ? file.Name : file.Path, file.ReadAllBytes());
+    }
+
     /// <summary>Reads only the header, for counting frames without loading a whole file.</summary>
     public static SmushHeader ReadHeader(string path)
     {
