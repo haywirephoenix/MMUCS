@@ -74,7 +74,9 @@ public static class GameLanguages
 
     /// <summary>
     /// The game's own language first, then each "_languages" folder or pack with a language.tab, voice bundles or videos, by name.
-    /// The game's own is English when its language.tab is English's (or it has none), else just "Game's own".
+    /// The game's own is English when its language.tab is English's (or it has none), else just "Game's own". But when a
+    /// language beside it has the same language.tab, that's the game's own language: the game's own takes its name and number
+    /// ("Spanish (the game's)", 5; of more than one, the longest name: Spanish rather than es), and it's left out of the list unless its speech is another (<see cref="SameSpeech"/>).
     /// </summary>
     public static List<Language> Find(string gameFile)
     {
@@ -106,8 +108,34 @@ public static class GameLanguages
                 Log.Warn($"Languages: {pack}: {ex.Message}");
             }
         }
-        list.AddRange(found.OrderBy(l => l.Name, StringComparer.OrdinalIgnoreCase));
+        found.Sort((a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.Name, b.Name));
+        if (list[0].TextFile is { } ownText && found.Where(l => l.TextFile is { } t && SameBytes(ownText, t)).OrderByDescending(l => l.Name.Length).ToList() is [var same, ..] matching)
+        {
+            list[0] = list[0] with { Name = $"{same.Name} (the game's)", Number = same.Number >= 0 ? same.Number : list[0].Number };
+            found.RemoveAll(l => matching.Contains(l) && SameSpeech(list[0], l));
+        }
+        list.AddRange(found);
         return list;
+    }
+
+    /// <summary>
+    /// Whether a language with the game's text brings no speech of its own: none, or voice bundles the size of the game's by
+    /// name. Its videos aren't compared: a pack holds their sound alone, so they're never the size of the game's.
+    /// </summary>
+    private static bool SameSpeech(Language own, Language other) =>
+        other.VoiceFiles.Count == 0 || other.VoiceFiles.All(v => own.VoiceFiles.Any(o =>
+            string.Equals(o.Name, v.Name, StringComparison.OrdinalIgnoreCase) && o.Length == v.Length));
+
+    private static bool SameBytes(LanguageFile a, LanguageFile b)
+    {
+        try
+        {
+            return a.Length == b.Length && a.ReadAllBytes().AsSpan().SequenceEqual(b.ReadAllBytes());
+        }
+        catch (IOException)
+        {
+            return false;
+        }
     }
 
     /// <summary>A language of these files (by <see cref="LanguagePack.Kind"/>), or null when it has none of them (the game's own is always made).</summary>
