@@ -12,7 +12,8 @@ using MMUCS.Core;
 /// (<see cref="UntranslatedText"/>), as a mod's <c>"text"</c> map: per language, each line's tag and its English, to be
 /// translated and put in a mod.json. By default the lines its language.tab lacks, so the scripts' English shows; <c>--same</c>
 /// adds those it has word for word as English's (some rightly: names, "Arrgh!"). English's table is the English language's,
-/// the game's or beside it.
+/// the game's or beside it. Each language's count says how many of its lines the enabled mods give (<see cref="GameMods.Text"/>),
+/// and <c>--left</c> writes only the lines no mod gives.
 /// </summary>
 internal static class UntranslatedCommand
 {
@@ -20,8 +21,8 @@ internal static class UntranslatedCommand
 
     public static int Run(MMUCS.Core.Scumm.ScummBlock root, List<string> a, string game)
     {
-        bool same = a.Remove("--same");
-        if (a.Count < 2) throw new UsageException("untranslated OUT.json [--same]");
+        bool same = a.Remove("--same"), left = a.Remove("--left");
+        if (a.Count < 2) throw new UsageException("untranslated OUT.json [--same] [--left]");
         var languages = GameLanguages.Find(game);
         var english = languages.FirstOrDefault(l => l.Number == 0 && l.HasText)
                       ?? throw new UsageException("no English language.tab: the game's, or one in _languages (English.mpak)");
@@ -34,9 +35,14 @@ internal static class UntranslatedCommand
         foreach (var language in languages.Where(l => l != english && l.HasText))
         {
             var lines = UntranslatedText.Find(scripts, englishTable, GameLanguages.ReadTable(language.TextFile));
+            var problems = new List<string>();
+            var mods = GameMods.Text(game, language, problems);
             var kept = lines.Where(l => same || l.Missing).ToList();
+            int given = kept.Count(l => mods.ContainsKey(l.Tag));
+            if (left) kept.RemoveAll(l => mods.ContainsKey(l.Tag));
             Console.WriteLine($"{language.Name}: {lines.Count(l => l.Missing)} lines missing, {lines.Count(l => !l.Missing)} the same as English" +
-                              (same ? "" : " (left out; --same adds them)"));
+                              (same ? "" : " (left out; --same adds them)") + $"; mods give {given} of them{(left ? " (left out)" : "")}");
+            foreach (string problem in problems.Distinct()) Console.WriteLine($"  PROBLEM: {problem}");
             var entry = new JsonObject();
             foreach (var line in kept) entry[line.Tag] = line.English;
             map[Key(language)] = entry;
