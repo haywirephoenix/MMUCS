@@ -218,9 +218,43 @@ public class MusicTests
     }
 
     [Fact]
+    public void MMUCS_s_copy_of_the_tables_is_COMI_s_and_reads_back_as_written()
+    {
+        // Releases without comi.exe (GOG's, Steam's) play from the embedded copy: the same rows as the CD's program.
+        var builtIn = MusicTable.BuiltIn;
+        Assert.NotNull(builtIn);
+        Assert.Equal((93, 89), (builtIn.States.Count, builtIn.Sequences.Count));
+        var cannon = builtIn.States.Single(s => s.SoundId == 1104);
+        Assert.Equal(("stateCannon", "1104-Cannon", 3), (cannon.Name, cannon.File, cannon.Transition));
+        var again = MusicTable.FromJson(builtIn.ToJson());
+        Assert.Equal(builtIn.States, again.States);
+        Assert.Equal(builtIn.Sequences, again.Sequences);
+        if (Game != null && MusicTable.FindProgram(Game) is { } exe && MusicTable.Read(File.ReadAllBytes(exe)) is { } program)
+        {
+            Assert.Equal(program.States, builtIn.States);
+            Assert.Equal(program.Sequences, builtIn.Sequences);
+        }
+    }
+
+    [Fact]
+    public void A_game_without_its_program_plays_from_MMUCS_s_tables()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "mmucs-music-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string game = Path.Combine(dir, "comi.la0");
+            File.WriteAllBytes(game, []);
+            Assert.Same(MusicTable.BuiltIn, MusicTable.Load(game));
+            Assert.Null(MusicTable.Load(null));
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    [Fact]
     public async Task The_difficulty_room_plays_the_menu_theme_through_the_mixer()
     {
-        if (Game == null || MusicTable.FindProgram(Game) == null) return;
+        if (Game == null) return;
         var root = ScummProject.Load(ScummProject.FindRelatedFiles(Game), null);
         using var game = new ScriptedGame();
         var mixer = new Mixer();

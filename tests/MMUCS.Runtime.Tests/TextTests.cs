@@ -201,6 +201,33 @@ public class TextTests
     }
 
     [Fact]
+    public void Changing_the_language_in_room_87_puts_up_the_blank_card_and_its_text_or_takes_them_down()
+    {
+        // Room 87's local 2002 checks language as the room opens: foreign-placard-object (1367) in state 1 and local 2006
+        // blasting the text over it. A change while there does the same, or undoes it.
+        var text = new Asm().Label("top").Push(1).Write(300).Op(0x67).Jump(0x66, "top").Local(87, 2006);
+        var limits = GameLimits.Comi with { IndexObjects = [.. Enumerable.Range(0, 1400).Select(_ => ((byte)0, (byte)87, 0u))] };
+        var store = ScriptStore.Of([text], [], new Dictionary<int, (int, int)> { [87] = (640, 480) },
+            new Dictionary<int, IReadOnlyList<ObjectPlace>> { [87] = [new ObjectPlace(1, 1367, 0, 0, 0, 0, 640, 480)] });
+        var vm = new ScriptVm(store, new VmState(limits));
+        vm.Faulted += f => throw new Xunit.Sdk.XunitException(f.ToString());
+        vm.StartScene(87);
+
+        vm.Language = 5;
+        vm.LanguageChanged();
+        Assert.Equal(1, vm.State.Objects.State(1367));
+        Assert.True(vm.IsScriptRunning(2006));
+        Assert.Equal(1, vm.State[300]);
+        vm.LanguageChanged(); // still Spanish: 2006 isn't started twice
+        Assert.Single(vm.State.Slots, s => s.IsAlive && s.Number == 2006);
+
+        vm.Language = 0;
+        vm.LanguageChanged();
+        Assert.Equal(0, vm.State.Objects.State(1367));
+        Assert.False(vm.IsScriptRunning(2006));
+    }
+
+    [Fact]
     public void Labels_are_placed_from_the_room_objects_images()
     {
         // The F1 menu puts each label by its button's image: image-x/y/width/height of the room's slot.
