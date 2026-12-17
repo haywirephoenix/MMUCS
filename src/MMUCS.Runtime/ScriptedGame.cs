@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -126,6 +127,71 @@ public sealed class ScriptedGame : IDisposable
     /// <summary>How wide a view the engine's camera keeps in the room: the canvas, or the 640 screen.</summary>
     private int ViewWidth => _widescreen ? (int)Math.Ceiling(GameState.CanvasWidth) : (int)GameState.PageSize.Width;
 
+    private Func<string, ImusSound> _voice = _ => null, _ownVoice = _ => null;
+    private Func<string, byte[]> _translate;
+    private GameLanguages.Language _textLanguage, _audioLanguage;
+
+    /// <summary>The languages the game can be played in (<see cref="GameLanguages.Find"/>), the game's own first; set by <see cref="Load"/>.</summary>
+    public IReadOnlyList<GameLanguages.Language> Languages { get; private set; } = [];
+
+    /// <summary>
+    /// The language the lines are spoken in: its voice bundles, a line none of them has spoken from the game's own (a
+    /// release may have left lines out). Taken from the next line on, so it can change as the game plays; null is the game's own.
+    /// </summary>
+    public GameLanguages.Language AudioLanguage
+    {
+        get => _audioLanguage ?? Languages.FirstOrDefault();
+        set
+        {
+            _audioLanguage = value;
+            if (value is not { IsOwn: false, HasVoice: true })
+            {
+                _voice = _ownVoice;
+                return;
+            }
+            var theirs = VoicePlayer.FromBundles(value.VoiceFiles);
+            var own = _ownVoice;
+            _voice = name => theirs(name) ?? own(name);
+        }
+    }
+
+    /// <summary>
+    /// The language the game's text is in: its language.tab's lines stand in for the scripts' (by their tags), and the scripts'
+    /// <c>language</c> variable is its number (<see cref="ScriptVm.Language"/>). Taken from the next line shown, so it can
+    /// change as the game plays; null is the game's own.
+    /// </summary>
+    public GameLanguages.Language TextLanguage
+    {
+        get => _textLanguage ?? Languages.FirstOrDefault();
+        set
+        {
+            _textLanguage = value ?? Languages.FirstOrDefault();
+            _translate = Translation(_textLanguage);
+            if (Vm == null) return;
+            Vm.Translate = _translate;
+            Vm.Language = LanguageNumber(_textLanguage);
+        }
+    }
+
+    /// <summary>A language's lines by tag, or null when it has no language.tab (or it can't be read: the scripts' own lines show).</summary>
+    private static Func<string, byte[]> Translation(GameLanguages.Language language)
+    {
+        if (language is not { HasText: true }) return null;
+        try
+        {
+            var table = GameLanguages.ReadTable(language.TextFile);
+            return tag => table.GetValueOrDefault(tag);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Warn($"Game text {language.Name}: {ex.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>The scripts' number for a language; English's (0) when it isn't one COMI has.</summary>
+    private static int LanguageNumber(GameLanguages.Language language) => Math.Max(0, language?.Number ?? 0);
+
     /// <summary>
     /// Reads the mods beside the game again, after one is installed, updated or switched on or off: the costumes
     /// given out from then on carry the cels they have now, and the track playing is loaded again with the music
@@ -138,6 +204,7 @@ public sealed class ScriptedGame : IDisposable
         // which a paused game (the mods dialog pauses it) doesn't come to; till then the view showed the old ones.
         if (Vm != null && !IsVideoPlaying && !_engine.IsParked) Step(Vm.RedrawActors);
         if (GameFile != null) Widescreen = GameMods.AnyWidescreen(GameFile);
+        Vm?.SongInEveryLanguage = GameFile != null && GameMods.AnyPirateSong(GameFile);
         if (MusicOutput != null && _ownMusic != null)
         {
             _musicLoader = MixerMusic.WithMods(GameFile, _ownMusic);
@@ -449,7 +516,13 @@ public sealed class ScriptedGame : IDisposable
         MusicOutput = null;
         Effects = new SoundEffects(SoundEffects.FromResources(Scripts, root)) { Mixer = _mixer };
         Effects.Started += id => Trace($"SOUND {id} starts");
-        Voice = new VoicePlayer(VoicePlayer.FromBundles(gameFile)) { Mixer = _mixer };
+        Languages = GameLanguages.Find(gameFile);
+        _ownVoice = VoicePlayer.FromBundles(gameFile);
+        // The languages chosen before stay chosen where this game has them too (by name).
+        AudioLanguage = Languages.FirstOrDefault(l => l.Name == _audioLanguage?.Name);
+        TextLanguage = Languages.FirstOrDefault(l => l.Name == _textLanguage?.Name);
+        // Through the field, so the speech's language can change as the game plays.
+        Voice = new VoicePlayer(name => _voice(name)) { Mixer = _mixer };
         // The game's fonts, for get-string-width (the scripts centre and fit text with it).
         Fonts = gameFile == null ? [] : MMUCS.Core.Fonts.NutFont.LoadAll(gameFile);
         if (MusicTable.Load(gameFile) is { } table)
@@ -501,6 +574,9 @@ public sealed class ScriptedGame : IDisposable
         Vm.Effects = effects;
         var voice = Voice;
         Vm.Speech = voice;
+        Vm.Translate = _translate;
+        Vm.Language = LanguageNumber(_textLanguage);
+        Vm.SongInEveryLanguage = GameFile != null && GameMods.AnyPirateSong(GameFile);
         UseFonts(Vm, Fonts);
         Vm.ViewWidth = ViewWidth; // the camera keeps the whole canvas in the room, or the screen without widescreen
         Vm.RoomEntered += room => Trace(room == 0 ? "ROOM 0 (no room)" : $"ROOM {room} {Scripts.RoomName(room)}");

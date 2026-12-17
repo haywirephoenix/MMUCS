@@ -191,10 +191,24 @@ public sealed partial class ScriptVm
     /// </summary>
     public bool DebugMode { get; set; }
 
+    /// <summary>
+    /// The language the game's text is shown in, as the scripts' <c>language</c> variable has it (set each frame, so a
+    /// load or a change takes it): 0 English, 1 German, 2 French, 3 Italian, 4 Portuguese, 5 Spanish, 6 Japanese,
+    /// 7 Chinese, 8 Korean. The scripts read it for text only (the chapter cards' and credits' lines over the pictures),
+    /// and to leave out the pirate song in room 52, whose lyrics weren't translated (see <see cref="SongInEveryLanguage"/>).
+    /// </summary>
+    public int Language { get; set; }
+
+    /// <summary>
+    /// The pirate song on the Sea Cucumber's deck in every language (a mod's <c>"pirate-song": true</c>): see
+    /// <see cref="OnPushVariable"/>. Off, it's sung in English only, as the game has it.
+    /// </summary>
+    public bool SongInEveryLanguage { get; set; }
+
     /// <summary>Sets the engine's variables and runs the boot script, global 1, with <paramref name="bootParam"/> (ScummVM <c>runBootscript</c>).</summary>
     public void Boot(int bootParam = 0)
     {
-        EngineVars.Reset(State);
+        EngineVars.Reset(State, Language);
         if (bootParam != 0) DebugMode = true;
         State[EngineVars.DebugMode] = DebugMode ? 1 : 0;
         RunScript(1, args: [bootParam]);
@@ -552,7 +566,7 @@ public sealed partial class ScriptVm
         {
             // ── Stack and expressions ──
             case 0x01: Push(ins.Operand == ScreenWidth ? OnPushScreenWidth(s) : ins.Operand); return;
-            case 0x02: Push(State.Read(ins.Operand)); return;
+            case 0x02: Push(ins.Operand == EngineVars.Language ? OnPushVariable(s, ins.Operand) : State.Read(ins.Operand)); return;
             case 0x03: b = Pop(); Push(ReadArray(ins.Operand, 0, b)); return;
             case 0x04: b = Pop(); a = Pop(); Push(ReadArray(ins.Operand, a, b)); return;
             case 0x05: a = Pop(); Push(a); Push(a); return;

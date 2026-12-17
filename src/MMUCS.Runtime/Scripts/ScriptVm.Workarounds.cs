@@ -82,6 +82,16 @@ public sealed partial class ScriptVm
     }
 
     /// <summary>
+    /// Not one of ScummVM's (a mod's, <see cref="SongInEveryLanguage"/>): after the battle with the Rottingham, global 319 in
+    /// room 52 (gb-deck) goes on to Bill's "It was a rousing battle, Cap'n!" and the pirate song (it chains to 317, which
+    /// starts the lyrics, 316) only <c>if (language == 0)</c>; in the other languages it skips them, the lyrics being
+    /// English only. With the mod on, 319 reads <c>language</c> as 0, so the song is sung (in English: it's in the music)
+    /// with its lines in the text's language where language.tab has them.
+    /// </summary>
+    private int OnPushVariable(ScriptSlot s, int variable) =>
+        SongInEveryLanguage && variable == EngineVars.Language && s.Kind == ScriptKind.Global && s.Number == 319 ? 0 : State.Read(variable);
+
+    /// <summary>
     /// Not one of ScummVM's (the 16:9 view's): the click script (global 34) opens the verb coin only for a click inside the
     /// 640 screen around the camera (<c>click-x</c> within <c>camera-pos-x ± 640 / 2</c>, on the room and in the inventory;
     /// the script's only 640s), so held beside it, in the wider view, nothing opened. There it's the view's width.

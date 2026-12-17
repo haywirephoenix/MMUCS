@@ -380,6 +380,7 @@ public sealed class FrameLoop
         state[EngineVars.VirtMouseX] = Mouse.X + ScreenOrigin.X;
         state[EngineVars.VirtMouseY] = Mouse.Y + ScreenOrigin.Y;
         state[EngineVars.DebugMode] = Vm.DebugMode ? 1 : 0;
+        state[EngineVars.Language] = Vm.Language;
 
         int input = 0, key = _key;
         _key = 0;

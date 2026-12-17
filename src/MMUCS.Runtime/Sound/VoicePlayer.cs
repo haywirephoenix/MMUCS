@@ -137,12 +137,16 @@ public sealed class VoicePlayer(Func<string, ImusSound> load) : ISpeech
     }
 
     /// <summary>A loader for the voice bundles (.bun beside <paramref name="gameFile"/>), by entry name, either disc's.</summary>
-    public static Func<string, ImusSound> FromBundles(string gameFile)
+    public static Func<string, ImusSound> FromBundles(string gameFile) =>
+        gameFile == null ? _ => null : FromBundles(GameFiles.Find(gameFile, ".bun"));
+
+    /// <summary>A loader for these voice bundles (music bundles among them are left out), by entry name, the first bundle's that has it.</summary>
+    public static Func<string, ImusSound> FromBundles(IEnumerable<string> bundles)
     {
         var index = new Lazy<Dictionary<string, (string, int)>>(() =>
         {
             var map = new Dictionary<string, (string, int)>(StringComparer.OrdinalIgnoreCase);
-            foreach (var bun in GameFiles.Find(gameFile, ".bun"))
+            foreach (var bun in bundles)
             {
                 if (AudioExporter.KindOf(bun) == "music") continue;
                 using var bundle = Bundle.Open(bun);
@@ -152,7 +156,7 @@ public sealed class VoicePlayer(Func<string, ImusSound> load) : ISpeech
         });
         return name =>
         {
-            if (gameFile == null || !index.Value.TryGetValue(name, out var at)) return null;
+            if (!index.Value.TryGetValue(name, out var at)) return null;
             using var bundle = Bundle.Open(at.Item1);
             return ImusSound.Parse(BundleCodec.Decompress(bundle.Read(bundle.Entries[at.Item2])));
         };

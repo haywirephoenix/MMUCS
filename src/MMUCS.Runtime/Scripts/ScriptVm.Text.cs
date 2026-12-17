@@ -99,6 +99,14 @@ public sealed partial class ScriptVm
     [field: NonSerialized]
     public ISpeech Speech { get; set; }
 
+    /// <summary>
+    /// A line's text in the language the game's text is shown in, by its tag (a language.tab's,
+    /// <see cref="MMUCS.Core.GameLanguages.ReadTable"/>), or null to keep the script's own; none keeps them all.
+    /// The host's, so not saved.
+    /// </summary>
+    [field: NonSerialized]
+    public Func<string, byte[]> Translate { get; set; }
+
     /// <summary>The string slot <paramref name="m"/>: 0 talk, 1 text, 2 debug, 3 system, 4 blast text.</summary>
     public StringSlot Strings(int m) => _strings[m];
 
@@ -441,10 +449,23 @@ public sealed partial class ScriptVm
 
     /// <summary>
     /// ScummVM <c>convertMessageToString</c> for v8, with <c>translateText</c>'s tag: "/BCCB301/Hello" says
-    /// "Hello" with speech BCCB301. Escapes (0xFF, a code, a 32-bit operand): 1 a new line, 4 a variable's
+    /// "Hello" with speech BCCB301, or BCCB301's line in <see cref="Translate"/>. Escapes (0xFF, a code, a 32-bit operand): 1 a new line, 4 a variable's
     /// number, 6 the name of the object or actor a variable holds, 7 a string variable (converted in turn); the rest (keep text,
     /// wait, verb names, sounds, colours) show nothing.
     /// </summary>
+    /// <summary>Whether a message's text has an escape that puts a value in (4 a number, 5 a verb, 6 a name, 7 a string).</summary>
+    private static bool PutsValueIn(ReadOnlySpan<byte> text)
+    {
+        for (int i = 0; i + 1 < text.Length && text[i] != 0; i++)
+        {
+            if (text[i] != 0xFF) continue;
+            if (text[i + 1] is >= 4 and <= 7) return true;
+            if (text[i + 1] is not (1 or 2 or 3 or 8)) i += 4; // a code with an operand
+            i++;
+        }
+        return false;
+    }
+
     public string ConvertMessage(ReadOnlySpan<byte> message, out string tag)
     {
         tag = "";
@@ -456,6 +477,16 @@ public sealed partial class ScriptVm
             {
                 tag = Encoding.Latin1.GetString(message.Slice(1, Math.Min(end, 12))).ToUpperInvariant();
                 i = end + 2;
+                // ScummVM translateText: a tagged line with text is the table's line for its tag. Not a line that puts a
+                // value in (a number, a name, a string): the table has placeholders there ("%Vmachine-rating%" for
+                // SSPS021), shown as they are. ScummVM keeps the script's for two of them, the sentence line's PU_M001
+                // and PU_M002; here for all.
+                if (Translate != null && i < message.Length && message[i] != 0 && !PutsValueIn(message[i..]) &&
+                    Translate(tag) is { } translated)
+                {
+                    message = translated;
+                    i = 0;
+                }
             }
         }
         _lastStringTag = tag;
