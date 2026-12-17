@@ -273,29 +273,36 @@ public sealed class RoomScene
                 canvas.DrawImage(Cut(a.Light, x + a.LightArea.Left, y + a.LightArea.Top, mask), a.Place(bounds, a.LightArea), sampling, Dodge);
             return;
         }
-        // In a layer the plane's mask cuts, in room pixels (a hi-res frame's cut has the plane's game-pixel edges).
+        // In a layer the plane's mask cuts, in room pixels; a hi-res frame's by the mask with its steps smoothed (SmoothMask).
         canvas.SaveLayer(bounds, null);
         Frame(null);
-        canvas.DrawImage(mask, 0, 0, MaskOut);
+        CutOut(canvas, mask, bounds, a.HiRes != null);
         canvas.Restore();
         // The shade (the hi-res cels' own with it), cut by the same plane, multiplied onto what's under it (the actor
         // included); then the light.
-        Cut(canvas, a.Shadow, a.Place(bounds, a.ShadowArea), Multiply, a.HiRes is { HasShadow: true } ? a.HiRes : null, bounds, mask, sampling, outOfRange);
-        Cut(canvas, a.Light, a.Place(bounds, a.LightArea), Dodge, null, bounds, mask, sampling);
+        Cut(canvas, a.Shadow, a.Place(bounds, a.ShadowArea), Multiply, a.HiRes is { HasShadow: true } ? a.HiRes : null, bounds, mask, sampling, a.HiRes != null, outOfRange);
+        Cut(canvas, a.Light, a.Place(bounds, a.LightArea), Dodge, null, bounds, mask, sampling, a.HiRes != null);
+    }
+
+    /// <summary>Cuts <paramref name="mask"/> out of the layer over <paramref name="bounds"/>: <paramref name="smooth"/>, by <see cref="SmoothMask"/>.</summary>
+    private static void CutOut(SKCanvas canvas, SKImage mask, SKRect bounds, bool smooth)
+    {
+        if (smooth) SmoothMask.CutOut(canvas, mask, bounds, MaskOut);
+        else canvas.DrawImage(mask, 0, 0, MaskOut);
     }
 
     /// <summary>
     /// A shade or light <paramref name="layer"/> over <paramref name="place"/> (and <paramref name="hiRes"/>'s own shadows, over
-    /// <paramref name="bounds"/>) cut by <paramref name="mask"/>, blended with <paramref name="blend"/>.
+    /// <paramref name="bounds"/>) cut by <paramref name="mask"/> (<paramref name="smooth"/>: with its steps smoothed), blended with <paramref name="blend"/>.
     /// </summary>
     private static void Cut(SKCanvas canvas, SKImage layer, SKRect place, SKPaint blend, HiResActor hiRes, SKRect bounds, SKImage mask, SKSamplingOptions sampling,
-        Action<SKCanvas, SKRect> outOfRange = null)
+        bool smooth, Action<SKCanvas, SKRect> outOfRange = null)
     {
         if (layer == null && hiRes == null) return;
         canvas.SaveLayer(bounds, blend);
         if (layer != null) ShadeLayer(canvas, layer, place, sampling, outOfRange);
         hiRes?.DrawShadow(canvas, bounds, null);
-        canvas.DrawImage(mask, 0, 0, MaskOut);
+        CutOut(canvas, mask, bounds, smooth);
         canvas.Restore();
     }
 
