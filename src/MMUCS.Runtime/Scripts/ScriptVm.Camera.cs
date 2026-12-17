@@ -34,7 +34,9 @@ public sealed partial class ScriptVm
     /// seen from its middle), so the camera the scripts see is the one drawn, and what they take for the screen
     /// (blasted objects, the verb coin placed from the camera) lines up with the room around it. A departure
     /// from ScummVM only when this is wider than the screen.
+    /// The host's setting, so not saved: a load keeps the live one.
     /// </summary>
+    [field: NonSerialized]
     public int ViewWidth { get; set; } = ScreenWidth;
 
     /// <summary>

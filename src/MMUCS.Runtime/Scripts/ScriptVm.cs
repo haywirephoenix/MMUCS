@@ -81,7 +81,8 @@ public sealed partial class ScriptVm
     /// <summary>The room whose local scripts a number from <see cref="ScriptStore.FirstLocal"/> means.</summary>
     public int CurrentRoom { get; set; }
 
-    /// <summary>Throw on an unhandled instruction or a fault instead of carrying on.</summary>
+    /// <summary>Throw on an unhandled instruction or a fault instead of carrying on. The host's setting, so not saved: a load keeps the live one.</summary>
+    [field: NonSerialized]
     public bool Strict { get; set; }
 
     public event Action<UnhandledCall> Unhandled;
@@ -188,7 +189,9 @@ public sealed partial class ScriptVm
     /// <summary>
     /// The engine's debug mode, which the scripts read from their debug-mode variable (set each frame). A boot
     /// parameter turns it on, as in ScummVM: COMI's boot script only jumps to the room it names in debug mode.
+    /// The host's setting, so not saved: a load keeps the live one.
     /// </summary>
+    [field: NonSerialized]
     public bool DebugMode { get; set; }
 
     /// <summary>
@@ -196,13 +199,17 @@ public sealed partial class ScriptVm
     /// load or a change takes it): 0 English, 1 German, 2 French, 3 Italian, 4 Portuguese, 5 Spanish, 6 Japanese,
     /// 7 Chinese, 8 Korean. The scripts read it for text only (the chapter cards' and credits' lines over the pictures),
     /// and to leave out the pirate song in room 52, whose lyrics weren't translated (see <see cref="SongInEveryLanguage"/>).
+    /// The host's setting, so not saved: a load keeps the live one.
     /// </summary>
+    [field: NonSerialized]
     public int Language { get; set; }
 
     /// <summary>
     /// The pirate song on the Sea Cucumber's deck in every language (a mod's <c>"pirate-song": true</c>): see
     /// <see cref="OnPushVariable"/>. Off, it's sung in English only, as the game has it.
+    /// The host's setting, so not saved: a load keeps the live one.
     /// </summary>
+    [field: NonSerialized]
     public bool SongInEveryLanguage { get; set; }
 
     /// <summary>Sets the engine's variables and runs the boot script, global 1, with <paramref name="bootParam"/> (ScummVM <c>runBootscript</c>).</summary>
