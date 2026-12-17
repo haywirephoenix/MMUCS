@@ -88,6 +88,24 @@
                   <c:FontPicker Chooser="{Binding Fonts}"
                                 ToolTip.Tip="{Binding FontInfo}" />
 
+                  <TextBlock Text="Audio Language" HorizontalAlignment="Center" />
+                  <ComboBox ItemsSource="{Binding AudioLanguages}"
+                            SelectedItem="{Binding AudioLanguage, Mode=TwoWay}"
+                            IsEnabled="{Binding HasAudioLanguages}"
+                            HorizontalAlignment="Center"
+                            Width="160"
+                            ToolTip.ShowOnDisabled="True"
+                            ToolTip.Tip="{Binding AudioLanguageHelp}" />
+
+                  <TextBlock Text="Text Language" HorizontalAlignment="Center" />
+                  <ComboBox ItemsSource="{Binding TextLanguages}"
+                            SelectedItem="{Binding TextLanguage, Mode=TwoWay}"
+                            IsEnabled="{Binding HasTextLanguages}"
+                            HorizontalAlignment="Center"
+                            Width="160"
+                            ToolTip.ShowOnDisabled="True"
+                            ToolTip.Tip="{Binding TextLanguageHelp}" />
+
                 </StackPanel>
               </Flyout>
             </Button.Flyout>

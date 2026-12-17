@@ -60,7 +60,7 @@ public sealed partial class ModsViewModel : ObservableObject, IDisposable
     public IReadOnlyList<ModItem> FilteredMods => [.. Mods.Where(Shows)];
 
     /// <summary>What the category filter can pick.</summary>
-    public IReadOnlyList<string> Categories { get; } = ["All", "Installed", "Updates", "Tester", "Widescreen", "Music", "Images", "Hi-res", "Other"];
+    public IReadOnlyList<string> Categories { get; } = ["All", "Installed", "Updates", "Tester", "Widescreen", "Scripts", "Music", "Images", "Hi-res", "Other"];
 
     [ObservableProperty, NotifyPropertyChangedFor(nameof(FilteredMods))]
     public partial string SearchQuery { get; set; } = "";
@@ -140,7 +140,7 @@ public sealed partial class ModsViewModel : ObservableObject, IDisposable
             "Installed" => m.IsInstalled,
             "Updates" => m.HasUpdate,
             "Tester" => m.IsTester,
-            "Widescreen" or "Music" or "Images" or "Hi-res" or "Other" => m.Category.Contains(SelectedCategoryFilter, StringComparison.OrdinalIgnoreCase),
+            "Widescreen" or "Scripts" or "Music" or "Images" or "Hi-res" or "Other" => m.Category.Contains(SelectedCategoryFilter, StringComparison.OrdinalIgnoreCase),
             _ => true,
         };
     }

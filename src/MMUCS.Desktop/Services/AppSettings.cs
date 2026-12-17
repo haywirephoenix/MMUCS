@@ -111,6 +111,9 @@ public sealed class AppSettings
     /// bundled Caslon Antique (settings written before this had "game" as their default, not as a choice).
     /// </summary>
     public bool SubtitleFontChosen { get; set; }
+    // Game window: languages, by their "_languages" folder's name (null: the game's own)
+    public string AudioLanguage { get; set; }
+    public string TextLanguage { get; set; }
     public bool CelAlphaEnabled { get; set; } = true;
     public bool CelShadowColorEnabled { get; set; } = true;
     public double CelShadowAmount { get; set; } = 0.4;
