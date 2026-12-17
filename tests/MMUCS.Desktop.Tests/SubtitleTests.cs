@@ -50,6 +50,29 @@ public class SubtitleTests
         Assert.Equal('\xe9', t.Text[19]);
     }
 
+    [Fact]
+    public void The_opening_s_lines_show_in_the_text_language_by_their_codes()
+    {
+        // As ScummVM's SMUSH player: a line the table has is shown in its words, at its place, in its font and colour;
+        // one it hasn't keeps the video's English.
+        if (Game == null || MMUCS.Core.Smush.SmushVideo.FindAll(Game).FirstOrDefault(f => Path.GetFileName(f).Equals("opening.san", StringComparison.OrdinalIgnoreCase)) is not { } file) return;
+        var video = SmushVideo.Load(file);
+        var english = new MMUCS.Core.Media.SmushPlayer(video);
+        var spanish = new MMUCS.Core.Media.SmushPlayer(video) { Translate = code => code == "OPGT485" ? "Diario del capitán" : null };
+        for (int frame = 0; frame < video.Frames.Count; frame++)
+        {
+            english.ShowFrame(frame);
+            spanish.ShowFrame(frame);
+            if (english.Current.Texts.FirstOrDefault(t => t.Code == "OPGT485") is not { } line) continue;
+            var translated = spanish.Current.Texts.Single(t => t.Code == "OPGT485");
+            Assert.StartsWith("Captain's log", line.Text);
+            Assert.Equal(line with { Text = "Diario del capitán" }, translated);
+            Assert.Equal(english.Current.Texts.Where(t => t.Code != "OPGT485"), spanish.Current.Texts.Where(t => t.Code != "OPGT485"));
+            return;
+        }
+        Assert.Fail("the opening never shows OPGT485");
+    }
+
     /// <summary>Every character 10 wide, 20 high.</summary>
     private sealed class Fixed : IGlyphMetrics
     {
