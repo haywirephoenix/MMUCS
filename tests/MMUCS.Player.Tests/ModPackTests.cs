@@ -141,14 +141,7 @@ public class ModPackTests : IDisposable
         Assert.True(ModSheets.Exists(file)); // as HiResMods.Background finds it
         var picture = HiResImages.Get(file);
         Assert.NotNull(picture);
-        var argb = new uint[64 * 24];
-        var pinned = System.Runtime.InteropServices.GCHandle.Alloc(argb, System.Runtime.InteropServices.GCHandleType.Pinned);
-        try
-        {
-            Assert.True(picture.ReadPixels(new SkiaSharp.SKImageInfo(64, 24, SkiaSharp.SKColorType.Bgra8888, SkiaSharp.SKAlphaType.Unpremul), pinned.AddrOfPinnedObject(), 64 * 4));
-        }
-        finally { pinned.Free(); }
-        Assert.Equal(Argb, argb);
+        Assert.Equal(Premultiplied(Argb), Read(picture, 64, 24));
     }
 
     [Fact]
@@ -317,7 +310,7 @@ public class ModPackTests : IDisposable
         Assert.True(old.TidyOnRead);
         Assert.Equal(drawn, ModPack.Pixels(old));
         Assert.Equal(tidied, ModSheets.Load(Path.Combine(dir, "obj.png")).ToArgb());
-        Assert.Equal(tidied, Read(HiResImages.Get(Path.Combine(dir, "obj.png"))!, 2, 2));
+        Assert.Equal(Premultiplied(tidied), Read(HiResImages.Get(Path.Combine(dir, "obj.png"))!, 2, 2));
 
         // Packed again: tidied (and cleaned) in the pack, so read as it is.
         ModPacker.PackMod(_dir, 1);
@@ -327,11 +320,20 @@ public class ModPackTests : IDisposable
         Assert.Equal(Shown(tidied), ModSheets.Load(Path.Combine(dir, "obj.png")).ToArgb());
     }
 
+    /// <summary>Pixels as the game view keeps a picture's (<see cref="HiResImages.Premultiply"/>).</summary>
+    private static uint[] Premultiplied(uint[] argb)
+    {
+        var copy = (uint[])argb.Clone();
+        HiResImages.Premultiply(copy);
+        return copy;
+    }
+
+    /// <summary>A game view picture's pixels as it keeps them: premultiplied (<see cref="HiResImages.Premultiply"/>).</summary>
     private static uint[] Read(SkiaSharp.SKImage picture, int w, int h)
     {
         var argb = new uint[w * h];
         var pinned = System.Runtime.InteropServices.GCHandle.Alloc(argb, System.Runtime.InteropServices.GCHandleType.Pinned);
-        try { Assert.True(picture.ReadPixels(new SkiaSharp.SKImageInfo(w, h, SkiaSharp.SKColorType.Bgra8888, SkiaSharp.SKAlphaType.Unpremul), pinned.AddrOfPinnedObject(), w * 4)); }
+        try { Assert.True(picture.ReadPixels(new SkiaSharp.SKImageInfo(w, h, SkiaSharp.SKColorType.Bgra8888, SkiaSharp.SKAlphaType.Premul), pinned.AddrOfPinnedObject(), w * 4)); }
         finally { pinned.Free(); }
         return argb;
     }
