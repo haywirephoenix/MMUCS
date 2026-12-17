@@ -217,6 +217,7 @@ try
         "actors" => ActorsCommand.Run(root, argv, TakeOption),
         "match" => MatchCommand.Run(argv, TakeOption, FindSound, MusicNumbers, game),
         "music-table" => MusicTableCommand.Run(argv, TakeOption, game),
+        "untranslated" => UntranslatedCommand.Run(root, argv, game),
         _ => Fail($"unknown command '{argv[0]}'"),
     };
 }
