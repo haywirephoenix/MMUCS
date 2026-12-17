@@ -12,8 +12,10 @@ namespace MMUCS.Core;
 /// <code>
 /// _languages/Spanish/language.tab     the text (COMI's scripts hold English, with a tag the table translates)
 /// _languages/Spanish/voxdisk1.bun     the speech (any voice bundles; voxdisk1.bun and voxdisk2.bun in COMI)
+/// _languages/Spanish/opening.san      a video's sound (the release's copy: only its sound differs, so the game's
+///                                     own pictures play with it)
 /// </code>
-/// A folder can have either or both (a "resource" folder inside it is looked in too). Its name says the language,
+/// A folder can have any of them (a "resource" folder inside it is looked in too). Its name says the language,
 /// in English or its own (Spanish, Español), or as a code (es).
 /// </summary>
 public static class GameLanguages
@@ -21,13 +23,21 @@ public static class GameLanguages
     /// <summary>
     /// A language: its <see cref="Name"/>, its folder (null for the game's own), COMI's number for it (the scripts'
     /// <c>language</c> variable: 0 English, 1 German, 2 French, 3 Italian, 4 Portuguese, 5 Spanish, 6 Japanese, 7
-    /// Chinese, 8 Korean; -1 when the name isn't one), and its text table and voice bundles (empty when it has none).
+    /// Chinese, 8 Korean; -1 when the name isn't one), its text table, voice bundles and videos (empty when it has none).
     /// </summary>
-    public sealed record Language(string Name, string Folder, int Number, string TextFile, IReadOnlyList<string> VoiceFiles)
+    public sealed record Language(string Name, string Folder, int Number, string TextFile, IReadOnlyList<string> VoiceFiles,
+        IReadOnlyList<string> VideoFiles)
     {
         public bool IsOwn => Folder == null;
         public bool HasText => TextFile != null;
         public bool HasVoice => VoiceFiles.Count > 0;
+
+        /// <summary>Whether it has anything spoken: voice bundles or videos.</summary>
+        public bool HasAudio => HasVoice || VideoFiles.Count > 0;
+
+        /// <summary>Its copy of a video by file name (any case), or null.</summary>
+        public string Video(string name) =>
+            VideoFiles.FirstOrDefault(f => string.Equals(Path.GetFileName(f), name, StringComparison.OrdinalIgnoreCase));
         public override string ToString() => Name;
     }
 
@@ -59,7 +69,7 @@ public static class GameLanguages
             ? null : Path.Combine(dir, "_languages");
 
     /// <summary>
-    /// The game's own language first, then each "_languages" folder with a language.tab or voice bundles, by name.
+    /// The game's own language first, then each "_languages" folder with a language.tab, voice bundles or videos, by name.
     /// The game's own is English when its language.tab is English's (or it has none), else just "Game's own".
     /// </summary>
     public static List<Language> Find(string gameFile)
@@ -68,7 +78,8 @@ public static class GameLanguages
         bool english = own == null || IsEnglish(own);
         var list = new List<Language>
         {
-            new(english ? "English (the game's)" : "The game's own", null, english ? 0 : -1, own, VoiceBundles(GameFiles.Find(gameFile, ".bun"))),
+            new(english ? "English (the game's)" : "The game's own", null, english ? 0 : -1, own, VoiceBundles(GameFiles.Find(gameFile, ".bun")),
+                GameFiles.Find(gameFile, ".san")),
         };
         if (Folder(gameFile) is { } folder && Directory.Exists(folder))
             foreach (var dir in Directory.GetDirectories(folder).OrderBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase))
@@ -78,7 +89,8 @@ public static class GameLanguages
                 var files = Files(dir);
                 string text = files.FirstOrDefault(f => string.Equals(Path.GetFileName(f), "language.tab", StringComparison.OrdinalIgnoreCase));
                 var voices = VoiceBundles(files.Where(f => string.Equals(Path.GetExtension(f), ".bun", StringComparison.OrdinalIgnoreCase)));
-                if (text != null || voices.Count > 0) list.Add(new Language(name, dir, NumberOf(name), text, voices));
+                var videos = files.Where(f => string.Equals(Path.GetExtension(f), ".san", StringComparison.OrdinalIgnoreCase)).ToList();
+                if (text != null || voices.Count > 0 || videos.Count > 0) list.Add(new Language(name, dir, NumberOf(name), text, voices, videos));
             }
         return list;
     }
