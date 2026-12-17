@@ -180,6 +180,12 @@ if (argv[0] is "bun")
     try { return BunCommand.Run(argv, int.TryParse(TakeOption(argv, "--lines"), out int bunLines) ? bunLines : 40); }
     catch (UsageException ex) { return Fail(ex.Message); }
 }
+// language-pack packs another release's language; the game, when known, checks its videos.
+if (argv[0] is "language-pack")
+{
+    try { return LanguagePackCommand.Run(argv, game); }
+    catch (UsageException ex) { return Fail(ex.Message); }
+}
 if (string.IsNullOrEmpty(game) || !File.Exists(game))
 {
     Console.Error.WriteLine($"mprobe: give the game's COMI.LA0 with --game FILE or the MMUCS_GAME variable{(string.IsNullOrEmpty(game) ? "" : $" ({game} not found)")}.");
