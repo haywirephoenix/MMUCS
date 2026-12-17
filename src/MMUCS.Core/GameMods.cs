@@ -46,6 +46,47 @@ public static class GameMods
                                   p.ValueKind == JsonValueKind.True;
     }
 
+    /// <summary>
+    /// The lines enabled mods give <paramref name="language"/>, by tag, from their mod.json's <c>"text"</c>: per language (by
+    /// name or code, as a "_languages" folder is named: Spanish, es), its lines by tag, standing in for its language.tab's.
+    /// <code>"text": { "Spanish": { "S9SZ366": "¡Un pirata yo debía ser!" }, "French": { … } }</code>
+    /// This fills the lines a release left in English (<c>mprobe untranslated</c> lists them; some of the pirate song's are in
+    /// no release's table). An empty line is skipped, so a list can be filled in bit by bit. Where two mods give one line the
+    /// first wins. The text is Latin-1, as the game's fonts are; a character outside it goes in <paramref name="problems"/>
+    /// and shows as "?".
+    /// </summary>
+    public static Dictionary<string, byte[]> Text(string gameFile, GameLanguages.Language language, List<string> problems = null)
+    {
+        var lines = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        if (language == null || string.IsNullOrEmpty(gameFile)) return lines;
+        foreach (var mod in Load(gameFile, problems).Where(m => m.Enabled))
+        {
+            if (mod.Json.RootElement.ValueKind != JsonValueKind.Object || !mod.Json.RootElement.TryGetProperty("text", out var text) ||
+                text.ValueKind != JsonValueKind.Object) continue;
+            foreach (var entry in text.EnumerateObject())
+            {
+                if (!IsLanguage(entry.Name, language) || entry.Value.ValueKind != JsonValueKind.Object) continue;
+                foreach (var line in entry.Value.EnumerateObject())
+                {
+                    if (line.Value.ValueKind != JsonValueKind.String || line.Value.GetString() is not { Length: > 0 } s) continue;
+                    if (s.FirstOrDefault(c => c > 0xFF) is var c and not '\0')
+                        problems?.Add($"{mod.Name}/mod.json: text {entry.Name} {line.Name}: '{c}' isn't in the game's fonts (Latin-1)");
+                    lines.TryAdd(line.Name.ToUpperInvariant(), System.Text.Encoding.Latin1.GetBytes(s));
+                }
+            }
+        }
+        return lines;
+    }
+
+    /// <summary>Whether a mod's "text" key names <paramref name="language"/>: by its number when both are known, else by its name.</summary>
+    private static bool IsLanguage(string key, GameLanguages.Language language)
+    {
+        int number = GameLanguages.NumberOf(key);
+        if (number >= 0 && language.Number >= 0) return number == language.Number;
+        return string.Equals(key, language.Name, StringComparison.OrdinalIgnoreCase) ||
+               string.Equals($"{key} (the game's)", language.Name, StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>Whether an enabled mod beside <paramref name="gameFile"/> turns on the widescreen view (<see cref="Mod.Widescreen"/>).</summary>
     public static bool AnyWidescreen(string gameFile) => Load(gameFile).Any(m => m.Enabled && m.Widescreen);
 
