@@ -40,9 +40,24 @@ public sealed class VoicePlayer(Func<string, ImusSound> load) : ISpeech
     public SpeechPlace? Place => IsPlaying ? new SpeechPlace(_tag, _player.Frame) : null;
 
     /// <summary>Plays <paramref name="place"/>'s speech from where it was (a load putting the line back).</summary>
-    public void Resume(SpeechPlace place) => Play(place.Tag, place.Frame);
+    public void Resume(SpeechPlace place) => Play(place.Tag, _ => place.Frame);
 
-    public void Start(string tag, int actor) => Play(tag, 0);
+    public void Start(string tag, int actor) => Play(tag, _ => 0);
+
+    /// <summary>
+    /// The loader gives other speech now (another language): the line playing is spoken again from it, as far through
+    /// (the recordings' lengths differ, so the same share of it, which keeps it in step with its text) and at the pitch
+    /// it had. Nothing when no line plays.
+    /// </summary>
+    public void Reload()
+    {
+        if (!IsPlaying) return;
+        string tag = _tag;
+        int frequency = _frequency;
+        double through = (double)_player.Frame / Math.Max(1, _player.Sound.FrameCount);
+        Play(tag, sound => (long)(through * sound.FrameCount));
+        Frequency = frequency;
+    }
 
     /// <summary>
     /// The talking actor's <c>frequency</c>: how fast the line plays, 256 as recorded (iMUSE's pitch shift
@@ -60,7 +75,8 @@ public sealed class VoicePlayer(Func<string, ImusSound> load) : ISpeech
         }
     }
 
-    private void Play(string tag, long frame)
+    /// <summary>Plays <paramref name="tag"/>'s speech from the sample frame <paramref name="at"/> gives for the sound loaded.</summary>
+    private void Play(string tag, Func<ImusSound, long> at)
     {
         Stop();
         ImusSound sound;
@@ -75,6 +91,7 @@ public sealed class VoicePlayer(Func<string, ImusSound> load) : ISpeech
         _frequency = 256;
         _readAhead = 0;
         _player = new ImusPlayer(sound);
+        long frame = at(sound);
         if (frame > 0) _player.Seek(frame);
         if (Mixer != null)
         {

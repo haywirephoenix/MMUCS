@@ -136,24 +136,42 @@ public sealed class ScriptedGame : IDisposable
 
     /// <summary>
     /// The language the lines are spoken in: its voice bundles, a line none of them has spoken from the game's own (a
-    /// release may have left lines out), and its videos' sound, a video it hasn't with the game's. Taken from the next line or video on, so it can change as the game plays; null is the game's own.
+    /// release may have left lines out), and its videos' sound, a video it hasn't with the game's; null is the game's own.
+    /// A change as the game plays takes over at once: the line being spoken is spoken again in the new language, as far
+    /// through (<see cref="VoicePlayer.Reload"/>), and a video's sound is swapped where the video is (<see cref="FollowVideoLanguage"/>).
     /// </summary>
     public GameLanguages.Language AudioLanguage
     {
         get => _audioLanguage ?? Languages.FirstOrDefault();
         set
         {
-            _audioLanguage = value;
-            if (value is not { IsOwn: false, HasVoice: true })
+            if (ReferenceEquals(Dubbing(value), Dubbing(_audioLanguage)))
             {
-                _voice = _ownVoice;
+                _audioLanguage = value;
                 return;
             }
-            var theirs = VoicePlayer.FromBundles(value.VoiceFiles);
-            var own = _ownVoice;
-            _voice = name => theirs(name) ?? own(name);
+            UseAudioLanguage(value);
+            // The line being spoken goes on in the new language (a playing video's sound follows in AdvanceVideo).
+            if (_booted && Voice is { IsPlaying: true } voice && !IsVideoPlaying && !_engine.IsParked) Step(voice.Reload);
         }
     }
+
+    /// <summary>The language's speech from the next line on.</summary>
+    private void UseAudioLanguage(GameLanguages.Language value)
+    {
+        _audioLanguage = value;
+        if (value is not { IsOwn: false, HasVoice: true })
+        {
+            _voice = _ownVoice;
+            return;
+        }
+        var theirs = VoicePlayer.FromBundles(value.VoiceFiles);
+        var own = _ownVoice;
+        _voice = name => theirs(name) ?? own(name);
+    }
+
+    /// <summary>The language whose own recordings a language brings: null for the game's own (or none).</summary>
+    private static GameLanguages.Language Dubbing(GameLanguages.Language language) => language is { IsOwn: false } ? language : null;
 
     /// <summary>
     /// The language the game's text is in: its language.tab's lines stand in for the scripts' (by their tags), and the scripts'
@@ -525,7 +543,7 @@ public sealed class ScriptedGame : IDisposable
         Languages = GameLanguages.Find(gameFile);
         _ownVoice = VoicePlayer.FromBundles(gameFile);
         // The languages chosen before stay chosen where this game has them too (by name).
-        AudioLanguage = Languages.FirstOrDefault(l => l.Name == _audioLanguage?.Name);
+        UseAudioLanguage(Languages.FirstOrDefault(l => l.Name == _audioLanguage?.Name));
         // Not through TextLanguage: the engine there is the last game's, and NewEngine gives the new one these.
         _textLanguage = Languages.FirstOrDefault(l => l.Name == _textLanguage?.Name) ?? Languages.FirstOrDefault();
         _translate = Translation(_textLanguage);
@@ -729,6 +747,7 @@ public sealed class ScriptedGame : IDisposable
         Stop();
         _videoVoice?.Stop();
         _videoVoice = null;
+        _videoSoundSwap = null;
         _videoClock = null;
         _videoLoad = null;
         _requestedVideo = null;
@@ -1259,25 +1278,71 @@ public sealed class ScriptedGame : IDisposable
             EndVideo(skipped: false);
             return;
         }
-        // The audio language's copy gives the sound (its pictures and text are the game's; only the sound differs).
-        string sound = _audioLanguage is { IsOwn: false } language ? language.Video(VideoName) : null;
+        var language = _videoSoundFor = Dubbing(_audioLanguage);
+        string name = VideoName;
         _videoLoad = Task.Run(() =>
         {
             var video = SmushVideo.Load(path);
-            if (sound != null)
-                try
-                {
-                    var dubbed = SmushVideo.Load(sound);
-                    if (dubbed.Frames.Count == video.Frames.Count) return (video, SmushAudio.Decode(dubbed));
-                    Log.Warn($"Game: video {VideoName}: {sound} has {dubbed.Frames.Count} frames, the game's {video.Frames.Count}; playing the game's sound");
-                }
-                catch (Exception ex) when (ex is IOException or InvalidDataException)
-                {
-                    Log.Warn($"Game: video {VideoName}: {sound}: {ex.Message}; playing the game's sound");
-                }
-            return (video, SmushAudio.Decode(video));
+            return (video, VideoSound(video, name, language));
         });
         Changed?.Invoke();
+    }
+
+    // The audio language the playing video's sound was taken for, and its sound being decoded for another one.
+    private GameLanguages.Language _videoSoundFor;
+    private Task<SmushAudioTrack> _videoSoundSwap;
+
+    /// <summary>
+    /// A video's sound in a language: from its copy of the video (its pictures and text are the game's; only the sound differs,
+    /// so a copy of the sound alone does, <see cref="SmushSoundOnly"/>), or the game's own when it has none or it doesn't fit.
+    /// </summary>
+    private static SmushAudioTrack VideoSound(SmushVideo video, string name, GameLanguages.Language language)
+    {
+        if (language is { IsOwn: false } && language.Video(name) is { } file)
+            try
+            {
+                var dubbed = SmushVideo.Load(file);
+                if (dubbed.Frames.Count == video.Frames.Count) return SmushAudio.Decode(dubbed);
+                Log.Warn($"Game: video {name}: {file} has {dubbed.Frames.Count} frames, the game's {video.Frames.Count}; playing the game's sound");
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException)
+            {
+                Log.Warn($"Game: video {name}: {file}: {ex.Message}; playing the game's sound");
+            }
+        return SmushAudio.Decode(video);
+    }
+
+    /// <summary>
+    /// The audio language changed while a video plays: its sound in the new language is decoded on a worker, then takes
+    /// over from the old at the video's time, the picture going on as it was (the clock is the output's, not the sound's).
+    /// </summary>
+    private void FollowVideoLanguage()
+    {
+        if (Video == null || _mixer == null || _videoClock == null) return;
+        if (_videoSoundSwap == null)
+        {
+            if (ReferenceEquals(_videoSoundFor, Dubbing(_audioLanguage))) return;
+            var language = _videoSoundFor = Dubbing(_audioLanguage);
+            var video = Video.Video;
+            string name = VideoName;
+            _videoSoundSwap = Task.Run(() => VideoSound(video, name, language));
+            return;
+        }
+        if (!_videoSoundSwap.IsCompleted) return;
+        var swap = _videoSoundSwap;
+        _videoSoundSwap = null;
+        if (!swap.IsCompletedSuccessfully)
+        {
+            Log.Warn($"Game: video {VideoName}: {swap.Exception?.GetBaseException().Message}");
+            return;
+        }
+        if (swap.Result is not { } sound) return;
+        var source = new PcmSource(sound.Pcm, sound.SampleRate, sound.Channels);
+        source.Seek((long)(VideoTime.TotalSeconds * sound.SampleRate));
+        bool paused = !IsPlaying;
+        _videoVoice?.Stop();
+        _videoVoice = _mixer.Play(source, MixGroup.Video);
+        _videoVoice.Paused = paused;
     }
 
     /// <summary>A jiffy of the video: it starts once loaded, and ends when its time is up.</summary>
@@ -1304,6 +1369,7 @@ public sealed class ScriptedGame : IDisposable
             }
         }
         _videoJiffies++;
+        FollowVideoLanguage();
         if (VideoTime >= Video.Duration) EndVideo(skipped: false);
         else Changed?.Invoke();
     }
@@ -1313,6 +1379,7 @@ public sealed class ScriptedGame : IDisposable
     {
         _videoVoice?.Stop();
         _videoVoice = null;
+        _videoSoundSwap = null;
         _videoClock = null;
         _videoLoad = null;
         Video = null;
