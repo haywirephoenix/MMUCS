@@ -124,11 +124,12 @@ public static class ModRepository
         return mods;
     }
 
-    /// <summary>What a mod does, by its mod.json and files: Widescreen, Hi-res (a scale), Music (tracks), Images (rooms/), or Other.</summary>
+    /// <summary>What a mod does, by its mod.json and files: Widescreen, Scripts (a script fix), Hi-res (a scale), Music (tracks), Images (rooms/), or Other.</summary>
     public static string CategoryOf(GameMods.Mod mod)
     {
         var kinds = new List<string>();
         if (mod.Widescreen) kinds.Add("Widescreen");
+        if (mod.PirateSong) kinds.Add("Scripts");
         if (mod.Scale > 1) kinds.Add("Hi-res");
         else
         {

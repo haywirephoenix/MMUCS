@@ -101,7 +101,10 @@ public sealed class ModCheck
         foreach (var mod in check.Mods.Where(x => !x.Enabled))
             mod.Add(Level.Note, "Off: the game doesn't load it, so it isn't checked.");
         foreach (var (mod, m) in check.Mods.Zip(all).Where(p => p.First.Enabled))
+        {
             if (m.Widescreen) mod.Add(Level.Ok, "Turns on the 16:9 view.");
+            if (m.PirateSong) mod.Add(Level.Ok, "Plays the pirate song in room 52 whatever the text's language.");
+        }
 
         progress?.Report("music");
         Music(check, gameFile, verifyAudio, Of, Problems, progress, cancel);

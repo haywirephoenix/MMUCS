@@ -37,10 +37,20 @@ public static class GameMods
         /// </summary>
         public bool Widescreen => Json.RootElement.ValueKind == JsonValueKind.Object && Json.RootElement.TryGetProperty("widescreen", out var w) &&
                                   w.ValueKind == JsonValueKind.True;
+
+        /// <summary>
+        /// mod.json's <c>"pirate-song": true</c>: while the mod is on, the pirate song on the Sea Cucumber's deck (room 52)
+        /// plays whatever language the text is in; the game leaves it out of all but English.
+        /// </summary>
+        public bool PirateSong => Json.RootElement.ValueKind == JsonValueKind.Object && Json.RootElement.TryGetProperty("pirate-song", out var p) &&
+                                  p.ValueKind == JsonValueKind.True;
     }
 
     /// <summary>Whether an enabled mod beside <paramref name="gameFile"/> turns on the widescreen view (<see cref="Mod.Widescreen"/>).</summary>
     public static bool AnyWidescreen(string gameFile) => Load(gameFile).Any(m => m.Enabled && m.Widescreen);
+
+    /// <summary>Whether an enabled mod beside <paramref name="gameFile"/> brings back the pirate song in every language (<see cref="Mod.PirateSong"/>).</summary>
+    public static bool AnyPirateSong(string gameFile) => Load(gameFile).Any(m => m.Enabled && m.PirateSong);
 
     /// <summary>Gives <paramref name="modFolder"/>/mod.json the scale, so the game draws its pictures as a hi-res mod's,
     /// keeping what else it says; a new one is turned on.</summary>
