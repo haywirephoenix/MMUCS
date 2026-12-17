@@ -45,9 +45,9 @@ public class GameLanguagesTests : IDisposable
         Assert.True(languages[0].IsOwn);
         Assert.Equal([0, 1, 3, 5], languages.Select(l => l.Number));
         Assert.True(languages[2].HasAudio && !languages[2].HasVoice && !languages[2].HasText);
-        Assert.Equal("OPENING.SAN", Path.GetFileName(languages[2].Video("opening.san")));
+        Assert.Equal("OPENING.SAN", languages[2].Video("opening.san").Name);
         Assert.Null(languages[3].Video("opening.san"));
-        Assert.Equal(["voxdisk1.bun"], languages[0].VoiceFiles.Select(Path.GetFileName));
+        Assert.Equal(["voxdisk1.bun"], languages[0].VoiceFiles.Select(f => f.Name));
         Assert.False(languages[1].HasVoice);
         Assert.True(languages[3].HasText && languages[3].HasVoice);
     }

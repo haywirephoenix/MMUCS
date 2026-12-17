@@ -62,7 +62,7 @@ public class SmushSoundOnlyTests
     }
 
     /// <summary>An audio IACT: code 8, flags 46, then 14 more header bytes, then the payload.</summary>
-    private static byte[] Iact(ReadOnlySpan<byte> payload)
+    internal static byte[] Iact(ReadOnlySpan<byte> payload)
     {
         var c = new byte[18 + payload.Length];
         c[0] = 8;
@@ -71,7 +71,7 @@ public class SmushSoundOnlyTests
         return c;
     }
 
-    private static byte[] Chunk(string tag, params byte[][] parts)
+    internal static byte[] Chunk(string tag, params byte[][] parts)
     {
         var body = parts.SelectMany(p => p).ToArray();
         var c = new byte[8 + body.Length + (body.Length & 1)];
