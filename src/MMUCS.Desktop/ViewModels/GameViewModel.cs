@@ -212,7 +212,7 @@ public sealed partial class GameViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     public partial bool EvenActorTint { get; set; }
 
-    /// <summary>The languages the lines can be spoken in: the game's own, and each "_languages" folder with voice bundles.</summary>
+    /// <summary>The languages the lines can be spoken in: the game's own, and each "_languages" folder with voice bundles or videos.</summary>
     public System.Collections.ObjectModel.ObservableCollection<GameLanguages.Language> AudioLanguages { get; } = [];
 
     /// <summary>The languages the text can be in: the game's own, and each "_languages" folder with a language.tab.</summary>
@@ -228,12 +228,12 @@ public sealed partial class GameViewModel : ObservableObject, IDisposable
     public bool HasAudioLanguages => AudioLanguages.Count > 1;
     public bool HasTextLanguages => TextLanguages.Count > 1;
 
-    public string AudioLanguageHelp => "The language the lines are spoken in, from the next line on. A line it has no speech for is spoken from the game. " + LanguageHelp;
+    public string AudioLanguageHelp => "The language the lines and videos are spoken in, from the next line or video on. A line or video it has no sound for plays the game's. " + LanguageHelp;
 
     public string TextLanguageHelp => "The language the text is in, from the next line shown on; it can differ from the speech's. A line it has no text for shows the game's. " + LanguageHelp;
 
     private string LanguageHelp => $"Other languages go in {GameLanguages.Folder(_gameFile) ?? "_languages beside the game"}: a folder named after each " +
-                                   "(Spanish, German, …) holding that release's resource/language.tab (its text) and voxdisk1.bun and voxdisk2.bun (its speech).";
+                                   "(Spanish, German, …) holding that release's resource/language.tab (its text), voxdisk1.bun and voxdisk2.bun (its speech) and .san videos (their sound).";
 
     private bool _listingLanguages;
 
@@ -245,7 +245,7 @@ public sealed partial class GameViewModel : ObservableObject, IDisposable
         TextLanguages.Clear();
         foreach (var language in Scripted.Languages)
         {
-            if (language.IsOwn || language.HasVoice) AudioLanguages.Add(language);
+            if (language.IsOwn || language.HasAudio) AudioLanguages.Add(language);
             if (language.IsOwn || language.HasText) TextLanguages.Add(language);
         }
         AudioLanguage = AudioLanguages.FirstOrDefault(l => !l.IsOwn && l.Name == _settings?.AudioLanguage) ?? AudioLanguages.FirstOrDefault();
