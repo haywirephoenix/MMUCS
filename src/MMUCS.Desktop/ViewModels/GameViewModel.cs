@@ -228,7 +228,7 @@ public sealed partial class GameViewModel : ObservableObject, IDisposable
     public bool HasAudioLanguages => AudioLanguages.Count > 1;
     public bool HasTextLanguages => TextLanguages.Count > 1;
 
-    public string AudioLanguageHelp => "The language the lines and videos are spoken in, from the next line or video on. A line or video it has no sound for plays the game's. " + LanguageHelp;
+    public string AudioLanguageHelp => "The language the lines and videos are spoken in. A change takes over at once: a line being spoken goes on in the new language as far through, and a video's sound where the video is. A line or video it has no sound for plays the game's. " + LanguageHelp;
 
     public string TextLanguageHelp => "The language the text is in, from the next line shown on; it can differ from the speech's. A line it has no text for shows the game's. " + LanguageHelp;
 
