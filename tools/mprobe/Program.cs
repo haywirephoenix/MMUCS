@@ -78,6 +78,10 @@ usage: mprobe [--game FILE] COMMAND ...
                        A SMUSH video's chunks by tag (how many, how many bytes); with --compare, what another
                        copy (another language's release) does differently: per tag the chunks that differ
                        frame by frame, and the TEXT lines that differ side by side. Needs no game.
+  music-table [--out FILE]
+                       COMI's music tables from its comi.exe against MMUCS's embedded copy (Names/music.json),
+                       for releases without the program: the rows that differ. --out writes the program's
+                       tables as music.json.
   bun FILE… [--compare OTHER…] [--lines N]
                        Digital iMUSE bundles' entries (voxdisk, musdisk); with --compare, how another set
                        (another language's release) differs: entries only in one, and those in both that
@@ -206,6 +210,7 @@ try
         "backgrounds" => BackgroundsCommand.Run(root, argv, TakeOption),
         "actors" => ActorsCommand.Run(root, argv, TakeOption),
         "match" => MatchCommand.Run(argv, TakeOption, FindSound, MusicNumbers, game),
+        "music-table" => MusicTableCommand.Run(argv, TakeOption, game),
         _ => Fail($"unknown command '{argv[0]}'"),
     };
 }

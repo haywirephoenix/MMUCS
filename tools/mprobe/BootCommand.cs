@@ -112,7 +112,7 @@ static class BootCommand
             music = new MMUCS.Runtime.Sound.ComiMusic(table, musicOutput = new MMUCS.Runtime.Sound.SilentMusic());
             music.Changed += what => Line($"MUSIC {what}", vm.Depth);
         }
-        else Console.WriteLine("no comi.exe beside the game: the music isn't followed");
+        else Console.WriteLine("no music tables: the music isn't followed");
         var groups = new MMUCS.Runtime.Sound.SoundGroups();
         var soundKludge = MMUCS.Runtime.ScriptedGame.SoundKludge(effects, voice, music, musicOutput, groups);
         vm.SoundKludge = list =>
