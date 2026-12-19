@@ -42,8 +42,8 @@ public static class ModRepository
     /// <summary>A repository's mods.json: its name, the mods it offers, and its encrypted tester list's address when it has one.</summary>
     public sealed record Index(string Name, List<Entry> Mods, Uri Tester = null);
 
-    /// <summary>A mod in the game's _mods folder: its folder, its mod.json's name, version and description, whether it's on, and what kind it is.</summary>
-    public sealed record Installed(string Id, string Folder, string Name, string Version, string Description, bool Enabled, string Category);
+    /// <summary>A mod in the game's _mods folder: its folder, its mod.json's name, version and description, whether it's on, what kind it is, and its scale (1 unless hi-res).</summary>
+    public sealed record Installed(string Id, string Folder, string Name, string Version, string Description, bool Enabled, string Category, int Scale = 1);
 
     /// <summary>Reads a mods.json (<paramref name="json"/>) found at <paramref name="url"/>; entries without an id or zip are left out.</summary>
     public static Index Parse(string json, Uri url) => Parse(json, url, tester: false);
@@ -119,9 +119,30 @@ public static class ModRepository
         {
             var root = mod.Json.RootElement;
             string Str(string name) => root.ValueKind == JsonValueKind.Object && root.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
-            mods.Add(new Installed(mod.Name, mod.Folder, Str("name") ?? mod.Name, Str("version") ?? "", Description(root), mod.Enabled, CategoryOf(mod)));
+            mods.Add(new Installed(mod.Name, mod.Folder, Str("name") ?? mod.Name, Str("version") ?? "", Description(root), mod.Enabled, CategoryOf(mod), mod.Scale));
         }
         return mods;
+    }
+
+    /// <summary>
+    /// The hi-res pack a mod folder belongs to: its name without a copy's "_&lt;N&gt;x" ending, so "UpscaledActors" and the
+    /// Pack tool's "UpscaledActors_2x" copy of it are one pack at two scales.
+    /// </summary>
+    public static string PackOf(string id) =>
+        System.Text.RegularExpressions.Regex.Replace(id, @"_\d+x$", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+    /// <summary>
+    /// Turns off the other scales of hi-res mod <paramref name="id"/>'s pack (<see cref="PackOf"/>) that are on, as it's
+    /// switched on: one pack is shown at one scale. Gives the mods it turned off; nothing for a mod that isn't hi-res.
+    /// </summary>
+    public static List<Installed> TurnOffOtherScales(string gameFile, string id)
+    {
+        var mods = Scan(gameFile);
+        if (mods.Find(m => m.Id.Equals(id, StringComparison.OrdinalIgnoreCase)) is not { Scale: > 1 } mod) return [];
+        string pack = PackOf(mod.Id);
+        var off = mods.Where(m => m != mod && m is { Enabled: true, Scale: > 1 } && PackOf(m.Id).Equals(pack, StringComparison.OrdinalIgnoreCase)).ToList();
+        foreach (var m in off) SetEnabled(m.Folder, false);
+        return off;
     }
 
     /// <summary>What a mod does, by its mod.json and files: Widescreen, Scripts (a script fix), Hi-res (a scale), Music (tracks), Images (rooms/), or Other.</summary>
