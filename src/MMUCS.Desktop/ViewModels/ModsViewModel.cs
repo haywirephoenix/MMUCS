@@ -171,13 +171,27 @@ public sealed partial class ModsViewModel : ObservableObject, IDisposable
         try
         {
             ModRepository.SetEnabled(mod.Folder, enabled);
+            string others = enabled ? TurnOffOtherScales(mod.Id) : "";
             _game.ReloadMods();
-            Status = $"{mod.Name} {(enabled ? "on" : "off")}";
+            Status = $"{mod.Name} {(enabled ? "on" : "off")}{others}";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             Status = $"{mod.Name}: couldn't write its mod.json: {ex.Message}";
         }
+    }
+
+    /// <summary>
+    /// Turns off, and unticks, the other scales of hi-res mod <paramref name="id"/>'s pack that are on
+    /// (<see cref="ModRepository.TurnOffOtherScales"/>): switching a 2× copy on turns its 4× mod off, and the other way
+    /// round. Gives what to add to the status line.
+    /// </summary>
+    private string TurnOffOtherScales(string id)
+    {
+        var off = ModRepository.TurnOffOtherScales(_gameFile, id);
+        foreach (var m in off)
+            Mods.FirstOrDefault(i => i.Id.Equals(m.Id, StringComparison.OrdinalIgnoreCase))?.TurnedOff();
+        return off.Count == 0 ? "" : $", {string.Join(", ", off.Select(m => m.Name))} off";
     }
 
     private void SetTab(int index) => ActiveTabIndex = index;
@@ -308,6 +322,20 @@ public sealed partial class ModsViewModel : ObservableObject, IDisposable
         }
         if (_disposed) return;
         Rescan();
+        // A hi-res mod that lands on turns its pack's other scales off, as ticking it would.
+        if (Mods.FirstOrDefault(m => m.Id.Equals(id, StringComparison.OrdinalIgnoreCase)) is { Installed.Enabled: true } landed)
+            try
+            {
+                if (TurnOffOtherScales(landed.Id) is { Length: > 0 } others)
+                {
+                    _game.ReloadMods();
+                    Status += others;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Status = $"{name}: couldn't turn its other scales off: {ex.Message}";
+            }
         InstallSelectedCommand.NotifyCanExecuteChanged();
     }
 
@@ -446,6 +474,14 @@ public sealed partial class ModItem : ObservableObject
             OnPropertyChanged();
             _owner.SetEnabled(this, value);
         }
+    }
+
+    /// <summary>Shows it off, its mod.json already written (another scale of its pack was switched on).</summary>
+    internal void TurnedOff()
+    {
+        if (!_enabled) return;
+        _enabled = false;
+        OnPropertyChanged(nameof(IsEnabled));
     }
 
     /// <summary>Whether its checkbox can be used: it's installed, or the repository offers it to download.</summary>
