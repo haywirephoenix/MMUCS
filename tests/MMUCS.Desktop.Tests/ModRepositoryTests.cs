@@ -95,6 +95,36 @@ public class ModRepositoryTests : IDisposable
         Assert.False(GameMods.AnyWidescreen(Game));
     }
 
+    [Fact]
+    public void Switching_on_one_scale_of_a_hi_res_pack_turns_its_other_scales_off_and_leaves_other_mods_alone()
+    {
+        void Mod(string folder, string json)
+        {
+            Directory.CreateDirectory(Path.Combine(Mods, folder));
+            File.WriteAllText(Path.Combine(Mods, folder, "mod.json"), json);
+        }
+        Mod("Actors", """{ "scale": 4, "enabled": true }""");
+        Mod("Actors_2x", """{ "scale": 2, "enabled": false }""");
+        Mod("Rooms", """{ "scale": 4, "enabled": true }""");
+        Mod("Rooms_2x", """{ "scale": 2, "enabled": true }""");
+        Mod("Wide", """{ "widescreen": true, "enabled": true }""");
+        Mod("Wide_2x", """{ "enabled": true }"""); // not hi-res: not a scale of Wide
+        bool On(string id) => ModRepository.Scan(Game).Single(m => m.Id == id).Enabled;
+
+        Assert.Equal("Actors", ModRepository.PackOf("Actors_2X"));
+        ModRepository.SetEnabled(Path.Combine(Mods, "Actors_2x"), true);
+        Assert.Equal(["Actors"], ModRepository.TurnOffOtherScales(Game, "Actors_2x").Select(m => m.Id));
+        Assert.Equal((false, true), (On("Actors"), On("Actors_2x")));
+
+        // And the other way round; another pack and mods that aren't hi-res stay as they were.
+        ModRepository.SetEnabled(Path.Combine(Mods, "Actors"), true);
+        Assert.Equal(["Actors_2x"], ModRepository.TurnOffOtherScales(Game, "Actors").Select(m => m.Id));
+        Assert.Equal((true, false), (On("Actors"), On("Actors_2x")));
+        Assert.Equal((true, true), (On("Rooms"), On("Rooms_2x")));
+        Assert.Empty(ModRepository.TurnOffOtherScales(Game, "Wide"));
+        Assert.Equal((true, true), (On("Wide"), On("Wide_2x")));
+    }
+
     [Theory]
     [InlineData("1.10.0", "1.9.2", true)]
     [InlineData("1.0.0", "1.0.0", false)]
